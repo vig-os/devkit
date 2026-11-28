@@ -5,6 +5,11 @@
 # https://github.com/crate-ci/typos
 
 [default.extend-words]
+# Domain subwords that typos splits out of longer, correct identifiers (#2096):
+# KiCad through-hole footprints (Capacitor_THT) and truncated plurals.
+THT = "THT"
+PLACEHOLDE = "PLACEHOLDE"
+CLEA = "CLEA"
 # Shell scripting: sed label syntax uses 'ba' (branch to label 'a')
 ba = "ba"
 # CVE policy term (#637): a finding "unexcepted" = not in the exception register

@@ -1903,6 +1903,26 @@ re-scaffold:
    fixtures, SVGs): add them to your typos `[files] extend-exclude` and
    consider a global `exclude:` in `.pre-commit-config.yaml` so the autofix
    hooks (end-of-file-fixer, trailing-whitespace) don't rewrite them.
+
+   `typos` tokenises identifiers on case/word boundaries and checks the
+   resulting **subwords**, so a domain token can be flagged inside a longer,
+   correctly spelled name. For example, KiCad through-hole footprint prefixes
+   such as `Capacitor_THT` split into `Capacitor` + `THT`, and the bare `THT`
+   matches typos' `THT -> THE, THAT` rule; `PLACEHOLDERs` splits so that
+   `PLACEHOLDE` is flagged. `[default.extend-identifiers]` matches only the
+   **whole** identifier, so `THT = "THT"` there does not help `Capacitor_THT`.
+   Add the subword to `[default.extend-words]` instead:
+
+   ```toml
+   [default.extend-words]
+   THT = "THT"
+   PLACEHOLDE = "PLACEHOLDE"
+   CLEA = "CLEA"
+   ```
+
+   Marking a subword as its own replacement tells `typos` that spelling is
+   valid in this context. This is documented in issue
+   [#2096](https://github.com/vig-os/devkit/issues/2096).
 7. **Project name re-derivation** — the re-scaffold substitutes placeholders
    from the current directory/`--name`; template-origin files (e.g.
    `tests/test_example.py`) may be rewritten to a name that differs from your
