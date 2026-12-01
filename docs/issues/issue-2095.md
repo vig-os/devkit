@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-28T11:15:23Z
-updated: 2026-11-28T11:15:23Z
+updated: 2026-12-01T17:36:42Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/2095
-comments: 0
+comments: 1
 labels: none
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-29T10:07:05.747Z
+synced: 2026-12-01T19:00:40.119Z
 ---
 
 # [Issue 2095]: [mkRustProject: tests/fixtures/ dropped from source silently fails cargo-nextest with 'fixture missing'](https://github.com/vig-os/devkit/issues/2095)
@@ -48,3 +48,16 @@ Any Rust repo with integration-test fixtures (parity vectors, golden files, snap
 - The L1/L4 Rust template in #1496 should ship a `tests/fixtures/sample.json` so an adopter trips the arg early, not at the first real check in production.
 
 Not blocking (one-line fix once you know), but it bit on adoption and the error "fixture missing" from inside a Nix sandbox is not a place to be debugging a flake.nix.
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 1, 2026 at 05:36 PM_
+
+Same failure in a second adopter (devkit 1.19.2, 2026-12-01), a private Rust workspace. The integration tests there `include_str!` JSON vectors from `crates/<crate>/tests/vectors/*.json`. `mkRustProject`'s source filter drops them, so the nextest check can't compile the tests. A reviewer caught it before CI did.
+
+The workaround that works: `extraSrcFiles = [ "crates/<crate>/tests/vectors" ];`. Directories are accepted. Verified with `nix eval .#checks.<system>.nextest.src --apply 's: builtins.attrNames (builtins.readDir "${s}/crates/<crate>/tests/vectors")'`.
+
++1 to making `tests/**` non-Rust files part of the default source, or to failing the build loudly naming the missing path instead of a confusing compile error.
+
+

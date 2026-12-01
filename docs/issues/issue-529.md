@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-04-29T14:40:41Z
-updated: 2026-11-27T02:08:36Z
+updated: 2026-12-01T18:48:11Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/devkit/issues/529
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-27T10:43:41.604Z
+synced: 2026-12-01T19:00:42.632Z
 ---
 
 # [Issue 529]: [Dependency Dashboard](https://github.com/vig-os/devkit/issues/529)
@@ -116,8 +116,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `ubuntu 26.04`
  - `ubuntu 26.04`
  - `ubuntu 26.04`
- - `aquasecurity/trivy v0.75.0` → [Updates: `v0.76.2`]
- - `aquasecurity/trivy v0.75.0` → [Updates: `v0.76.2`]
+ - `aquasecurity/trivy v0.75.0` → [Updates: `v0.77.0`]
+ - `aquasecurity/trivy v0.75.0` → [Updates: `v0.77.0`]
  - `ubuntu 26.04`
  - `ubuntu 26.04`
 
@@ -284,7 +284,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `actions/github-script v9.0.0@3a2844b7e9c422d3c10d287c895573f7108da1b3`
  - `ubuntu 26.04`
  - `ubuntu 26.04`
- - `aquasecurity/trivy v0.75.0` → [Updates: `v0.76.2`]
+ - `aquasecurity/trivy v0.75.0` → [Updates: `v0.77.0`]
  - `ubuntu 26.04`
  - `ubuntu 26.04`
  - `ubuntu 26.04`
@@ -318,8 +318,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `aquasecurity/trivy-action v0.36.0@ed142fd0673e97e23eac54620cfb913e5ce36c25`
  - `actions/upload-artifact v7.0.1@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` → [Updates: `v7.0.2`]
  - `ubuntu 26.04`
- - `aquasecurity/trivy v0.75.0` → [Updates: `v0.76.2`]
- - `aquasecurity/trivy v0.75.0` → [Updates: `v0.76.2`]
+ - `aquasecurity/trivy v0.75.0` → [Updates: `v0.77.0`]
+ - `aquasecurity/trivy v0.75.0` → [Updates: `v0.77.0`]
 
 </details>
 
