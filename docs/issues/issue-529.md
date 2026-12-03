@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-04-29T14:40:41Z
-updated: 2026-12-01T18:48:11Z
+updated: 2026-12-02T05:54:36Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/devkit/issues/529
@@ -13,12 +13,18 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-01T19:00:42.632Z
+synced: 2026-12-03T00:13:14.344Z
 ---
 
 # [Issue 529]: [Dependency Dashboard](https://github.com/vig-os/devkit/issues/529)
 
 This issue lists Renovate updates and detected dependencies. Read the [Dependency Dashboard](https://docs.renovatebot.com/key-concepts/dashboard/) docs to learn more.<br>[View this repository on the Mend.io Web Portal](https://developer.mend.io/github/vig-os/devkit).
+
+## Awaiting Schedule
+
+The following updates are awaiting their schedule. To get an update now, click on a checkbox below.
+
+ - [ ] <!-- unschedule-branch=renovate/pip-licenses-6.x -->build(nix): update dependency pip-licenses to v6
 
 ## Open
 
@@ -29,7 +35,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - [ ] <!-- rebase-branch=renovate/github-codeql-action-digest -->[chore(deps): update github/codeql-action digest to 915412f](../pull/1867)
  - [ ] <!-- rebase-branch=renovate/github-actions-(minor-and-patch) -->[ci(actions): update github-actions (minor and patch)](../pull/1868) (`actions/dependency-review-action`, `actions/download-artifact`, `actions/setup-node`, `actions/upload-artifact`, `anchore/sbom-action`, `aquasecurity/trivy`, `astral-sh/setup-uv`, `cachix/install-nix-action`, `dataaxiom/ghcr-cleanup-action`, `docker/login-action`, `ossf/scorecard-action`, `sigstore/cosign-installer`)
  - [ ] <!-- rebase-branch=renovate/npm-(minor-and-patch) -->[build(npm): update dependency @devcontainers/cli to v0.91.0](../pull/1981)
- - [ ] <!-- rebase-branch=renovate/python-(minor-and-patch) -->[build(pip): update python (minor and patch)](../pull/1904) (`github-backup`, `pytest`, `pytest-docker`, `pyyaml`)
+ - [ ] <!-- rebase-branch=renovate/python-(minor-and-patch) -->[build(pip): update python (minor and patch)](../pull/1904) (`bcrypt`, `github-backup`, `pytest`, `pytest-docker`, `pyyaml`)
  - [ ] <!-- rebase-branch=renovate/cachix-install-nix-action-32.x -->[ci(actions): update cachix/install-nix-action action to v32](../pull/2091)
  - [ ] <!-- rebase-branch=renovate/node-26.x -->[ci(actions): update dependency node to v26](../pull/1982)
  - [ ] <!-- rebase-branch=renovate/lock-file-maintenance -->[build(pip): lock file maintenance](../pull/1872)
@@ -44,7 +50,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
  - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
- - `actions/setup-node v7.0.0@820762786026740c76f36085b0efc47a31fe5020` → [Updates: `v7.1.0`]
+ - `actions/setup-node v7.0.0@820762786026740c76f36085b0efc47a31fe5020` → [Updates: `v7.2.0`]
 
 </details>
 
@@ -295,7 +301,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>.github/workflows/renovate-validate.yml (4)</summary>
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `actions/setup-node v7.0.0@820762786026740c76f36085b0efc47a31fe5020` → [Updates: `v7.1.0`]
+ - `actions/setup-node v7.0.0@820762786026740c76f36085b0efc47a31fe5020` → [Updates: `v7.2.0`]
  - `ubuntu 26.04`
  - `node 24` → [Updates: `26`]
 
@@ -410,7 +416,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
  - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
- - `astral-sh/setup-uv v10.2.0@c18668ad3cf93ea998bef934396af7bb5c839dc7` → [Updates: `v10.4.0`]
+ - `astral-sh/setup-uv v10.2.0@c18668ad3cf93ea998bef934396af7bb5c839dc7` → [Updates: `v10.4.1`]
 
 </details>
 
@@ -588,9 +594,9 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `pyyaml ==6.0.3` → [Updates: `==6.0.4`]
  - `testinfra ==6.0.0`
  - `rich ==15.0.0`
- - `pip-licenses ==5.5.5`
+ - `pip-licenses ==5.5.5` → [Updates: `==6.0.0`]
  - `bandit ==1.9.4`
- - `pip-licenses ==5.5.5`
+ - `pip-licenses ==5.5.5` → [Updates: `==6.0.0`]
  - `bandit ==1.9.4`
  - `pytest ==9.1.1` → [Updates: `==9.2.0`]
  - `pytest-cov ==7.1.0`
@@ -598,7 +604,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `pytest-docker ==3.2.5` → [Updates: `==3.2.6`]
  - `pexpect ==4.9.0`
  - `testcontainers ==4.15.0`
- - `bcrypt ==5.0.0`
+ - `bcrypt ==5.0.0` → [Updates: `==5.1.0`]
  - `certifi lock file @ 2026.7.22` → [Updates: `lock file @ 2026.10.18`]
 
 </details>
@@ -618,7 +624,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>flake.nix (1)</summary>
 
- - `pip-licenses 5.5.5`
+ - `pip-licenses 5.5.5` → [Updates: `6.0.0`]
 
 </details>
 
