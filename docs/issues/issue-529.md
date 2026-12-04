@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-04-29T14:40:41Z
-updated: 2026-12-02T05:54:36Z
+updated: 2026-12-04T01:17:52Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/devkit/issues/529
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-03T00:13:14.344Z
+synced: 2026-12-04T03:01:09.678Z
 ---
 
 # [Issue 529]: [Dependency Dashboard](https://github.com/vig-os/devkit/issues/529)
@@ -25,6 +25,8 @@ This issue lists Renovate updates and detected dependencies. Read the [Dependenc
 The following updates are awaiting their schedule. To get an update now, click on a checkbox below.
 
  - [ ] <!-- unschedule-branch=renovate/pip-licenses-6.x -->build(nix): update dependency pip-licenses to v6
+ - [ ] <!-- unschedule-branch=renovate/cachix-cachix-action-18.x -->ci(actions): update cachix/cachix-action action to v18
+ - [ ] <!-- create-all-awaiting-schedule-prs -->🔐 **Create all awaiting schedule PRs at once** 🔐
 
 ## Open
 
@@ -49,7 +51,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>.github/actions/setup-env/action.yml (3)</summary>
 
  - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
  - `actions/setup-node v7.0.0@820762786026740c76f36085b0efc47a31fe5020` → [Updates: `v7.2.0`]
 
 </details>
@@ -149,10 +151,10 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
  - `ubuntu 26.04-arm`
 
 </details>
@@ -161,7 +163,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
  - `ubuntu 26.04`
 
 </details>
@@ -170,7 +172,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
  - `docker/login-action v4.6.0@dbcb813823bdd20940b903addbd779551569679f` → [Updates: `v4.8.0`]
  - `docker/login-action v4.6.0@dbcb813823bdd20940b903addbd779551569679f` → [Updates: `v4.8.0`]
  - `ubuntu 26.04`
@@ -415,8 +417,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>assets/workspace/.github/actions/setup-devkit-toolchain/action.yml (3)</summary>
 
  - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
- - `astral-sh/setup-uv v10.2.0@c18668ad3cf93ea998bef934396af7bb5c839dc7` → [Updates: `v10.4.1`]
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
+ - `astral-sh/setup-uv v10.2.0@c18668ad3cf93ea998bef934396af7bb5c839dc7` → [Updates: `v10.4.2`]
 
 </details>
 
@@ -594,9 +596,9 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `pyyaml ==6.0.3` → [Updates: `==6.0.4`]
  - `testinfra ==6.0.0`
  - `rich ==15.0.0`
- - `pip-licenses ==5.5.5` → [Updates: `==6.0.0`]
+ - `pip-licenses ==5.5.5` → [Updates: `==6.0.1`]
  - `bandit ==1.9.4`
- - `pip-licenses ==5.5.5` → [Updates: `==6.0.0`]
+ - `pip-licenses ==5.5.5` → [Updates: `==6.0.1`]
  - `bandit ==1.9.4`
  - `pytest ==9.1.1` → [Updates: `==9.2.0`]
  - `pytest-cov ==7.1.0`
@@ -624,7 +626,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>flake.nix (1)</summary>
 
- - `pip-licenses 5.5.5` → [Updates: `6.0.0`]
+ - `pip-licenses 5.5.5` → [Updates: `6.0.1`]
 
 </details>
 
