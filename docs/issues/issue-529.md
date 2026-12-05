@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-04-29T14:40:41Z
-updated: 2026-12-04T01:17:52Z
+updated: 2026-12-04T17:34:46Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/devkit/issues/529
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-04T03:01:09.678Z
+synced: 2026-12-05T10:28:15.019Z
 ---
 
 # [Issue 529]: [Dependency Dashboard](https://github.com/vig-os/devkit/issues/529)
@@ -36,7 +36,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - [ ] <!-- rebase-branch=renovate/actions-create-github-app-token-digest -->[chore(deps): update actions/create-github-app-token digest to f418cff](../pull/1903)
  - [ ] <!-- rebase-branch=renovate/github-codeql-action-digest -->[chore(deps): update github/codeql-action digest to 915412f](../pull/1867)
  - [ ] <!-- rebase-branch=renovate/github-actions-(minor-and-patch) -->[ci(actions): update github-actions (minor and patch)](../pull/1868) (`actions/dependency-review-action`, `actions/download-artifact`, `actions/setup-node`, `actions/upload-artifact`, `anchore/sbom-action`, `aquasecurity/trivy`, `astral-sh/setup-uv`, `cachix/install-nix-action`, `dataaxiom/ghcr-cleanup-action`, `docker/login-action`, `ossf/scorecard-action`, `sigstore/cosign-installer`)
- - [ ] <!-- rebase-branch=renovate/npm-(minor-and-patch) -->[build(npm): update dependency @devcontainers/cli to v0.91.0](../pull/1981)
+ - [ ] <!-- rebase-branch=renovate/npm-(minor-and-patch) -->[build(npm): update dependency @devcontainers/cli to v0.92.0](../pull/1981)
  - [ ] <!-- rebase-branch=renovate/python-(minor-and-patch) -->[build(pip): update python (minor and patch)](../pull/1904) (`bcrypt`, `github-backup`, `pytest`, `pytest-docker`, `pyyaml`)
  - [ ] <!-- rebase-branch=renovate/cachix-install-nix-action-32.x -->[ci(actions): update cachix/install-nix-action action to v32](../pull/2091)
  - [ ] <!-- rebase-branch=renovate/node-26.x -->[ci(actions): update dependency node to v26](../pull/1982)
@@ -577,7 +577,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>package.json (1)</summary>
 
- - `@devcontainers/cli 0.89.0` → [Updates: `0.91.0`]
+ - `@devcontainers/cli 0.89.0` → [Updates: `0.92.0`]
 
 </details>
 
