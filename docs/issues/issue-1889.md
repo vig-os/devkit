@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-10-14T19:40:23Z
-updated: 2026-10-14T19:40:38Z
+updated: 2026-12-06T00:04:56Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/1889
-comments: 0
+comments: 1
 labels: feature, area:workspace, effort:small
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-10-15T07:15:45.330Z
+synced: 2026-12-06T10:09:46.695Z
 ---
 
 # [Issue 1889]: [[FEATURE] Rust: opt-in sccache for the dev shell (persistent dir, never inside crane derivations)](https://github.com/vig-os/devkit/issues/1889)
@@ -48,4 +48,17 @@ Opt-in; no behaviour change unless enabled.
 ### Changelog Category
 
 Added
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 6, 2026 at 12:04 AM_
+
+Context from epic #2115: this issue **stays**. Shared/CI sccache is out (unsigned, shared-write, useless inside the sandbox), but dev-shell-only, host-local sccache is the right tool for one case: many fresh worktrees per host. Each starts with an empty `target/` and would otherwise compile every dependency.
+
+One adjustment: read `SCCACHE_DIR` from the environment when the host provides one, the convention from #2108, and fall back to the persistent per-user dir otherwise. The host then decides where the cache lives and how large it may grow.
+
+Open question to measure, not assume: sccache cache keys include absolute paths, and every worktree has a different path, so hit rates across worktrees need checking.
+
 
