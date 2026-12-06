@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Re-verify the Nix image exceptions that expired on 2026-11-25 and 2026-12-02 or were due on 2026-12-09** ([#2090](https://github.com/vig-os/devkit/issues/2090))
+  - All 13 are still live findings, and none is fixed at the pinned nixpkgs rev in a way vulnix can see, so none is deleted. Each is re-dated by its remediation lever, one block per Wednesday.
+  - rsync CVE-2026-119741 is fixed by rsync 3.5.2, which the open weekly pin advance already ships. The entry now expires on 2026-12-16 and is deleted after that advance lands.
+  - SQLite CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 still have no 26.05 fix. They now expire on 2027-01-06, together with CVE-2026-119586, whose upstream CLI hardening now has an open 26.05 backport.
+  - Brotli CVE-2026-111497 is still a CPE collision with the Go port and now expires on 2027-01-13. The six glibc 2.42 CVEs are fixed by the patch nixpkgs applies at the pin, which vulnix cannot see; they now expire on 2027-01-20.
+
 ## [1.19.2](https://github.com/vig-os/devkit/releases/tag/1.19.2) - 2026-11-18
 
 ### Fixed

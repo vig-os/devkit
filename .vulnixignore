@@ -94,6 +94,18 @@
 # closed unmerged. Grid: glibc 11-25, Brotli + rsync 12-02, sqlite 12-09,
 # fzf 12-16, Class-1 2027-06-23.
 #
+# RECONCILED 2026-12-07 (#2090, #2092, #2105): the glibc block (11-25), the
+# Brotli and rsync blocks (12-02) and the sqlite block (12-09, two days out)
+# were re-verified against the dev-lane scan of nightly run 45643400500
+# (2026-11-25, the last scan before the register went red; the pin 08d3a975
+# has not moved since), NVD and the nixpkgs branches. All 13 entries are
+# still live findings, and none is fixed at the pin in a form vulnix can see,
+# so none is deleted. They are re-dated by lever, one block per Wednesday. rsync goes to 12-16: the open pin
+# advance #1821 ships the fix. sqlite goes to 2027-01-06: no 26.05 fix has
+# landed. Brotli (Class-1 CPE collision) goes to 01-13 and glibc
+# (patched-in-nixpkgs) to 01-20. Grid: fzf + rsync 12-16, sqlite 2027-01-06,
+# Brotli 01-13, glibc 01-20, Class-1 06-23.
+#
 # Tracking: https://github.com/vig-os/devkit/issues/637
 
 # ============================================================================
@@ -139,7 +151,18 @@ CVE-2026-27820
 #   package/version scope keeps Google's vulnerable 1.2.0 blocking.
 #   Review 2026-11-25 against NVD/vendor matching; expires on its own Wednesday
 #   2026-12-02 (30 days after verification), rather than the yearly Class-1 grid.
-Expiration: 2026-12-02
+# Re-verified 2026-12-07 (#2092): still a live finding against brotli 1.2.1 in
+#   nightly run 45643400500 (dev lane, 2026-11-25, pin 08d3a975). NVD
+#   re-analysed the CVE on 2026-12-03, and the collision is unchanged: the
+#   google:brotli ranges still end below 1.2.1 (< 1.0.10, 1.1.0 to < 1.1.1,
+#   1.2.0 to < 1.2.1), and cpe:2.3:a:andybalholm:brotli:*:*:*:*:*:go:*:* still
+#   lists versions below 1.2.7. The pin 08d3a975, the open pin-advance PR #1821
+#   (nixpkgs 9aa1957a), nixos-26.05 head 64ac961a and nixpkgs-unstable head
+#   0239e853 all ship Google's 1.2.1, so no pin advance can clear it. The exit
+#   is an NVD correction of the Go-port CPE. Expires on its own Wednesday,
+#   2027-01-13: the 30-day cadence lands on 2027-01-06, which holds the sqlite
+#   block, so this block takes the next week.
+Expiration: 2027-01-13
 CVE-2026-111497@brotli@1.2.1
 
 # --- Class 2: recent CVEs vulnix matches by package version against the
@@ -173,7 +196,24 @@ CVE-2026-111497@brotli@1.2.1
 #   contains all six fixes; the pin advance additionally clears other packages.
 #   Review again on its own Wednesday, 2026-11-25; delete if the NVD ranges
 #   stop matching or vulnix learns to recognize the aggregate patch.
-Expiration: 2026-11-25
+# Re-verified 2026-12-07 (#2090) at the current pin 08d3a975, which ships
+#   glibc 2.42-103 (the 2.42-100 above is the older 1f607aa7 build). All six
+#   are still live findings against glibc 2.42-103 in nightly run 45643400500
+#   (dev lane, 2026-11-25); CVE-2026-5435 also still matches the unstable
+#   glibc 2.44-57. The pinned derivation still applies 2.42-master.patch
+#   unconditionally:
+#   https://github.com/NixOS/nixpkgs/blob/08d3a97586f6b6343b3b5e799980773629432610/pkgs/development/libraries/glibc/common.nix
+#   All six fix commits below occur as `commit <sha>` headers in that patch:
+#   https://github.com/NixOS/nixpkgs/blob/08d3a97586f6b6343b3b5e799980773629432610/pkgs/development/libraries/glibc/2.42-master.patch
+#   The patch is byte-identical at nixos-26.05 head 64ac961a and at the open
+#   pin-advance PR #1821 (nixpkgs 9aa1957a), so the next advance keeps the
+#   fixes. NVD (checked 2026-12-07) still matches 2.42: 15281 is < 2.43,
+#   5435 is open-ended from 2.2, and the other four end at 2.43. These are
+#   fixed defects that vulnix cannot see, so no pin advance clears them. The
+#   exit is unchanged: delete them once the NVD ranges stop matching or vulnix
+#   credits the aggregate patch. Expires on its own Wednesday, 2027-01-20, the
+#   last of the renewed blocks, because no lever is in flight.
+Expiration: 2027-01-20
 # CVE-2025-15281 — reset wordexp_t fields with WRDE_REUSE.
 #   https://sourceware.org/git/?p=glibc.git;a=commit;h=cbf39c26b25801e9bc88499b4fd361ac172d4125
 CVE-2025-15281
@@ -432,6 +472,14 @@ CVE-2026-53433
 # NVD lists no other CVE with CVSS >= 7.0 for sqlite 3.53.3 or rsync 3.5.0
 # (the seven further sqlite 2026-10-30 CVEs are 2.5-5.5 and do not gate).
 #
+# RECONCILED 2026-12-07 (#2092, #2105). All five are still live findings in
+# the dev lane of nightly run 45643400500 (2026-11-25), the last scan before
+# the register went red. The pin is still 08d3a975. NVD (checked 2026-12-07)
+# is unchanged: sqlite:sqlite < 3.54.0 for 119373/119374/119379, <= 3.54.1
+# for 119586, samba:rsync <= 3.5.1. The open weekly advance #1821 now moves
+# the pin to nixpkgs 9aa1957a (2026-11-29). That rev contains 190957f1 and
+# ships rsync 3.5.2, so it clears rsync, but it still ships sqlite 3.53.3.
+#
 # Scope: EXACT CVE@pname@version keys (pname/version as printed by the gate),
 # so a later build of either package at another version is gated afresh.
 # ============================================================================
@@ -452,10 +500,19 @@ CVE-2026-53433
 #   tag version-3.53.4 (the closed #547246 would not have helped). Exit: the
 #   pin advance that ships sqlite >= 3.54.0; delete 119373/119374/119379
 #   then. 119586 then needs a re-keyed, re-verified entry, not a renewal.
-# Expiry 2026-12-09: three Monday advances fall inside the window (11-23,
-#   11-30, 12-07). It sits on its own Wednesday, one week after rsync, because
-#   its lever is a 26.05 backport that does not exist yet.
-Expiration: 2026-12-09
+# Lever, re-checked 2026-12-07: unchanged for 119373/119374/119379. The pin
+#   08d3a975, #1821's 9aa1957a, nixos-26.05 head 64ac961a, release-26.05 head
+#   0cc73136, staging-26.05 head 738fe424 and staging-next-26.05 head 6faa7aab
+#   all ship 3.53.3 with no CVE-named patches, and no 26.05 PR for sqlite
+#   3.54.x or for these three CVEs is open. nixpkgs-unstable head 0239e853
+#   ships 3.54.0. For 119586 a lever now exists; see its entry below.
+# Expiry 2027-01-06: four Monday advances fall inside the window (12-14,
+#   12-21, 12-28, 2027-01-04). The three-week window of the last renewal
+#   would end on 2026-12-30, in the year-end week, when a Thursday red would
+#   sit unattended; the next Wednesday is used instead. It sits on its own
+#   Wednesday after rsync, because its lever is a 26.05 change that has not
+#   merged.
+Expiration: 2027-01-06
 # CVE-2026-119373 (GHSA-mw7g-h5m4-mrxh) — FTS5 heap overflow in
 #   fts5MergeRowidLists(); needs a detail=none FTS5 table with negative rowids
 #   and a prefix MATCH query. Fixed in sqlite 3.54.0 (upstream commit
@@ -483,6 +540,17 @@ CVE-2026-119379@sqlite@3.53.3
 #   exists. The entry is accepted as not-exploitable without that deliberate,
 #   unsafe two-step user action. It stays under the exact @3.53.3 key, so the
 #   sqlite version change at the pin advance re-gates it for fresh triage.
+#   UPDATE 2026-12-07: upstream has since committed CLI hardening for it on
+#   trunk (sqlite.org/src check-ins d684ccc9ec4e41d8, f2be7c2a98f2dc65,
+#   d486e997908bbd1b and 8981033053d69c0a), not yet in a release: 3.54.1
+#   (2026-10-16) is still the latest, and sqlite.org/cves.html still says "not
+#   a bug in the core SQLite library" (both checked 2026-12-07). nixpkgs
+#   carries the four as CVE-named patches on staging (NixOS/nixpkgs#591125,
+#   merged 2026-11-24 as ab68983d). The 26.05 backport,
+#   NixOS/nixpkgs#592796 (base staging-26.05), is open with changes
+#   requested. No 26.05 branch has it yet. vulnix credits CVE-named patches,
+#   so the exit is the pin advance that carries that backport: vulnix stops
+#   reporting 119586 at 3.53.3, and the entry is deleted then.
 CVE-2026-119586@sqlite@3.53.3
 
 # rsync 3.5.0 — direct member of the image env (flake.nix imageTools and
@@ -505,7 +573,20 @@ CVE-2026-119586@sqlite@3.53.3
 #   One window would be enough on the happy path, but #1821 is red, and its
 #   next refresh must move past b349185b. The date is shared with the
 #   one-entry Brotli Class-1 block, so two entries expire that day, not a cliff.
-Expiration: 2026-12-02
+# Renewed 2026-12-07 (#2092): the advance stalled, as feared above. #1821
+#   never merged, so the pin did not move; its latest CI run (46456042809,
+#   2026-11-30) is red on the expired glibc block above. The entry is still a live finding
+#   against rsync 3.5.0 in nightly run 45643400500 (dev lane, 2026-11-25),
+#   and NVD (checked 2026-12-07) still ranges samba:rsync up to 3.5.1. The fix
+#   is now in the advance itself: #1821's refreshed rev 9aa1957a (2026-11-29)
+#   descends from 190957f1 and ships rsync 3.5.2, as does nixos-26.05 head
+#   64ac961a (2026-12-04). This reconcile removes the expiry failures that
+#   keep #1821 red. Exit: merge that advance (or its next refresh), then
+#   delete the entry after the first nightly scan on the new pin. Do not
+#   renew it again: a second expiry means the advance itself is broken.
+# Expiry 2026-12-16: two Monday windows (12-07, 12-14). It shares the date
+#   with the two-entry fzf block (#2083), so three entries expire that day.
+Expiration: 2026-12-16
 # CVE-2026-119741 (GHSA-56w4-j8c7-xvrw) — CVSS 7.5 AV:N/PR:N, availability
 #   only: unbounded strong-checksum work in the delta-transfer sender's
 #   hash_search() when a malicious receiver sends colliding weak checksums;
