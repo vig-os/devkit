@@ -1,5 +1,5 @@
 """The ``harness`` command: ``check``, ``validate``, ``render [--check]``, ``refcheck``,
-``prcheck`` and ``judge``."""
+``prcheck``, ``ci-local`` and ``judge``."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 
 from vig_utils.harness import judge
 from vig_utils.harness.check import run_check, run_validate
+from vig_utils.harness.cilocal import run_ci_local
 from vig_utils.harness.prcheck import run_prcheck
 from vig_utils.harness.refcheck import run_refcheck
 from vig_utils.harness.views import run_render
@@ -90,6 +91,28 @@ def _prcheck(commands: argparse._SubParsersAction) -> None:
     )
 
 
+def _pr_number(text: str) -> int:
+    """A PR number: a positive integer."""
+    number = int(text)
+    if number < 1:
+        raise ValueError(text)
+    return number
+
+
+def _ci_local(commands: argparse._SubParsersAction) -> None:
+    """``harness ci-local <pr>`` (ADR-harness §5)."""
+    parser = commands.add_parser(
+        "ci-local",
+        help="run gate.steps at a PR's head in a clean worktree and post "
+        "gate.local_context",
+        description="Exit 0 when every step passes, 1 when a step fails or "
+        "errors or the run errors, 2 when it refuses (no flake: DEVKIT_MODE "
+        "devcontainer or bare).",
+    )
+    parser.add_argument("pr", type=_pr_number, help="the PR number")
+    _root(parser)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch; usage errors exit 2."""
     parser = argparse.ArgumentParser(
@@ -129,8 +152,11 @@ def main(argv: list[str] | None = None) -> int:
     for command in (check, validate):
         _ref(command)
     _prcheck(commands)
+    _ci_local(commands)
     _judge(commands)
     args = parser.parse_args(argv)
+    if args.command == "ci-local":
+        return run_ci_local(args.root, args.pr)
     if args.command == "prcheck":
         return run_prcheck(args.root, args.base, args.head, args.body_file, args.pr)
     if args.command == "judge":

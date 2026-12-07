@@ -989,7 +989,13 @@ The default-off groups:
   scaffolds:
   - the managed `justfile.harness`: `just harness-check [base]` runs
     `harness check`, `harness validate`, `harness render --check` and
-    `harness refcheck`, and `just roadmap` runs `harness render`;
+    `harness refcheck`, `just roadmap` runs `harness render`,
+    `just prcheck <base> <pr>` runs `harness prcheck` on the PR's body, and
+    `just ci-local <pr>` runs `harness ci-local`, the local gate of
+    [ADR-harness §5](rfcs/ADR-harness.md#5-mechanism-boundary-2121-2122). It
+    exports `HARNESS_BASE`, `HARNESS_PR` and `HARNESS_HEAD_SHA` into every
+    `gate.steps` step, and `harness-check` and `prcheck` default to them. It
+    needs a flake: in the `devcontainer` and `bare` modes it refuses (exit 2);
   - the seeds `docs/process/harness.yaml` (the contract-1 defaults of ADR §2),
     `docs/process/ownership.yaml`, `docs/process/operating-model.md`,
     `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its

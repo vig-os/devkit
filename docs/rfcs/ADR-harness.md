@@ -766,6 +766,28 @@ It needs a flake, so it runs in the `direnv` and `both` modes. In
 then be hosted contexts. This is a documented limit. The status context carries
 no host name (site-agnostic).
 
+The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 3)
+fill in the rest of `ci-local`:
+
+- **PR context.** `ci-local` exports `HARNESS_PR` (the number), `HARNESS_BASE`
+  (the PR's base as `origin/<base>`) and `HARNESS_HEAD_SHA` into every step.
+  The `justfile.harness` recipes default to them
+  (`harness-check base=env("HARNESS_BASE", "")`, and the `prcheck` recipe), so
+  the seeded gate is green on a correct PR. Outside a PR context the variables
+  are unset, and the rules that need a base fail closed and say so; they never
+  pass silently.
+- **Exit codes**, as `harness judge`: 0 = pass; 1 = a step failed or errored,
+  or the run errored; 2 = refused, or a usage error.
+- **`batch.gate_target_minutes`** is procedure (§2) and is not enforced. A run
+  over the target prints a notice that never gates, and the event records the
+  duration.
+- **Step outcome.** A step that exits 1 is `fail`. Any other non-zero exit is
+  `error`, and so is a dev shell that cannot start, which ends the run before
+  any step. The steps run in order and the run stops at the first step that does
+  not pass. The event records each step that ran and the run's outcome.
+- The gate (`gate.*`, `batch.gate_target_minutes`) and `DEVKIT_MODE` are read at
+  the base, as every guard's config is (Invariants, above).
+
 **The trunk.** In this ADR the **trunk** is the branch `land` merges topic PRs
 into: `main` under `DEVKIT_WORKFLOW=trunk`, and `dev` under `gitflow`. Under
 gitflow `main` is the release branch, reached only by the release train.
