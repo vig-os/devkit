@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **harness: config loader and `harness check`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - New `harness` command in `vig-utils`; `harness check [--root PATH] [--ref REF]` reads the harness config from the working tree or a git ref, validates it against config contract 1 and fails closed (exit 1) on any error
+  - Runs the conformance invariants "every ADR area is in the vocabulary" and "ownership never repeats an ADR scope"
+
 ### Changed
 
 ### Deprecated

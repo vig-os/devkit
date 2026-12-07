@@ -36,6 +36,7 @@ uv run check-action-pins --help
 | `derive-branch-summary` | Shell wrapper | Generate branch-summary slug from an issue title |
 | `check-skill-names` | Shell wrapper | Enforce skill directory naming convention |
 | `setup-labels` | Shell wrapper | Sync labels from `.github/label-taxonomy.toml` |
+| `harness` | Python | Harness mechanism; `harness check` validates the harness config ([ADR](../../docs/rfcs/ADR-harness.md)) |
 | `vig-utils` | Python | Utility entrypoint (`version`, `sed`) for sync/build scripts |
 
 ## Command reference
@@ -225,6 +226,35 @@ into the effective taxonomy: its labels are created/updated alongside the
 canonical ones, `--prune` only deletes labels absent from *both* files, and on a
 `name` collision the local entry wins (overrides the canonical
 color/description). `--dry-run` previews the merged result.
+
+### `harness check`
+
+Validates a consumer's harness config against the versioned config contract of
+[ADR-harness](../../docs/rfcs/ADR-harness.md) §2, then runs the conformance
+invariants.
+
+```bash
+harness check [--root PATH] [--ref REF]
+```
+
+- Reads `docs/process/harness.yaml`, `docs/process/ownership.yaml`,
+  `<tracking.dir>/milestones.yaml`, the `tracking.now_source` file and the
+  header lines of the ADRs in `adr.dir`. `--ref` reads them at a git ref
+  instead of the working tree, as a guard does for a PR's base.
+- `contract:` lives in `harness.yaml` and selects the schema major
+  (`vig_utils/harness/schemas/<file>.v<major>.schema.json`) of every file.
+  Write it as an integer (`1`) or a quoted string (`"1.0"`); an unquoted `1.0`
+  is a YAML float and is rejected. This devkit reads contract 1.
+- Unknown keys fail, except top-level `x-*` mappings and `deliver.settings`.
+  Absent keys take the defaults written in the schemas.
+- `tracking.vocabulary.<axis>.add` extends the default kinds, statuses,
+  severities and methods; an added severity must name its `urgency`
+  (a `triage.urgency` member or `derived`). Defaults cannot be removed or
+  renamed in contract 1.
+- Invariants: every ADR `Areas` name is in `ownership.yaml: areas`, and no
+  ownership glob repeats an ADR `Scope` glob.
+- Exit codes: `0` valid (deprecation warnings go to stderr), `1` any config
+  error or invariant failure (every finding is printed), `2` usage error.
 
 ### `vig-utils` (utility helper)
 

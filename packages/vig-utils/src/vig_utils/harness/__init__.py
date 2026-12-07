@@ -1,7 +1,8 @@
 """The opt-in harness mechanism (docs/rfcs/ADR-harness.md).
 
 So far: the config contract (the schemas under ``schemas/`` and
-:mod:`vig_utils.harness.contract`) and the tracking vocabulary
-(:mod:`vig_utils.harness.vocabulary`). The loader and ``harness check`` build on
-them (#2121).
+:mod:`vig_utils.harness.contract`), the tracking vocabulary
+(:mod:`vig_utils.harness.vocabulary`), the loader
+(:mod:`vig_utils.harness.config`, reading the working tree or a git ref) and
+the ``harness check`` command (:mod:`vig_utils.harness.check`).
 """
