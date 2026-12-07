@@ -171,7 +171,7 @@
       "type": "object", "additionalProperties": false, "default": {},
       "properties": {
         "provider": {"enum": ["auto", "s1", "haiku", "self"], "default": "auto"},
-        "model": {"type": ["string", "null"], "minLength": 1, "default": null, "$comment": "#2120 decides model-id normalisation; contract 1 only types it."},
+        "model": {"type": ["string", "null"], "minLength": 1, "default": null, "$comment": "Typed only; harness judge record lowercases a model name before it checks and records it (#2120)."},
         "min_confidence": {"$ref": "#/$defs/share", "default": 0.85},
         "haiku_samples": {"$ref": "#/$defs/count", "default": 3},
         "types": {"type": "object", "default": {}, "propertyNames": {"pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)*$"},

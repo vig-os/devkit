@@ -151,7 +151,8 @@ def _manifest_resource(source: Source, key: str, definition: str) -> str:
     return value
 
 
-def _warn(message: str) -> None:
+def print_warning(message: str) -> None:
+    """Print one ``harness: warning:`` line to stderr."""
     print(f"harness: warning: {message}", file=sys.stderr)
 
 
@@ -355,7 +356,7 @@ def emit(  # noqa: PLR0913 - the record's inputs plus three injectable effects
     *,
     environ: Mapping[str, str] | None = None,
     time_ns: Callable[[], int] = time.time_ns,
-    warn: Callable[[str], None] = _warn,
+    warn: Callable[[str], None] = print_warning,
 ) -> bool:
     """Record one event; return whether it was written. Never raises for a failed record.
 

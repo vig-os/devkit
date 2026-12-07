@@ -25,10 +25,10 @@ def _ref(parser: argparse.ArgumentParser) -> None:
 
 
 def _judge(commands: argparse._SubParsersAction) -> None:
-    """``harness judge prepare`` (ADR-harness §4); ``record`` and ``verdict`` follow."""
+    """``harness judge prepare|record|verdict`` (ADR-harness §4)."""
     parser = commands.add_parser(
         "judge",
-        help="the fast judge: prepare a request",
+        help="the fast judge: prepare a request, record its answer, give a verdict",
         description="Exit 0 with JSON on stdout, 1 on a config or I/O error, "
         "2 when the call is refused.",
     )
@@ -44,7 +44,19 @@ def _judge(commands: argparse._SubParsersAction) -> None:
         metavar="NAME=VALUE|NAME=@FILE",
         help="one input of the type; repeat for each",
     )
-    _root(prepare)
+    record = calls.add_parser("record", help="record the provider's answer")
+    record.add_argument("--call-id", required=True, help="the call_id from prepare")
+    record.add_argument("--provider", required=True, choices=judge.PROVIDERS)
+    record.add_argument("--label", help="the label returned (s1, self)")
+    record.add_argument("--p", type=float, help="the probability s1 returned (s1)")
+    record.add_argument("--samples", metavar="A,B,C", help="the haiku sample labels")
+    record.add_argument("--model", help="the model name; recorded in lowercase")
+    record.add_argument("--provider-call-id", help="the provider's own call id")
+    verdict = calls.add_parser("verdict", help="record whether a call was right")
+    verdict.add_argument("call_id")
+    verdict.add_argument("verdict", choices=judge.VERDICTS)
+    for command in (prepare, record, verdict):
+        _root(command)
 
 
 def main(argv: list[str] | None = None) -> int:

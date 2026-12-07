@@ -30,6 +30,6 @@ class EventError(HarnessError):
 class JudgeError(HarnessError):
     """A ``harness judge`` call refused for its input; ``errors`` lists every reason.
 
-    An unknown type, or an input that is missing, unknown, repeated, unreadable
-    or over its ``max_chars``. The CLI exits 2.
+    Bad arguments, an input over its limit, a label outside the type, or a
+    call_id that was never prepared (or is already recorded). The CLI exits 2.
     """
