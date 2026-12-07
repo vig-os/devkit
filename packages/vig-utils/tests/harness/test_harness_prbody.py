@@ -237,18 +237,18 @@ MARKUP = (
 
 
 @pytest.mark.parametrize(
-    "body",
+    ("body", "line"),
     [
-        "[alpha]: https://example.com\n\nImplements: [[alpha]]",
-        "Implements: <!-- note --> [[alpha]]",
-        "Implements: `[[alpha]]`",
-        "Implements: [[alpha]] *now*",
+        ("[alpha]: https://example.com\n\nImplements: [[alpha]]", 3),
+        ("Implements: <!-- note --> [[alpha]]", 1),
+        ("Implements: `[[alpha]]`", 1),
+        ("Implements: [[alpha]] *now*", 1),
+        ("Implements: [[alpha]] <!-- a\nb -->", 1),
     ],
 )
-def test_an_implements_line_with_markup_fails_closed(body):
+def test_an_implements_line_with_markup_fails_closed(body, line):
     """Kills: markup (a link definition, say) silently dropping a declared key."""
     parsed = parse(body)
-    line = body.count("\n") + 1
     assert parsed.errors == (f"body line {line}: Implements: {MARKUP}",)
     assert (parsed.declared, parsed.keys) == (True, ())
 
