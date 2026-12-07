@@ -406,6 +406,9 @@ harness judge verdict <call_id> right|wrong|unsure [--root PATH]
   `agent` or `null`) and emits `harness.judge`. A call is recorded once, and
   only after `prepare` issued its call id. `latency_ms` is the time from
   `prepare` to `record`, so it includes the caller's own overhead.
+- A call-state file under `.harness/judge/` that is torn, unparsable, of the
+  wrong shape, names an unknown type, or is not a regular file (a FIFO cannot
+  hang `record` or `verdict`) is an error, exit `1`, never an absent call.
 - `verdict` needs a recorded call; it prints `{call_id, type, label, verdict}`
   and emits `harness.judge.verdict`. In an agent session with s1, the skill
   also rates the call with `s1_rate`.
