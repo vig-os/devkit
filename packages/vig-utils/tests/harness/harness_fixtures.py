@@ -28,6 +28,12 @@ MINIMAL = {
     "- Areas: core\n\nBody text.\n",
     "docs/adr/README.md": "# ADR index\n",
 }
+# The manifest and AGENTS.md that the default ``harness_files`` globs and the
+# resource stamp need (ADR-harness §3).
+MANIFEST = (
+    "# vig-os devkit configuration\nDEVKIT_VERSION=2.0.0\nDEVKIT_REPO=owner/name\n"
+)
+AGENTS = "# Agents\n"
 
 
 def write_repo(
@@ -48,6 +54,12 @@ def write_repo(
             data = text if isinstance(text, bytes) else text.encode()
             path.write_bytes(data)
     return root
+
+
+def consumer(root: Path, harness_extra: str = "", **files: str | None) -> Path:
+    """The minimal config plus the manifest and AGENTS.md that the default globs need."""
+    files = {".vig-os": MANIFEST, "AGENTS.md": AGENTS, **files}
+    return write_repo(root, harness_extra, **files)
 
 
 def git(root: Path, *args: str) -> str:
