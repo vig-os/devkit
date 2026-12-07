@@ -23,6 +23,7 @@ outage behind a longer wall time, and the agent fallback already exists.
 from __future__ import annotations
 
 import json
+import ssl
 from http.client import HTTPException, HTTPSConnection
 from typing import TYPE_CHECKING, Any
 
@@ -57,10 +58,15 @@ def _error_type(raw: bytes) -> str:
 def _post(body: bytes, key: str) -> bytes:
     """POST one Messages request over TLS; return a 2xx body or raise HaikuError.
 
-    ``HTTPSConnection`` can only speak HTTPS to the fixed host, so the key never
-    travels in plain text and no redirect is followed.
+    ``HTTPSConnection`` can only speak HTTPS to the fixed host, with a context
+    from :func:`ssl.create_default_context` that verifies the certificate chain
+    and the host name, so the key never travels in plain text and no redirect
+    is followed.
     """
-    connection = HTTPSConnection(HOST, timeout=TIMEOUT)
+    connection = HTTPSConnection(
+        HOST, timeout=TIMEOUT, context=ssl.create_default_context()
+    )
+    bad_headers = False
     try:
         connection.request(
             "POST",
@@ -74,10 +80,17 @@ def _post(body: bytes, key: str) -> bytes:
         )
         response = connection.getresponse()
         status, raw = response.status, response.read(MAX_BODY)
+    except ValueError:
+        # http.client refuses a header value with CR/LF or outside latin-1 and
+        # quotes the value. The caller validates the key; this is the backstop,
+        # raised outside the handler so no traceback context holds the key.
+        bad_headers = True
     except (OSError, HTTPException) as error:  # a timeout is an OSError
         raise HaikuError(f"network error: {type(error).__name__}") from None
     finally:
         connection.close()
+    if bad_headers:
+        raise HaikuError("the request headers are invalid")
     if not 200 <= status < 300:  # noqa: PLR2004
         raise HaikuError(f"HTTP {status} ({_error_type(raw)})")
     return raw

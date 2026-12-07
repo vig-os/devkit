@@ -27,7 +27,10 @@ samples (:mod:`vig_utils.harness.haiku`) and :func:`record`. It resolves the
 provider as ADR §4 says a script must: ``auto`` is ``haiku`` when
 ``ANTHROPIC_API_KEY`` and ``judge.model`` are both set, else ``self``; ``self``
 raises :class:`Deferred` (exit 3, the request printed) so the calling agent
-judges it. A ``haiku`` pin without the key or the model, and an ``s1`` pin
+judges it. ``ANTHROPIC_API_KEY``, when set, must be one printable ASCII token,
+else it is a config error that never quotes it. ``judge.model`` is lowercased
+once, so the id sent is the id recorded. A ``haiku`` pin without the key or the
+model, and an ``s1`` pin
 (s1 exists only in agent sessions), are config errors before anything is
 prepared. A failed sample under ``auto`` is the same deferral; under a
 ``haiku`` pin it is an error naming the call, which stays prepared and
@@ -109,6 +112,8 @@ _MODEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _PROVIDER_CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 KEY_ENV = "ANTHROPIC_API_KEY"
+# A key is one printable ASCII token: no whitespace, no control characters.
+_API_KEY = re.compile(r"[\x21-\x7e]+")
 
 _TO = {"owner_only": "owner", "high_stakes": "agent", "low_confidence": "agent"}
 # The exact shape of each call-state file; bool is not an int here.
@@ -632,10 +637,14 @@ def script_provider(judge: Mapping[str, Any], env: Mapping[str, str]) -> str:
         )
     if pinned == "self":
         return "self"
+    key = env.get(KEY_ENV)
+    if key and not _API_KEY.fullmatch(key):
+        # Never quote the value: a CR from a CRLF .env would carry it to a log.
+        raise ConfigError([f"{KEY_ENV} is not a valid API key"])
     missing = [
         name
         for name, value in (
-            (KEY_ENV, env.get(KEY_ENV)),
+            (KEY_ENV, key),
             ("judge.model", judge["model"]),
         )
         if not value
@@ -673,10 +682,11 @@ def run(
             else f"set {KEY_ENV} and judge.model to use haiku"
         )
         raise Deferred(request, f"provider self: {why}; judge the request")
+    model = judge["model"].lower()  # the id sent is the id record stores
     try:
         labels = haiku.samples(
             request["prompt"],
-            judge["model"],
+            model,
             env[KEY_ENV],
             request["labels"],
             judge["haiku_samples"],
@@ -686,9 +696,7 @@ def run(
         if judge["provider"] == "haiku":
             raise OSError(reason) from None
         raise Deferred(request, f"{reason}; provider self") from None
-    decision = record(
-        root, request["call_id"], "haiku", samples=labels, model=judge["model"]
-    )
+    decision = record(root, request["call_id"], "haiku", samples=labels, model=model)
     return {"call_id": request["call_id"], **decision}
 
 
