@@ -271,7 +271,10 @@ later slices of [#2119](https://github.com/vig-os/devkit/issues/2119).
   and `kvlistValue` lists become objects keyed by name (a repeated key is an
   error), `arrayValue` becomes a list, and `intValue` becomes an integer. An
   `intValue` must be a canonical decimal string in the signed 64-bit range, as
-  OTLP/JSON writes it.
+  OTLP/JSON writes it. Decoding is strict, so an already-decoded line is
+  rejected. Doubles must be finite, and time stamps must fit 64 bits.
+- Schema patterns match the whole string (ECMA-262 `$`), so a trailing newline
+  never satisfies one.
 - Every object is closed, nothing is `null`, `body` is never present, and every
   string has an `enum`, a `const` or an anchored, length-bounded pattern. There
   is no free text: titles, paths (except the context-file ids of

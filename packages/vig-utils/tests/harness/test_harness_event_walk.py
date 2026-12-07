@@ -10,7 +10,16 @@
 
 The walk also requires every value position to be typed (an untyped ``{}``
 accepts any string) and every array to carry ``maxItems`` and typed ``items``.
-``if`` and ``not`` subschemas only select or forbid, so they are not walked.
+``if`` and ``not`` subschemas only select or forbid, so they are not walked;
+but on an object closed by ``unevaluatedProperties: false`` an ``if`` may name
+only declared keys, because a key a passing ``if`` names counts as evaluated.
+
+The walk understands a fixed set of keywords (``KEYWORDS``) and flags any other
+one, so a schema cannot route a value around it (``patternProperties``,
+``prefixItems``, ``anyOf``, ``dependentSchemas`` and the like).
+
+A pattern is anchored when its parsed top level starts with ``^`` and ends with
+``$``: ``^a|b$`` is an alternation of ``^a`` and ``b$`` and is not anchored.
 
 A pattern bounds its length when its maximum width is finite, or when the same
 schema sets ``maxLength`` (§3 states the context-file id that way: a pattern
@@ -22,7 +31,7 @@ from __future__ import annotations
 
 import copy
 import re._parser as regex_parser
-from re._constants import MAXREPEAT
+from re._constants import AT, AT_BEGINNING, AT_END, MAXREPEAT
 
 import pytest
 from vig_utils.harness.contract import schema
@@ -32,16 +41,14 @@ SKIPPED = ("if", "not")
 # A property no value can satisfy: absent by rule. jsonschema 4 drops the key from
 # the error path of a ``false`` subschema, so the schema spells it ``{"not": {}}``.
 FORBIDDEN = {"not": {}}
-SCHEMA_MAPS = ("properties", "$defs", "patternProperties")
-SCHEMA_LISTS = ("allOf", "anyOf", "oneOf", "prefixItems")
-SCHEMA_VALUES = (
-    "additionalProperties",
-    "items",
-    "propertyNames",
-    "then",
-    "else",
-    "contains",
-)
+SCHEMA_MAPS = ("properties", "$defs")
+SCHEMA_LISTS = ("allOf",)
+SCHEMA_VALUES = ("additionalProperties", "items", "propertyNames", "then", "else")
+ANNOTATIONS = ("$schema", "$id", "$comment", "title", "description")
+BOUNDS = ("required", "minProperties", "maxProperties", "minItems", "maxItems")
+BOUNDS += ("uniqueItems", "minLength", "maxLength", "minimum", "maximum")
+KEYWORDS = {*ANNOTATIONS, *BOUNDS, *TYPED, *SKIPPED, *SCHEMA_MAPS, *SCHEMA_LISTS}
+KEYWORDS |= {*SCHEMA_VALUES, "pattern", "unevaluatedProperties"}
 # Positions that hold a value or a key and so must say what they accept.
 VALUE_POSITIONS = ("properties", "additionalProperties", "items", "propertyNames")
 
@@ -54,11 +61,8 @@ def _types(node: dict) -> list:
 def _pattern_findings(node: dict, path: str) -> list[str]:
     pattern = node["pattern"]
     found = []
-    if not (
-        pattern.startswith("^")
-        and pattern.endswith("$")
-        and not pattern.endswith("\\$")
-    ):
+    top = list(regex_parser.parse(pattern))
+    if len(top) < 2 or top[0] != (AT, AT_BEGINNING) or top[-1] != (AT, AT_END):
         found.append(f"{path}: pattern {pattern!r} is not anchored")
     if (
         regex_parser.parse(pattern).getwidth()[1] >= MAXREPEAT
@@ -86,8 +90,25 @@ def _map_findings(node: dict, path: str) -> list[str]:
     return found
 
 
+def _selector_findings(node: dict, path: str) -> list[str]:
+    """Keys an ``if`` names on a closed-by-unevaluated object must be declared."""
+    if node.get("unevaluatedProperties", True) is not False:
+        return []
+    declared = node.get("properties", {})
+    selectors = [node, *node.get("allOf", [])]
+    return [
+        f"{path}: if names {key!r}, which the closed object does not declare"
+        for selector in selectors
+        for key in selector.get("if", {}).get("properties", {})
+        if key not in declared
+    ]
+
+
 def _node_findings(node: dict, path: str) -> list[str]:
-    found = []
+    found = [
+        f"{path}: unsupported keyword {key!r}" for key in node if key not in KEYWORDS
+    ]
+    found += _selector_findings(node, path)
     types = _types(node)
     if "null" in types or node.get("const", 0) is None or None in node.get("enum", []):
         found.append(f"{path}: allows null")
