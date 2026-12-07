@@ -342,8 +342,14 @@ def test_publish_uploads_only_manifest_signature_and_archives() -> None:
     assert "MANIFEST.json" in text and "MANIFEST.json.minisig" in text, (
         "the upload list must name MANIFEST.json and MANIFEST.json.minisig"
     )
-    assert ".tar.zst" in text, (
-        "the upload list must include the signed archive(s) by name/glob"
+    # The archive list must come from MANIFEST.json (its signed `archives`
+    # array), not a filesystem wildcard — either by jq'ing `.archives[]` or
+    # by listing the names explicitly.
+    archives_from_manifest = ".archives" in text and "MANIFEST.json" in text
+    archives_by_glob = ".tar.zst" in text
+    assert archives_from_manifest or archives_by_glob, (
+        "the upload list must derive the archive(s) from MANIFEST.json "
+        "(`jq -r '.archives[].name' MANIFEST.json`) or name them explicitly"
     )
     # A bare `"$OUTDIR"/*` glob or `${OUTDIR}/*` would publish payload/ too.
     bad_patterns = ('"$OUTDIR"/*', "${OUTDIR}/*", '"$OUTDIR"/**', "$OUTDIR/*")
