@@ -6,6 +6,7 @@ This document defines the release workflow, branching strategy, and automation f
 
 - [Branching Strategy](#branching-strategy)
 - [Release Workflow Overview](#release-workflow-overview)
+- [GitHub Latest and the latest-major ceiling](#github-latest-and-the-latest-major-ceiling)
 - [Detailed Release Steps](#detailed-release-steps)
 - [Scripts and Tools](#scripts-and-tools)
 - [CI/CD Integration](#cicd-integration)
@@ -212,7 +213,7 @@ graph TB
 3. **Candidate Publish** (`publish-candidate`): Build/test/publish `X.Y.Z-rcN` and dispatch cross-repo validation workflow
 4. **Cross-Repo Validation**: Smoke-test runs asynchronously after candidate and final publish; see `docs/CROSS_REPO_RELEASE_GATE.md`. Before promotion, **`promote-release.yml`** requires a published **final** (non-draft, non-prerelease) GitHub Release for the version tag on `devkit-smoke-test` so human acceptance downstream is reflected before `:latest` and the draft release are published.
 5. **Finalization & Post-Release**: Publish final image/tag, open a **draft** GitHub Release for human review, then merge PR to `main` and let sync automation update `dev`
-6. **Promote & cleanup**: `promote-release.yml` refuses a version below the highest published final release (`:latest` never moves backwards, [#1626](https://github.com/vig-os/devkit/issues/1626)), then updates `:latest`, publishes the draft release, merges the release PR, then runs a **best-effort** cleanup job (Refs [#463](https://github.com/vig-os/devkit/issues/463), [#583](https://github.com/vig-os/devkit/issues/583)): deletes GHCR RC image versions for `${VERSION}-rc*` (per-arch tags included) and matching RC cosign signatures, and deletes remote git RC tags for that base version when **no** GitHub Release is linked. GHCR deletes use **`GITHUB_TOKEN`** with **repo Admin** on the `devcontainer` package (see [Registry and cleanup tokens](#registry-and-cleanup-tokens-upstream)); the cleanup step fails loudly when RC tags remain. The cleanup job uses `continue-on-error`, so promote still completes. **Before this cleanup runs, migrate any consumers still pinned to an RC tag** (via `DEVCONTAINER_VERSION` in their `.vig-os` file) **to the final tag** — see [Phase 5](#phase-5-post-release-cleanup) ([#880](https://github.com/vig-os/devkit/issues/880)).
+6. **Promote & cleanup**: `promote-release.yml` refuses a version below the highest published final release (`:latest` never moves backwards, [#1626](https://github.com/vig-os/devkit/issues/1626)), then updates `:latest`, publishes the draft release (marked GitHub "Latest" only within the [latest-major ceiling](#github-latest-and-the-latest-major-ceiling)), merges the release PR, then runs a **best-effort** cleanup job (Refs [#463](https://github.com/vig-os/devkit/issues/463), [#583](https://github.com/vig-os/devkit/issues/583)): deletes GHCR RC image versions for `${VERSION}-rc*` (per-arch tags included) and matching RC cosign signatures, and deletes remote git RC tags for that base version when **no** GitHub Release is linked. GHCR deletes use **`GITHUB_TOKEN`** with **repo Admin** on the `devcontainer` package (see [Registry and cleanup tokens](#registry-and-cleanup-tokens-upstream)); the cleanup step fails loudly when RC tags remain. The cleanup job uses `continue-on-error`, so promote still completes. **Before this cleanup runs, migrate any consumers still pinned to an RC tag** (via `DEVCONTAINER_VERSION` in their `.vig-os` file) **to the final tag** — see [Phase 5](#phase-5-post-release-cleanup) ([#880](https://github.com/vig-os/devkit/issues/880)).
 
 ## Immutable releases, tag rulesets, and forward-fix policy
 
@@ -228,6 +229,72 @@ This section applies to **`vig-os/devcontainer`** (this repo) and, for matching 
 - **Deleting a published release tombstones its tag name**: with **immutable releases** enabled (org-enforced), deleting a **published** GitHub Release permanently retires the tag name — neither the tag nor a release for it can ever be re-created (attempts fail with `GH013: … creations restricted`). The version is **burned**; the only recovery is re-cutting the content as the next patch version. **Draft** releases never tombstone — deleting a draft is always safe. This is how the 1.5.0 train became a ghost ([#1301](https://github.com/vig-os/devkit/issues/1301)): a finalize restart deleted `devkit-smoke-test`'s published `1.5.0` release, tombstoning the tag, leaving the promote gate unpassable, and forcing a re-cut as `1.5.1` ([#1311](https://github.com/vig-os/devkit/pull/1311)). See [Restarting a Finalized Release — the Point of No Return](#restarting-a-finalized-release--the-point-of-no-return).
 - **Post-promote RC cleanup**: After a successful **`promote-release`** merge to `main`, automation may delete stale **git** RC tags (only when no GitHub Release is associated) and matching **GHCR** RC package versions for that base semver; see step 6 under [Release Phases](#release-phases). Tags tied to a published or draft GitHub Release are not removed by this job.
 - **Repository settings** (manual; not stored in git): enable **immutable releases** and **tag rulesets** as appropriate for `vig-os/devcontainer` and `vig-os/devkit-smoke-test`. See GitHub: [Preventing changes to your releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/preventing-changes-to-your-releases). Use **RELEASE_APP** in bypass lists only where tag creation requires it.
+
+---
+
+## GitHub Latest and the latest-major ceiling
+
+Consumer copies of `devkit-upgrade.yml` older than the major guard
+([#2131](https://github.com/vig-os/devkit/issues/2131), shipped in 1.20.0)
+resolve their scheduled target from `releases/latest`. Scheduled runs use the
+consumer's **default-branch** copy, and under gitflow that copy only changes at
+the consumer's own next release from `dev` to `main`. If a new major were marked
+GitHub "Latest", every consumer still on a pre-guard copy would get a scheduled
+adoption PR for it.
+
+`promote-release.yml` therefore marks the release it publishes as "Latest" only
+when it is a final release whose major is **at or below
+`LATEST_MAJOR_CEILING`** ([#2135](https://github.com/vig-os/devkit/issues/2135)):
+
+| Promoted version | Ceiling | Marked "Latest" |
+|------------------|---------|-----------------|
+| `1.20.1`         | `1`     | yes |
+| `2.0.0`          | `1`     | no: `releases/latest` stays on the newest 1.x |
+| `2.0.0`          | `2`     | yes |
+
+- **Where:** the ceiling is the workflow-level `env` `LATEST_MAJOR_CEILING` in
+  [`.github/workflows/promote-release.yml`](../.github/workflows/promote-release.yml),
+  the only place it is set. It lives in git rather than in a repository
+  variable so that raising it is a reviewed, recorded change. The decision is
+  `release-version --make-latest` (in `vig_utils.release_version`), run in the
+  `validate` job; a malformed version or ceiling fails the promote before
+  anything is published. The publish step always passes `--latest=true|false`
+  explicitly, because publishing a draft without it marks the release "Latest".
+- **Scope:** the ceiling governs the GitHub "Latest" mark only. GHCR `:latest`
+  still follows the newest promoted final of any major, and so does
+  `install.sh` without `--version`: the container path pulls `:latest`, and
+  the direnv path takes the `.vig-os` pin or else the newest `X.Y.Z` tag. None
+  of them reads `releases/latest`. New adopters therefore start on the newest
+  major; existing consumers cross a major explicitly (see
+  [MIGRATION.md](MIGRATION.md#scheduled-upgrades-stay-within-your-major)).
+- **Known limit:** the backwards guard
+  ([#1626](https://github.com/vig-os/devkit/issues/1626)) compares against the
+  highest published final release of any major, so once `2.0.0` is published,
+  promote refuses a later `1.x` patch.
+
+### When and how to raise it
+
+**Exit criterion:** raise the ceiling to `2` when both hold:
+
+1. No known consumer's default branch still carries a pre-guard
+   `devkit-upgrade.yml`: each one's copy calls
+   `.github/scripts/devkit-upgrade-target.sh` (shipped in 1.20.0), or its
+   `.vig-os` sets `DEVKIT_AUTO_UPGRADE=false`. Check each default branch with:
+
+   ```bash
+   gh api "repos/<owner>/<repo>/contents/.github/workflows/devkit-upgrade.yml" \
+     --jq .content | base64 -d | grep -c devkit-upgrade-target.sh || true
+   ```
+
+2. At least 8 weeks have passed since 1.20.0 was published, so consumers devkit
+   cannot enumerate have had a release cycle to move the guard to their default
+   branch.
+
+**How:** change `LATEST_MAJOR_CEILING` to the new major in
+`promote-release.yml`, in its own PR. The next promote of that major marks
+itself "Latest". To move the mark at once instead of at the next promote, run
+`gh release edit <newest X.Y.Z> --latest`; it changes only the repository's
+"Latest" pointer, not the tag or the release assets.
 
 ---
 

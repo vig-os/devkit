@@ -25,6 +25,12 @@ SemVer precedence. That refuses a label switch such as ``rc{N}`` ->
 ``alpha.{N}`` after ``X.Y.Z-rc21`` shipped. An existing final ``X.Y.Z`` tag only
 warns: after a failed final run the tag stays (forward-fix policy) and a new
 candidate of the same version is the documented recovery.
+
+``--make-latest`` (#2135) decides whether promote marks a final release as the
+repository's GitHub "Latest": only a final whose major is at or below the
+caller's latest-major ceiling is, so ``releases/latest`` can stay on the
+previous major while consumer copies that read it are phased out. It prints
+``make_latest=true|false`` and fails closed on a malformed version or ceiling.
 """
 
 from __future__ import annotations
@@ -64,6 +70,7 @@ _AMBIGUOUS_COUNTER_RE = re.compile(
 )
 _POSITIVE_INT_RE = re.compile(r"^[1-9]\d*$", re.ASCII)
 _DATE_RE = re.compile(r"^\d{8}$", re.ASCII)
+_CEILING_RE = re.compile(r"^(?:0|[1-9]\d*)$", re.ASCII)
 
 
 class ReleaseVersionError(ValueError):
@@ -335,6 +342,25 @@ def compute_publish_version(
     return PublishVersion(publish_version=publish, next_n=next_n, warnings=warnings)
 
 
+def make_latest(version: str, ceiling: str) -> bool:
+    """Whether the release ``version`` may be marked GitHub "Latest" (#2135).
+
+    True only for a final ``X.Y.Z`` whose major is at or below ``ceiling``;
+    a pre-release is never "Latest". Raises ``ReleaseVersionError`` on a
+    malformed version or ceiling, so a caller cannot publish on a guess.
+    Only the major is compared: keeping "Latest" from moving backwards is the
+    promote workflow's backwards guard (#1626), not this function's job.
+    """
+    if not _CEILING_RE.match(ceiling):
+        raise ReleaseVersionError(
+            f"Invalid latest-major ceiling '{ceiling}': expected a non-negative "
+            "integer major (e.g. 1)"
+        )
+    major, _minor, _patch, pre_key = semver_key(version)
+    is_final = pre_key == (1,)
+    return is_final and major <= int(ceiling)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="release-version",
@@ -365,6 +391,20 @@ def _build_parser() -> argparse.ArgumentParser:
             "(with --tag-prefix) and exit; reads no stdin, needs no --kind"
         ),
     )
+    parser.add_argument(
+        "--make-latest",
+        action="store_true",
+        help=(
+            "Print make_latest=true|false: whether --version may be marked the "
+            "GitHub 'Latest' release under --latest-major-ceiling, and exit; "
+            "reads no stdin, needs no --kind"
+        ),
+    )
+    parser.add_argument(
+        "--latest-major-ceiling",
+        default="",
+        help="Highest major marked 'Latest' (required with --make-latest)",
+    )
     return parser
 
 
@@ -379,15 +419,42 @@ def _list_pattern(args: argparse.Namespace) -> int:
     return 0
 
 
+def _make_latest(args: argparse.Namespace) -> int:
+    if not args.latest_major_ceiling:
+        print(
+            "ERROR: --latest-major-ceiling is required with --make-latest",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        latest = make_latest(args.version, args.latest_major_ceiling)
+    except ReleaseVersionError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+    if not latest:
+        print(
+            f"::notice::{args.version} is published without the GitHub 'Latest' "
+            f"mark (pre-release, or major above the latest-major ceiling "
+            f"{args.latest_major_ceiling})",
+            file=sys.stderr,
+        )
+    print(f"make_latest={'true' if latest else 'false'}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
     if args.list_pattern:
         return _list_pattern(args)
+    if args.make_latest:
+        return _make_latest(args)
 
     if not args.kind:
-        parser.error("--kind is required unless --list-pattern is given")
+        parser.error(
+            "--kind is required unless --list-pattern or --make-latest is given"
+        )
 
     tags = [line.strip() for line in sys.stdin if line.strip()]
     try:

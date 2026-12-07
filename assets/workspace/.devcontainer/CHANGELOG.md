@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **2.x releases are published without the GitHub "Latest" mark** ([#2135](https://github.com/vig-os/devkit/issues/2135))
+  - `promote-release.yml` marks a release "Latest" only when its major is at or below the latest-major ceiling, currently 1. `releases/latest` stays on the newest 1.x, so `devkit-upgrade.yml` copies older than the major guard of 1.20.0 never propose 2.0.0 as a scheduled adoption PR.
+  - Crossing to 2.x stays explicit: dispatch `devkit-upgrade.yml` with `version`, or run `install.sh --version`. See [MIGRATION.md](https://github.com/vig-os/devkit/blob/main/docs/MIGRATION.md#scheduled-upgrades-stay-within-your-major).
+  - The ceiling is raised once the pre-guard copies are gone; the exit criterion is in [RELEASE_CYCLE.md](https://github.com/vig-os/devkit/blob/main/docs/RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling).
+
 ### Deprecated
 
 ### Removed
