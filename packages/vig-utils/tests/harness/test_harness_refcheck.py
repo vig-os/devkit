@@ -145,6 +145,23 @@ def test_a_rename_breaks_the_old_link_and_resolves_the_new(tmp_path, capsys):
     assert failures(tmp_path, capsys, "--base", "HEAD") == []
 
 
+def test_a_file_deleted_from_disk_is_not_a_link_target(tmp_path, capsys):
+    """Kills: a tracked file removed by plain rm or mv still resolving."""
+    files = {
+        "docs/a.md": "[b](b.md) [c](c.md)\n",
+        "docs/b.md": "b\n",
+        "docs/c.md": "c\n",
+    }
+    make(tmp_path, "R2", **files)
+    commit(tmp_path)
+    (tmp_path / "docs/b.md").unlink()
+    (tmp_path / "docs/c.md").rename(tmp_path / "docs/moved.md")
+    assert failures(tmp_path, capsys) == [
+        "R2: docs/a.md:1: link target docs/b.md does not exist",
+        "R2: docs/a.md:1: link target docs/c.md does not exist",
+    ]
+
+
 def test_ignored_files_are_neither_checked_nor_link_targets(tmp_path, capsys):
     """Kills: a link resolving only on the author's disk, or a vendored tree."""
     make(
@@ -251,6 +268,28 @@ def test_r2_links_inside_code_are_not_links(tmp_path, capsys):
     text = "`[x](missing.md)`\n```md\n[y](missing.md)\n```\n"
     make(tmp_path, "R2", **{"docs/a.md": text})
     assert failures(tmp_path, capsys) == []
+
+
+def test_a_stray_backtick_never_hides_later_paragraphs(tmp_path, capsys):
+    """Kills: two stray backticks in different paragraphs masking all between."""
+    text = "use a ` tick\n\n[[missing]] [x](gone.md)\n\n## H\n\nanother ` here\n"
+    make(tmp_path, "R1, R2", **{"docs/a.md": text})
+    assert failures(tmp_path, capsys) == [
+        "R1: docs/a.md:3: [[missing]] resolves to no key or alias",
+        "R2: docs/a.md:3: link target docs/gone.md does not exist",
+    ]
+
+
+def test_an_unclosed_fence_fails_instead_of_hiding_the_rest(tmp_path, capsys):
+    """Kills: one unclosed fence silently exempting the rest of the file."""
+    text = "[[alpha]]\n\n```sh\n[[missing]] [x](gone.md)\n"
+    make(tmp_path, "R1, R2", **{"docs/a.md": text})
+    assert failures(tmp_path, capsys) == [
+        "R1: docs/a.md:3: code fence is never closed; the rest of the file is "
+        "not checked",
+        "R2: docs/a.md:3: code fence is never closed; the rest of the file is "
+        "not checked",
+    ]
 
 
 # --- R3 -----------------------------------------------------------------------
