@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import textwrap
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 HARNESS = "docs/process/harness.yaml"
 OWNERSHIP = "docs/process/ownership.yaml"
@@ -28,6 +26,25 @@ MINIMAL = {
     "- Areas: core\n\nBody text.\n",
     "docs/adr/README.md": "# ADR index\n",
 }
+# The ADR whose §2 sketch is the single source of the documented harness.yaml
+# defaults: the schema defaults and the scaffolded seed must both equal it.
+ADR_DOC = Path(__file__).resolve().parents[4] / "docs/rfcs/ADR-harness.md"
+
+
+def adr_sketch(text: str) -> str:
+    """The first fenced YAML block of ADR-harness §2: the harness.yaml sketch.
+
+    The ADR is the single source of the documented defaults ("every path below
+    is the default"), so a drift between the ADR and the schema, or between the
+    ADR and the scaffolded seed, fails a test.
+    """
+    section = text.split("### 2. Consumer config contract", 1)
+    match = re.search(r"^```yaml\n(.*?)^```$", section[-1], re.DOTALL | re.MULTILINE)
+    if len(section) != 2 or match is None:
+        raise AssertionError(f"no §2 harness.yaml sketch found in {ADR_DOC}")
+    return match[1]
+
+
 # The manifest and AGENTS.md that the default ``harness_files`` globs and the
 # resource stamp need (ADR-harness §3).
 MANIFEST = (

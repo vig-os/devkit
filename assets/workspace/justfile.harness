@@ -1,0 +1,29 @@
+# Managed by vigOS devkit — regenerated on upgrade; local edits are lost.
+# Customize in justfile.project. Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# ===============================================================================
+# HARNESS RECIPES - Thin recipes over the `harness` CLI (ADR-harness §5)
+# ===============================================================================
+#
+# Scaffolded only while the `harness` feature group is enabled
+# (DEVKIT_FEATURES_ENABLED=harness in .vig-os); the root justfile imports this
+# file with `import?`. justfile.project may wrap these recipes but must not
+# redefine them: just rejects a duplicate recipe name.
+
+# `base` is the git ref refcheck reads its config at and compares with: R6 (no
+# item key disappears) and R10 (accepted ADRs are frozen) need it. Without it a
+# listed R6 or R10 fails and says to pass --base; give the PR's base, as in
+# `just harness-check origin/dev`.
+
+# Validate the harness config, tracking items, generated views and references
+[group('harness')]
+harness-check base="":
+    harness check
+    harness validate
+    harness render --check
+    harness refcheck {{ if base == "" { "" } else { "--base " + quote(base) } }}
+
+# Write the generated tracking views (roadmap, matrix, briefs, NOW)
+[group('harness')]
+roadmap:
+    harness render

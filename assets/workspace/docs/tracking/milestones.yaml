@@ -1,0 +1,9 @@
+# Seeded by vigOS devkit — yours to edit; upgrades never overwrite this file.
+# Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# The roadmap, in order (ADR-harness §2). The first milestone with an open item
+# is the active one; items in a `backlog: true` milestone read as the `backlog`
+# urgency. Every tracking item names one of these ids in its `milestone`.
+# Schema: vig_utils/harness/schemas/milestones.v1.schema.json.
+- {id: m1, title: First milestone}
+- {id: backlog, title: Backlog, backlog: true}

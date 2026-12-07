@@ -1,0 +1,29 @@
+# Seeded by vigOS devkit — yours to edit; upgrades never overwrite this file.
+# Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# Who owns which paths (ADR-harness §2). prcheck's `scope` rule lets a PR change
+# only the globs owned by the areas of the items it implements, plus
+# `always_allowed` and `shared`. Globs use `*` within one path segment and `**`
+# across segments. Schema: vig_utils/harness/schemas/ownership.v1.schema.json.
+
+# The closed area vocabulary: every tracking item's `areas` and every ADR's
+# `Areas` line must name members. Rename `core` to your first real area.
+areas: [core]
+
+# area -> globs, for paths no live ADR `Scope` covers. An area also owns the
+# `Scope` globs of every proposed or accepted ADR whose `Areas` names it.
+area_paths: {}
+
+# Globs any PR may change. A PR that changes only these is a planning PR. The
+# seed covers the tracking files, the now source and the generated views at
+# their harness.yaml defaults (tracking.dir and tracking.views).
+always_allowed: [docs/tracking/**, docs/ROADMAP.md, docs/NOW.md]
+
+# Globs any implementation PR may change (shared test helpers, for example).
+shared: []
+
+# Paired-test templates with a {module} placeholder, e.g. tests/test_{module}.py.
+paired_tests: []
+
+# Globs an edge-item PR (a gap or bug fix) must not touch: your public contract.
+surface: []

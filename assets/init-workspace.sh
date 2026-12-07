@@ -200,6 +200,15 @@ PRESERVE_FILES=(
     # justfile.project): preserved here, and its contents are appended to the
     # regenerated .gitignore by render_gitignore below so they survive upgrades.
     ".gitignore.project"
+    # The harness config and procedure seeds (#2122, ADR-harness §1): written
+    # once when the default-off `harness` group is enabled, then the consumer's
+    # own. Never overwritten, and never pruned when the group is disabled — the
+    # same rule as the release-extension.yml seams.
+    "docs/process/harness.yaml"
+    "docs/process/ownership.yaml"
+    "docs/process/operating-model.md"
+    "docs/tracking/milestones.yaml"
+    "docs/tracking/now.yaml"
 )
 
 # Base recipes the shipped .github/workflows/ci.yml depends on (sync, precommit,
@@ -2087,10 +2096,38 @@ feature_paths() {
                 ".github/actionlint.yaml"
             ;;
         harness)
-            # Default-off (#2122, ADR-harness §1). Registered before it owns
-            # any path; the later #2122 slices add its managed rows here.
+            # Default-off (#2122, ADR-harness §1): the managed recipes, which
+            # the root justfile imports unconditionally with `import?`, and the
+            # preserved-class seeds (PRESERVE_FILES). The `.harness/` ignore
+            # line is unconditional, in the managed .gitignore template.
+            printf '%s\n' \
+                "justfile.harness" \
+                "docs/process/harness.yaml" \
+                "docs/process/ownership.yaml" \
+                "docs/process/operating-model.md" \
+                "docs/tracking/milestones.yaml" \
+                "docs/tracking/now.yaml"
             ;;
     esac
+}
+
+# True when the leftover rel-path $2 of INACTIVE feature group $1 is devkit's to
+# prune or report (#2122). A default-on group shipped its paths to every
+# consumer that had not disabled it, so a leftover is devkit's. A default-off
+# group shipped them only to a consumer that once enabled it, and its names
+# (justfile.harness, docs/process/harness.yaml) are names a repo that never
+# enabled it may already use for files of its own. So for a default-off group a
+# leftover is devkit's only when it is a regular file whose first line is the
+# provenance banner every file the scaffold writes there opens with ("Managed
+# by" / "Seeded by vigOS devkit", hash or HTML comment). Anything else — a
+# banner-less file, a symlink, a directory — is the consumer's: neither pruned
+# nor reported. The --preview DELETIONS report and the post-copy prune both
+# consult this, so they never disagree.
+inactive_feature_owns() {
+    local path="$WORKSPACE_DIR/$2"
+    [[ "$(feature_default "$1")" == "on" ]] && return 0
+    [[ -f "$path" && ! -L "$path" ]] || return 1
+    head -n 1 "$path" | grep -qE '^(# |<!-- )(Managed|Seeded) by vigOS devkit'
 }
 
 # ── retired scaffold paths (#1348) ────────────────────────────────────────────
@@ -3729,6 +3766,7 @@ if [[ "$FORCE" == "true" ]]; then
     for _feat in "${INACTIVE_FEATURES[@]}"; do
         while IFS= read -r _p; do
             [[ -n "$_p" && -e "$WORKSPACE_DIR/$_p" ]] || continue
+            inactive_feature_owns "$_feat" "$_p" || continue
             if [[ "$WORKFLOW_MODEL" == "trunk" \
                 && "$_p" == ".github/workflows/sync-main-to-dev.yml" ]]; then
                 continue
@@ -4087,7 +4125,11 @@ else
         fi
     done
 
-    rsync -avL --checksum "${COPY_PRUNE_EXCLUDES[@]}" "${EXCLUDE_ARGS[@]}" "$TEMPLATE_DIR/" "$WORKSPACE_DIR/"
+    # --prune-empty-dirs (#2122): a template directory whose every file is
+    # excluded — docs/process/ and docs/tracking/ hold only the harness seeds —
+    # is not created empty in a tree whose `harness` group is inactive. A git
+    # checkout of the template holds no empty directory, so nothing else changes.
+    rsync -avL --checksum --prune-empty-dirs "${COPY_PRUNE_EXCLUDES[@]}" "${EXCLUDE_ARGS[@]}" "$TEMPLATE_DIR/" "$WORKSPACE_DIR/"
 
     # ci.yml is a single mode-aware workflow (#991): it resolves DEVKIT_MODE at
     # run time via the resolve-toolchain job + setup-devkit-toolchain composite,
@@ -4248,14 +4290,25 @@ done
 for _feat in "${INACTIVE_FEATURES[@]}"; do
     while IFS= read -r _p; do
         [[ -n "$_p" && -e "$WORKSPACE_DIR/$_p" ]] || continue
+        inactive_feature_owns "$_feat" "$_p" || continue
         if trunk_excluded "$_p"; then
             continue
         fi
-        if is_preserved_file "$_p"; then
-            echo "Feature '$_feat' disabled: $_p left in place (preserved); delete manually if unwanted (#1284)."
-            continue
+        # A default-on group is inactive because the repo disabled it; a
+        # default-off one because the repo has not enabled it (#2122).
+        if [[ "$(feature_default "$_feat")" == "on" ]]; then
+            if is_preserved_file "$_p"; then
+                echo "Feature '$_feat' disabled: $_p left in place (preserved); delete manually if unwanted (#1284)."
+                continue
+            fi
+            echo "Pruning $_p for disabled feature '$_feat' (#1284)..."
+        else
+            if is_preserved_file "$_p"; then
+                echo "Feature '$_feat' not enabled: $_p left in place (preserved); delete manually if unwanted (#2122)."
+                continue
+            fi
+            echo "Pruning $_p for feature '$_feat' (not enabled) (#2122)..."
         fi
-        echo "Pruning $_p for disabled feature '$_feat' (#1284)..."
         rm -rf "${WORKSPACE_DIR:?}/$_p"
     done < <(feature_paths "$_feat")
 done
@@ -4416,6 +4469,12 @@ GITHUB_REPOSITORY_ESCAPED=$(printf '%s\n' "$GITHUB_REPOSITORY" | sed 's/[&/\]/\\
 # function keeps only its own destination filter. Failures are swallowed as the old
 # `2>/dev/null` + `|| true` did, so neither exit 1 (nothing matched) nor exit 2
 # (unreadable file) trips `set -o pipefail`.
+# {{SCAFFOLD_DATE}} (#2122): the UTC date of this run, for a seed that records
+# when it was written (the harness now source's `updated`, ADR-harness §2). A
+# seed is written only when absent, so the stamp is the date it was seeded; a
+# consumer's edited copy no longer carries the token and is left as it is.
+SCAFFOLD_DATE="$(date -u +%F)"
+
 emit_substitution_candidates() {
     local dest
     while IFS= read -r -d '' dest; do
@@ -4433,9 +4492,9 @@ emit_substitution_candidates() {
     fi
 } |
     { xargs -0 -r grep -lZ \
-        -e '{{SHORT_NAME}}' -e '{{ORG_NAME}}' -e '{{GITHUB_REPOSITORY}}' -- \
+        -e '{{SHORT_NAME}}' -e '{{ORG_NAME}}' -e '{{GITHUB_REPOSITORY}}' -e '{{SCAFFOLD_DATE}}' -- \
         2>/dev/null || true; } |
-    xargs -0 -r sed -i "s/{{SHORT_NAME}}/${SHORT_NAME_ESCAPED}/g; s/{{ORG_NAME}}/${ORG_NAME_ESCAPED}/g; s/{{GITHUB_REPOSITORY}}/${GITHUB_REPOSITORY_ESCAPED}/g" --
+    xargs -0 -r sed -i "s/{{SHORT_NAME}}/${SHORT_NAME_ESCAPED}/g; s/{{ORG_NAME}}/${ORG_NAME_ESCAPED}/g; s/{{GITHUB_REPOSITORY}}/${GITHUB_REPOSITORY_ESCAPED}/g; s/{{SCAFFOLD_DATE}}/${SCAFFOLD_DATE}/g" --
 
 # Host-runner hooks default (#1167): a FRESH direnv scaffold defaults to
 # flake-generated pre-commit hooks. The direnv CI lane runs on the bare host

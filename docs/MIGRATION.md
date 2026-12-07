@@ -985,9 +985,38 @@ key aborts the scaffold instead of silently doing nothing:
 The default-off groups:
 
 - `harness` — the opt-in agent-delivery harness
-  ([ADR-harness](rfcs/ADR-harness.md)). Registered, but it scaffolds **no files
-  yet**: enabling it today only records the choice in `.vig-os`. Its seeds,
-  recipes and workflow arrive in later releases.
+  ([ADR-harness §1](rfcs/ADR-harness.md#1-opt-in-mechanism)). Enabling it
+  scaffolds:
+  - the managed `justfile.harness`: `just harness-check [base]` runs
+    `harness check`, `harness validate`, `harness render --check` and
+    `harness refcheck`, and `just roadmap` runs `harness render`;
+  - the seeds `docs/process/harness.yaml` (the contract-1 defaults of ADR §2),
+    `docs/process/ownership.yaml`, `docs/process/operating-model.md`,
+    `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its
+    `updated` date is stamped with the scaffold date). Like
+    `justfile.project` they are written once when absent and never
+    overwritten, and disabling the group never prunes them.
+
+  Two lines reach **every** consumer, enabled or not: the managed root
+  `justfile` carries `import? 'justfile.harness'` (just loads fine without the
+  file), and the managed `.gitignore` carries `.harness/`, where the `harness`
+  CLI (shipped in every install) writes its events. Disabling the group prunes
+  only `justfile.harness`. A file at one of the group's paths that devkit did
+  not write (its first line is not a devkit banner) is the repo's own: it is
+  neither pruned nor reported.
+
+  After enabling, before `just harness-check` is green:
+  - run `just roadmap` once to write the generated views;
+  - add the ADR index (`adr.index`, default `docs/adr/README.md`) and
+    `AGENTS.md` (named in the default `harness_files`);
+  - pass the base that R6 and R10 compare with, e.g.
+    `just harness-check origin/dev`; without one they fail and say so.
+
+  Known limit: the default `refcheck.markdown` globs (`**/*.md`, excluding
+  only the root `CHANGELOG.md`) also cover devkit's managed Markdown
+  (`.claude/skills/`, `.devcontainer/CHANGELOG.md`), whose relative links do
+  not all resolve in a consumer tree, so R1/R2 fail there. Until that is fixed,
+  add `.claude/**` and `.devcontainer/**` to `refcheck.markdown.exclude`.
 
 The two keys and the registry defaults together are the repo's effective
 feature set. An upgrade reads both keys from `.vig-os` before it rewrites the

@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import copy
-import re
-from pathlib import Path
 
 import pytest
 import yaml
-from harness_fixtures import TYPED
+from harness_fixtures import ADR_DOC, TYPED, adr_sketch
 from vig_utils.harness.contract import schema, validate_harness
 
 FILES = ("harness", "ownership", "milestones", "now", "events", "items", "judgment")
@@ -21,21 +19,6 @@ OPEN_OBJECTS = {
         "patternProperties/^x-",
     },
 }
-
-ADR = Path(__file__).resolve().parents[4] / "docs/rfcs/ADR-harness.md"
-
-
-def adr_sketch(text: str) -> str:
-    """The first fenced YAML block of ADR-harness §2: the harness.yaml sketch.
-
-    The ADR is the single source of the documented defaults ("every path below
-    is the default"), so a drift between ADR and schema fails the test.
-    """
-    section = text.split("### 2. Consumer config contract", 1)
-    match = re.search(r"^```yaml\n(.*?)^```$", section[-1], re.DOTALL | re.MULTILINE)
-    if len(section) != 2 or match is None:
-        raise AssertionError(f"no §2 harness.yaml sketch found in {ADR}")
-    return match[1]
 
 
 def open_objects(node, path: str = "") -> list[str]:
@@ -117,7 +100,7 @@ def test_the_walk_flags_untyped_extras_and_unlisted_patterns(mutate, flagged: st
 
 
 def test_defaults_equal_the_adr_sketch():
-    expected = yaml.safe_load(adr_sketch(ADR.read_text(encoding="utf-8")))
+    expected = yaml.safe_load(adr_sketch(ADR_DOC.read_text(encoding="utf-8")))
     expected["changelog"] = []
     minimal = {"contract": 1, "version": "1.0.0"}
     assert validate_harness(minimal).settings == expected

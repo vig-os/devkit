@@ -7,11 +7,10 @@ the new ``DEVKIT_FEATURES_ENABLED`` key. Each name has exactly one meaningful
 key, so naming a group in the other key aborts the scaffold instead of
 silently doing nothing, and so does an unknown name.
 
-``harness`` is registered here with no paths yet (later slices of #2122 add
-them), so enabling it must not change the tree beyond the manifest line that
-records it. Both keys round-trip through ``--force``: together with the
-registry defaults they are the effective feature set the next upgrade reads
-back as "what was active at the previous pin" (ADR-harness §6).
+What enabling ``harness`` scaffolds is pinned in ``test_scaffold_harness.py``.
+Both keys round-trip through ``--force``: together with the registry defaults
+they are the effective feature set the next upgrade reads back as "what was
+active at the previous pin" (ADR-harness §6).
 
 Refs: #2122
 """
@@ -79,22 +78,6 @@ def _tree_diff(a: Path, b: Path) -> list[str]:
 
     walk(filecmp.dircmp(a, b, ignore=[]), "")
     return sorted(diffs)
-
-
-def test_enabling_harness_scaffolds_and_changes_only_the_manifest(
-    tmp_path: Path,
-) -> None:
-    """``harness`` is registered (accepted) and ships no paths yet."""
-    plain = _run(tmp_path, "plain", "DEVKIT_VERSION=1.0.0\n")
-    assert plain.returncode == 0, plain.stderr
-    enabled = _run(
-        tmp_path, "enabled", "DEVKIT_VERSION=1.0.0\nDEVKIT_FEATURES_ENABLED=harness\n"
-    )
-    assert enabled.returncode == 0, enabled.stderr
-    assert _tree_diff(tmp_path / "plain", tmp_path / "enabled") == [".vig-os"]
-    assert _manifest_lines(tmp_path / "enabled", "DEVKIT_FEATURES_ENABLED") == [
-        "DEVKIT_FEATURES_ENABLED=harness"
-    ]
 
 
 def test_neither_key_keeps_both_keys_bare(tmp_path: Path) -> None:
