@@ -106,6 +106,13 @@
 # (patched-in-nixpkgs) to 01-20. Grid: fzf + rsync 12-16, sqlite 2027-01-06,
 # Brotli 01-13, glibc 01-20, Class-1 06-23.
 #
+# RECONCILED 2026-12-07 (#2129), after the pin advance #1821 merged (732172f4)
+# and moved the pin 08d3a975 -> 3c1b4aef (nixos-26.05 head, 2026-12-05). The
+# two 2026-12-16 blocks: the rsync entry is deleted (tombstone at its old
+# place), because the new pin ships rsync 3.5.2. The fzf block is renewed to
+# 2027-01-27: every 26.05 branch still ships 0.72.0 and no backport is open.
+# Grid: sqlite 2027-01-06, Brotli 01-13, glibc 01-20, fzf 01-27, Class-1 06-23.
+#
 # Tracking: https://github.com/vig-os/devkit/issues/637
 
 # ============================================================================
@@ -300,7 +307,7 @@ CVE-2026-5928
 #      2026-07-28 "no fix in the pinned channel" note was already stale.
 #    - CVE-2026-56123: the pin ships socat 1.8.1.3, past the 1.8.1.2 fix.)
 
-Expiration: 2026-12-16
+Expiration: 2027-01-27
 # (gzip CVE-2026-41992 removed 2026-08-04 (#1327): contrary to the "no nixpkgs
 #   patch yet" note above, the pinned rev applies CVE-2026-41992.patch to gzip
 #   1.14, so vulnix no longer reports it.)
@@ -347,6 +354,28 @@ Expiration: 2026-12-16
 #   image, so this is a renewed risk acceptance, not a date bump. The block
 #   moves to 2026-12-16, on its own Wednesday after the sqlite block (12-09),
 #   because no backport is in flight to land in an earlier week.
+# Renewed 2026-12-07 (#2129), after #1821 merged (732172f4) and moved the pin
+#   to 3c1b4aef (nixos-26.05 head, 2026-12-05). The lever is still missing.
+#   The pin ships fzf 0.72.0 with no patches (only the vim-plugin postPatch),
+#   and so do release-26.05 cdcac067, staging-26.05 2734a38f and
+#   staging-next-26.05 1f9c3dd5 (all 2026-12-07). nixpkgs-unstable head
+#   0239e853 ships 0.75.0, and this flake's unstable input 674a2028 ships
+#   0.74.5, but fzf is not a fast-mover, so neither reaches the image. The
+#   image env's derivation closure at the new pin contains fzf-0.72.0. No
+#   open nixpkgs PR backports fzf to 26.05; the 0.75.0 bump
+#   (NixOS/nixpkgs#584542) targets master only. NVD (checked 2026-12-07) still
+#   lists cpe:2.3:a:junegunn:fzf below 0.73.1 for both CVEs (CVSS 7.5, last
+#   modified 2026-07-02), and only these two CVEs match fzf 0.72.0. Both
+#   findings remain availability-only on a 64-bit image, so this is a renewed
+#   risk acceptance, not a date bump. The last dev-lane scan with findings is
+#   still nightly run 45643400500 (2026-11-25, old pin); because the closure
+#   still ships fzf 0.72.0, the next nightly on the new pin is expected to
+#   report both again. The keys stay bare; re-keying is #2083.
+# Expiry 2027-01-27: the next free Wednesday on the grid. 12-23 and 12-30 fall
+#   in the year-end weeks, when a Thursday red would sit unattended, and
+#   01-06, 01-13 and 01-20 already hold the sqlite, Brotli and glibc blocks.
+#   No backport is in flight, so this block goes last, after glibc. Seven
+#   Monday advance windows fall inside (12-14 to 01-25).
 CVE-2026-53432
 CVE-2026-53433
 
@@ -480,6 +509,11 @@ CVE-2026-53433
 # the pin to nixpkgs 9aa1957a (2026-11-29). That rev contains 190957f1 and
 # ships rsync 3.5.2, so it clears rsync, but it still ships sqlite 3.53.3.
 #
+# UPDATE 2026-12-07 (#2129): #1821 merged as 732172f4 with a later refresh,
+# pin 3c1b4aef (2026-12-05), which descends from 190957f1 and ships rsync
+# 3.5.2. The rsync entry is deleted (see its tombstone below). The pin still
+# ships sqlite 3.53.3, so the sqlite block below is unaffected.
+#
 # Scope: EXACT CVE@pname@version keys (pname/version as printed by the gate),
 # so a later build of either package at another version is gated afresh.
 # ============================================================================
@@ -553,49 +587,13 @@ CVE-2026-119379@sqlite@3.53.3
 #   reporting 119586 at 3.53.3, and the entry is deleted then.
 CVE-2026-119586@sqlite@3.53.3
 
-# rsync 3.5.0 — direct member of the image env (flake.nix imageTools and
-#   nix/devtools.nix), used as a CLI by the workspace scaffold.
-#   Rationale class: patched-in-nixpkgs, after the pin. The fix has landed on
-#   the pinned channel, but the pin predates it. nixpkgs commit
-#   190957f1efbe20fe20a941c0894300ebcb4bcb5b ("rsync: 3.5.0 -> 3.5.2",
-#   backport NixOS/nixpkgs#584501 to staging-26.05, merged 2026-11-07) reached
-#   release-26.05 with staging-next-26.05 iteration 10 (NixOS/nixpkgs#584522,
-#   merge b349185bb79c7cf7ad8ea8c097931730bf473c71, 2026-11-15). That merge is
-#   nixos-26.05 head as of 2026-11-17, which ships rsync 3.5.2. The pin 08d3a975
-#   (behind 190957f1) and #1821's f1e5c356 (diverged from it, without it) both
-#   ship 3.5.0.
-#   Exit: the next pin advance to a nixos-26.05 rev at or after 190957f1
-#   (b349185b or later). Delete the entry after that advance's first nightly
-#   scan. NVD's range (<= 3.5.1) no longer matches 3.5.2, so no re-keying is
-#   expected. Do not renew it: if the entry expires, the advance has stalled,
-#   and that is what needs fixing.
-# Expiry 2026-12-02: two Monday advance windows (11-23, 11-30) fall inside.
-#   One window would be enough on the happy path, but #1821 is red, and its
-#   next refresh must move past b349185b. The date is shared with the
-#   one-entry Brotli Class-1 block, so two entries expire that day, not a cliff.
-# Renewed 2026-12-07 (#2092): the advance stalled, as feared above. #1821
-#   never merged, so the pin did not move; its latest CI run (46456042809,
-#   2026-11-30) is red on the expired glibc block above. The entry is still a live finding
-#   against rsync 3.5.0 in nightly run 45643400500 (dev lane, 2026-11-25),
-#   and NVD (checked 2026-12-07) still ranges samba:rsync up to 3.5.1. The fix
-#   is now in the advance itself: #1821's refreshed rev 9aa1957a (2026-11-29)
-#   descends from 190957f1 and ships rsync 3.5.2, as does nixos-26.05 head
-#   64ac961a (2026-12-04). This reconcile removes the expiry failures that
-#   keep #1821 red. Exit: merge that advance (or its next refresh), then
-#   delete the entry after the first nightly scan on the new pin. Do not
-#   renew it again: a second expiry means the advance itself is broken.
-# Expiry 2026-12-16: two Monday windows (12-07, 12-14). It shares the date
-#   with the two-entry fzf block (#2083), so three entries expire that day.
-Expiration: 2026-12-16
-# CVE-2026-119741 (GHSA-56w4-j8c7-xvrw) — CVSS 7.5 AV:N/PR:N, availability
-#   only: unbounded strong-checksum work in the delta-transfer sender's
-#   hash_search() when a malicious receiver sends colliding weak checksums;
-#   the advisory's attack is unauthenticated clients pulling from a public
-#   rsync daemon module. The image never runs an rsync daemon (verified
-#   2026-11-06 from flake.nix: the OCI config's Cmd is bash, it declares no
-#   ExposedPorts, and nothing in flake.nix, nix/ or assets/ ships an
-#   rsyncd.conf or invokes `rsync --daemon`). The residual path is a user
-#   pushing files to a hostile receiver, which can only stall that user's
-#   own rsync process. Fixed in rsync 3.5.2 (upstream commit
-#   a7404a9a633cff28ee1602f328b9c3fa69cdbd04).
-CVE-2026-119741@rsync@3.5.0
+# (rsync CVE-2026-119741@rsync@3.5.0 removed 2026-12-07 (#2129): the pin
+#   advance #1821 (merged as 732172f4) moved the pin 08d3a975 -> 3c1b4aef
+#   (nixos-26.05 head, 2026-12-05). That rev descends from 190957f1 ("rsync:
+#   3.5.0 -> 3.5.2", 1767 commits ahead of it, verified with the GitHub compare
+#   API on 2026-12-07) and ships rsync 3.5.2. The image env's derivation
+#   closure at the new pin (`nix path-info --derivation -r` on
+#   .#packages.x86_64-linux.devkitImageEnv, 2026-12-07) contains rsync-3.5.2
+#   and no rsync-3.5.0. NVD (checked 2026-12-07) ranges samba:rsync <= 3.5.1,
+#   and the exact @3.5.0 key matches nothing in the closure. The entry dies on
+#   remediation, as its exit note intended.)

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Reconcile the Nix image exceptions due on 2026-12-16 after the nixpkgs pin advance** ([#2129](https://github.com/vig-os/devkit/issues/2129))
+  - rsync CVE-2026-119741 is removed from the exception register. The weekly pin advance ([#1821](https://github.com/vig-os/devkit/pull/1821)) ships rsync 3.5.2, which fixes it.
+  - fzf CVE-2026-53432 and CVE-2026-53433 are re-verified and now expire on 2027-01-27. Every nixos-26.05 branch still ships fzf 0.72.0 and no backport is open; both findings remain availability-only on the 64-bit image.
+
 - **Re-verify the Nix image exceptions that expired on 2026-11-25 and 2026-12-02 or were due on 2026-12-09** ([#2090](https://github.com/vig-os/devkit/issues/2090))
   - All 13 are still live findings, and none is fixed at the pinned nixpkgs rev in a way vulnix can see, so none is deleted. Each is re-dated by its remediation lever, one block per Wednesday.
   - rsync CVE-2026-119741 is fixed by rsync 3.5.2, which the open weekly pin advance already ships. The entry now expires on 2026-12-16 and is deleted after that advance lands.
