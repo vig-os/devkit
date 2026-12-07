@@ -368,6 +368,38 @@ harness refcheck [--root PATH] [--base REF]
 - Exit codes: `0` every listed rule passes, `1` any failure, unreadable input,
   bad base or unreadable diff, `2` usage error.
 
+### `harness prcheck`
+
+Runs the PR rules of ADR-harness §5 that `prcheck.rules` lists; every other rule
+prints `<rule>: disabled`.
+
+```bash
+harness prcheck --base REF --body-file FILE|- [--head REF] [--pr N] [--root PATH]
+```
+
+- The config, `ownership.yaml`, the ADRs and the items are read at `--base`
+  (the PR's base branch), never from the change. The changed files are the
+  diff from the merge base of `--base` and `--head` (default `HEAD`) to
+  `--head`, so only committed changes count; the head's items are read at
+  `--head`.
+- The body is parsed as CommonMark (`vig_utils.harness.prbody`): `Implements:`
+  and `Cross-scope:` lines count only as plain prose, and Implements-like text
+  anywhere in the raw body, hidden or look-alike forms included, revokes the
+  planning-PR exemption without conferring any scope.
+- `scope`: every path, both paths of a rename, is owned by an implemented
+  item's areas, unlocked by an escape, in `always_allowed` or `shared`, or a
+  repro test the PR files. A PR that changes only `always_allowed` paths and
+  has no Implements-like text is a planning PR and needs no `Implements:` line.
+- `edge_items`, `size_cap` and `open_pr_cap` land in the next slice of #2121
+  and `context_marker` with #2124: listing one fails with
+  `listed but not implemented yet`.
+- Every run whose base and head resolve appends one `harness.prcheck` event to
+  `.harness/events.jsonl`, stamped from the base; it never carries body text.
+- The rule details and known limits are in the docstring of
+  `vig_utils/harness/prcheck.py`.
+- Exit codes: `0` every listed rule passes, `1` any failure or unreadable
+  input (a bad ref, the diff, the body, an item file), `2` usage error.
+
 ### `harness judge`
 
 The fast judge of [ADR-harness](../../docs/rfcs/ADR-harness.md) §4, as the

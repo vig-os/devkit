@@ -21,9 +21,9 @@ block of CommonMark types 1–5 (``<pre``, ``<script``, ``<style``,
 ``<textarea``, ``<!--``, ``<?``, ``<!X`` declarations and ``<![CDATA[``) whose
 end condition never comes.
 
-:func:`prose_lines` gives the source lines of a document that are plain prose:
-the lines of a paragraph at top level or inside bullet list items, outside any
-blockquote, holding only text. prcheck reads PR body declarations from them.
+:func:`prose_lines` gives the source lines of the paragraphs at top level or
+inside bullet list items, outside any blockquote, each marked plain when it
+holds only text. prcheck reads PR body declarations from them.
 
 A code span or inline HTML tag may span lines; the lines it covers are counted,
 so later references and links keep their own line.
@@ -206,34 +206,53 @@ def links(text: str) -> list[Link]:
     return found
 
 
-def _paragraph_lines(inline: Token) -> Iterator[tuple[int, str]]:
-    """The (line, text) of each line of a paragraph that holds only text.
+@dataclass(frozen=True)
+class ProseLine:
+    """One source line of a paragraph (:func:`prose_lines`).
 
-    A line holding any other inline token (code, raw HTML or a comment,
-    emphasis, a link), or covered by one that spans lines, is left out.
+    ``text`` joins the line's text tokens. ``plain``: the line holds nothing
+    else. ``lead``: its first token is text, so ``text`` starts where the
+    rendered line does even when markup (code, raw HTML, a link) follows.
     """
-    line, parts, plain = inline.map[0] + 1, [], True
+
+    number: int
+    text: str
+    plain: bool
+    lead: bool
+
+
+def _paragraph_lines(inline: Token) -> Iterator[ProseLine]:
+    """Every line of a paragraph.
+
+    A token that spans lines (a code span, inline HTML) makes the line it
+    opens on and the line it closes on non-plain; lines wholly inside it yield
+    nothing, and the closing line leads with text when text follows the token.
+    """
+    line, parts, plain, lead = inline.map[0] + 1, [], True, None
     for child in [*(inline.children or []), None]:
         if child is None or child.type in _BREAKS:
-            if plain:
-                yield line, "".join(parts)
-            line, parts, plain = line + 1, [], True
+            yield ProseLine(line, "".join(parts), plain, bool(lead))
+            line, parts, plain, lead = line + 1, [], True, None
         elif child.type == "text":
             parts.append(child.content)
+            lead = True if lead is None and child.content else lead
         else:
-            plain = False
-            line += _covered_newlines(child)
+            plain, lead = False, bool(lead)
+            covered = _covered_newlines(child)
+            if covered:
+                yield ProseLine(line, "".join(parts), plain, lead)
+                line, parts, lead = line + covered, [], None
 
 
-def prose_lines(text: str, bullets: str = "-*") -> list[tuple[int, str]]:
-    """Every plain prose line, as (1-based line, rendered text), in file order.
+def prose_lines(text: str, bullets: str = "-*") -> list[ProseLine]:
+    """Every line of the eligible paragraphs, in file order.
 
-    A prose line is a line of a paragraph that sits at top level or inside
-    list items whose every enclosing list is a bullet list marked with one of
-    ``bullets``, outside any blockquote, and holds only text (escapes and
-    entities rendered, leading and trailing whitespace trimmed). Code, raw
-    HTML, comments, headings, blockquotes (lazy continuation lines included)
-    and ordered lists never yield one.
+    An eligible paragraph sits at top level or inside list items whose every
+    enclosing list is a bullet list marked with one of ``bullets``, outside any
+    blockquote. Code, raw HTML, comments, headings, blockquotes (lazy
+    continuation lines included) and ordered lists never yield a line. A line
+    is plain prose when :attr:`ProseLine.plain` holds (escapes and entities
+    rendered, leading and trailing whitespace trimmed).
     """
     found, quoted, lists, previous = [], 0, [], None
     for token in _tokens(text):
