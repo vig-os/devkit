@@ -154,7 +154,7 @@ def test_resolve_delegates_the_version_decision_to_the_helper() -> None:
     assert "version_ge" in HELPER.read_text(encoding="utf-8")
 
 
-def test_adoption_pr_body_flags_a_major_crossing() -> None:
+def test_adoption_pr_body_flags_a_major_crossing(tmp_path: Path) -> None:
     """A dispatched major crossing is called out in the PR body (#2131)."""
     text = TEMPLATE.read_text(encoding="utf-8")
     step = step_by_name(
@@ -164,9 +164,13 @@ def test_adoption_pr_body_flags_a_major_crossing() -> None:
         step["env"]["MAJOR_CROSSING"] == "${{ steps.resolve.outputs.major-crossing }}"
     )
     assert step["env"]["CURRENT"] == "${{ steps.resolve.outputs.current }}"
-    run = str(step["run"])
-    assert 'if [ "$MAJOR_CROSSING" = "true" ]; then' in run
-    assert "Major version crossing" in run
+    crossing = _run_pr_step(
+        tmp_path / "x", MAJOR_CROSSING="true", CURRENT="1.19.2", TARGET="2.0.0"
+    )
+    assert "**Major version crossing**" in crossing
+    assert "from 1.19.2 to 2.0.0" in crossing
+    in_major = _run_pr_step(tmp_path / "y", MAJOR_CROSSING="false", CURRENT="1.2.2")
+    assert "Major version crossing" not in in_major
 
 
 def test_requires_app_identity_and_never_uses_github_token_for_pr() -> None:
@@ -615,7 +619,8 @@ def test_resolve_publishes_the_versions_the_report_names() -> None:
     assert upgrade["outputs"]["current"] == "${{ steps.resolve.outputs.current }}"
     assert upgrade["outputs"]["target"] == "${{ steps.resolve.outputs.target }}"
     run = str(step_by_id(upgrade["steps"], "resolve")["run"])
-    assert run.index('echo "current=') < run.index("malformed target version")
+    # Target validation now lives in the helper, called after `current` is out.
+    assert run.index('echo "current=') < run.index("devkit-upgrade-target.sh")
 
 
 # ── security: no template injection (zizmor) ──────────────────────────────────
@@ -747,17 +752,6 @@ def test_runner_migration_lines_reach_summary_and_pr_body(tmp_path: Path) -> Non
         + "\nINSTALL\n"
     )
     curl.chmod(0o755)
-    body = tmp_path / "pr-body"
-    gh = bindir / "gh"
-    gh.write_text(
-        "#!/usr/bin/env bash\n"
-        'if [[ "$2" == view ]]; then exit 1; fi\n'
-        "while [[ $# -gt 0 ]]; do\n"
-        '  if [[ "$1" == --body ]]; then printf "%s" "$2" > '
-        + shlex.quote(str(body))
-        + "; exit 0; fi\n  shift\ndone\nexit 2\n"
-    )
-    gh.chmod(0o755)
     (tmp_path / ".vig-os").write_text("DEVKIT_MODE=direnv\n")
     output, summary = tmp_path / "output", tmp_path / "summary"
     env = {
@@ -783,24 +777,47 @@ def test_runner_migration_lines_reach_summary_and_pr_body(tmp_path: Path) -> Non
     assert (
         f"ci-runner-migration<<DEVKIT_EOF\n{message}\nDEVKIT_EOF" in output.read_text()
     )
-    pr_env = {
+    body = _run_pr_step(tmp_path, CI_RUNNER_MIGRATION=message)
+    assert f"### CI runner migration\n\n{message}" in body
+
+
+def _run_pr_step(tmp_path: Path, **env: str) -> str:
+    """Execute the adoption-PR step against a stub ``gh``; return the PR body."""
+    import os
+    import shlex
+    import subprocess
+
+    bindir = tmp_path / "pr-bin"
+    bindir.mkdir(parents=True)
+    body = tmp_path / "pr-body"
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$2" == view ]]; then exit 1; fi\n'
+        "while [[ $# -gt 0 ]]; do\n"
+        '  if [[ "$1" == --body ]]; then printf "%s" "$2" > '
+        + shlex.quote(str(body))
+        + "; exit 0; fi\n  shift\ndone\nexit 2\n"
+    )
+    gh.chmod(0o755)
+    step = step_by_name(_jobs()["upgrade"]["steps"], "Open or update the adoption PR")
+    # Every step env var is set (possibly empty), as on a real runner.
+    full_env = {
+        **os.environ,
+        **dict.fromkeys(step["env"], ""),
+        "PATH": f"{bindir}:{os.environ['PATH']}",
+        "TARGET": "1.2.3",
+        "BRANCH": "chore/adoption",
+        "BASE": "dev",
         **env,
-        "CI_RUNNER_MIGRATION": message,
-        "FLAKE_BUMP": "",
-        "HOOK_DRIFT": "",
-        "HOOK_RECONCILE": "",
     }
-    pr = subprocess.run(
-        [
-            "bash",
-            "-c",
-            step_by_name(job["steps"], "Open or update the adoption PR")["run"],
-        ],
+    proc = subprocess.run(
+        ["bash", "-c", step["run"]],
         cwd=tmp_path,
-        env=pr_env,
+        env=full_env,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert pr.returncode == 0, pr.stdout + pr.stderr
-    assert f"### CI runner migration\n\n{message}" in body.read_text()
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return body.read_text()

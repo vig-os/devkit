@@ -250,9 +250,10 @@ DEVKIT_BRANCH_TYPES=
 
 # Auto-upgrade opt-out for the scaffolded devkit-upgrade.yml workflow. Empty
 # (default) or any value other than `false` keeps the WEEKLY schedule path
-# enabled — it polls devkit's latest release and, when this repo's DEVKIT_VERSION
-# is behind, opens the adoption PR. `false` disables ONLY the schedule; manual
-# `workflow_dispatch` (the release-train / rc re-bump path) always runs. A
+# enabled — it polls devkit's newest release WITHIN this repo's DEVKIT_VERSION
+# major and, when the pin is behind, opens the adoption PR (#2131). `false`
+# disables ONLY the schedule; manual `workflow_dispatch` (the release-train /
+# rc re-bump path, and the only way to cross a major) always runs. A
 # runtime gate read from this file — no re-scaffold to flip. Written back only
 # for a non-default (`false`) value, so a default .vig-os is unchanged (#1296).
 DEVKIT_AUTO_UPGRADE=
