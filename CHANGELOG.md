@@ -84,6 +84,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `scope`: `Implements:` keys must be open items on the base; every changed path (both paths of a rename) must be owned by an implemented item's areas (live ADR `Scope` globs, whole-module paired tests, `area_paths`), `always_allowed`, `shared`, a valid `Cross-scope:` escape (`[[key]]`, or `ADR-NNNN` spelled as its file name, with a reason) or a repro test the PR files. A PR changing only `always_allowed` paths with no Implements-like text is a planning PR
   - Implements-like text confers no scope on its own, and an `Implements:` line that carries markup (a link from a `[key]: url` definition, code, HTML, emphasis) is an error; the loose detector now decodes HTML entities first (`Impl&#101;ments:`)
   - Every run appends one `harness.prcheck` event, stamped from the base; a bad ref, an unreadable diff, body or item file fails closed
+- **harness: prcheck rules `edge_items`, `size_cap` and `open_pr_cap`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `edge_items`: every edge item names a concern, `found_in` and a repro test matching `prcheck.repro_globs` that, while the item is open, carries a `prcheck.repro_markers` marker citing `[[key]]` on one line; the triage floor holds; at most `batch.edge_items_max_per_pr` new edge items, counted by item (aliases and renames never count, reclassifying an item as an edge kind does); a PR implementing an edge item touches no `surface` path
+  - `size_cap` counts added and deleted lines outside `batch.uncounted`, the generated views and the roadmap's generated block, at most `batch.pr_max_changed_lines`; the `harness.prcheck` event records `counted_lines`
+  - `open_pr_cap` counts open implementation PRs through `gh` against `batch.open_prs_max` and fails closed without it; planning PRs and owner PRs (`prcheck.owners`, read at the base, never written to an event) are not held, and another PR's hidden Implements-like text counts it
 
 ### Changed
 

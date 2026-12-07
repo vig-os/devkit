@@ -281,25 +281,31 @@ def load_tracking(source: Source, config: Config) -> Tracking:
     return tracking
 
 
+def floor_failure(item: Item, config: Config) -> str | None:
+    """Why an edge item with a concern is filed below that concern's floor, or None.
+
+    The urgency is the severity's (§5): ``derived`` reads ``backlog`` in a
+    backlog milestone and ``next`` otherwise.
+    """
+    floor = config.harness["triage"]["floor"].get(item.concern)
+    backlog = item.milestone in {m.id for m in config.milestones if m.backlog}
+    urgency = config.vocabulary.urgency(item.severity, backlog_milestone=backlog)
+    if floor is None or config.vocabulary.meets(urgency, floor):
+        return None
+    return (
+        f"{item.path}: {item.key}: urgency {urgency!r} is below the triage floor "
+        f"{floor!r} of concern {item.concern!r}"
+    )
+
+
 def triage_failures(config: Config, tracking: Tracking) -> list[str]:
     """Edge items with no concern, or filed below their concern's floor (§5)."""
-    vocabulary, floors = config.vocabulary, config.harness["triage"]["floor"]
-    backlog = {m.id for m in config.milestones if m.backlog}
     failures = []
     for item in tracking.items:
-        if item.kind not in vocabulary.edge_kinds:
+        if item.kind not in config.vocabulary.edge_kinds:
             continue
-        where = f"{item.path}: {item.key}"
         if item.concern is None:
-            failures.append(f"{where}: edge item has no concern")
-            continue
-        floor = floors.get(item.concern)
-        urgency = vocabulary.urgency(
-            item.severity, backlog_milestone=item.milestone in backlog
-        )
-        if floor is not None and not vocabulary.meets(urgency, floor):
-            failures.append(
-                f"{where}: urgency {urgency!r} is below the triage floor {floor!r} "
-                f"of concern {item.concern!r}"
-            )
+            failures.append(f"{item.path}: {item.key}: edge item has no concern")
+        elif (failure := floor_failure(item, config)) is not None:
+            failures.append(failure)
     return failures
