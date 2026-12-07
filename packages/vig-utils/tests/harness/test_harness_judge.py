@@ -936,19 +936,22 @@ def test_verdict_fails_closed_on_a_wrong_shaped_recorded_state(capsys, root, con
 def test_a_fifo_call_state_is_refused_without_blocking(capsys, root):
     """Guards _read_state's O_NONBLOCK and regular-file check: a FIFO never hangs record.
 
-    A helper thread opens the FIFO for writing while the test runs, so code that
-    blocks in open() is released and fails the assertion instead of hanging.
+    A helper thread opens the FIFO for writing while the test runs. That open
+    only succeeds while a reader holds the FIFO open, which a non-blocking
+    reader does for microseconds; a reader blocked in open() is released by it,
+    so a regression fails the assertion instead of hanging the suite.
     """
     call_id = prepare(capsys, root)
     state = _state(root, call_id, "prepared")
     state.unlink()
     os.mkfifo(state)
-    done = threading.Event()
+    done, released = threading.Event(), []
 
     def release_a_blocked_reader() -> None:
         while not done.wait(0.2):
             with contextlib.suppress(OSError):  # no reader yet: ENXIO
                 os.close(os.open(state, os.O_WRONLY | os.O_NONBLOCK))
+                released.append(True)
 
     helper = threading.Thread(target=release_a_blocked_reader, daemon=True)
     helper.start()
@@ -961,3 +964,4 @@ def test_a_fifo_call_state_is_refused_without_blocking(capsys, root):
         helper.join()
     assert (code, out) == (1, None)
     assert "not a regular file" in err
+    assert released == [], "record blocked in open() on the FIFO"
