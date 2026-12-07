@@ -1477,7 +1477,10 @@ class TestZeroHooksParity:
     """Without a ``hooks``/``hooksExcludes`` opt-in nothing changes."""
 
     def test_zero_hooks_shell_matches_default_devshell(self) -> None:
-        """mkProjectShell without hooks args is the flake's own dev-shell (same drv)."""
+        """mkProjectShell without hooks args is the flake's own dev-shell (same drv).
+
+        devkit's shell adds only ``devkitShellPackages`` (#2119), passed here too.
+        """
         expr = f"""
         let
           flake = builtins.getFlake "path:{REPO_ROOT}";
@@ -1489,7 +1492,7 @@ class TestZeroHooksParity:
           }};
         in {{
           default = flake.devShells.${{system}}.default.drvPath;
-          zeroHooks = (flake.lib.mkProjectShell {{ inherit pkgs; }}).drvPath;
+          zeroHooks = (flake.lib.mkProjectShell {{ inherit pkgs; extraPackages = flake.devkitShellPackages.${{system}}; }}).drvPath;
         }}
         """
         result = _run_nix(["eval", "--impure", "--json", "--expr", expr])

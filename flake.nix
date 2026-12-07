@@ -1236,6 +1236,11 @@
         # Binary names of every tool in devTools — read by the parity test.
         devShellTools = devShellToolNames pkgs;
 
+        # devkit's own extraPackages, exposed so the zero-argument parity tests
+        # (hooks, modules, python) build `mkProjectShell` with exactly what
+        # `devShells.default` adds, without restating the list. Refs #2119.
+        devkitShellPackages = devkitOnlyPackages pkgs;
+
         # ------------------------------------------------------------------
         # formatter — `nix fmt` runs treefmt over every supported language
         # (nixfmt-rfc-style for *.nix, ruff-format for *.py, taplo for *.toml).

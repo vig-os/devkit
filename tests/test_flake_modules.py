@@ -718,7 +718,7 @@ def test_zero_module_shell_unaffected_by_rust_module(current_system: str) -> Non
       }};
     in {{
       default = flake.devShells.${{system}}.default.drvPath;
-      zeroModules = (flake.lib.mkProjectShell {{ inherit pkgs; }}).drvPath;
+      zeroModules = (flake.lib.mkProjectShell {{ inherit pkgs; extraPackages = flake.devkitShellPackages.${{system}}; }}).drvPath;
     }}
     """
     result = subprocess.run(
