@@ -9,7 +9,8 @@ config. A consumer overrides only ``min_confidence``, per type, through
 
 **Calls.** :func:`prepare` checks the inputs against the type (every input
 given, none unknown, none over its ``max_chars``: a longer input is refused,
-never truncated; an ``@FILE`` input is a regular file, sized before it is read),
+never truncated; an ``@FILE`` input is a regular file, read for at most
+``4 * max_chars + 1`` bytes),
 renders the prompt and stores
 ``.harness/judge/<call_id>.prepared.json``. That file holds the type and the
 time, never the inputs: inputs stay in the process that read them. A symlinked
@@ -320,26 +321,46 @@ def _call_id(call_id: str) -> str:
     return call_id
 
 
+def _read_at_most(fd: int, size: int) -> bytes:
+    """Read until ``size`` bytes or end of file, whichever comes first."""
+    chunks, left = [], size
+    while left:
+        chunk = os.read(fd, left)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        left -= len(chunk)
+    return b"".join(chunks)
+
+
 def _input_text(name: str, value: str | Path, limit: int) -> str:
-    """The input's text; a file is sized (``stat``) before it is read.
+    """The input's text; a file is read through one bounded handle.
 
     A UTF-8 character takes at most 4 bytes, so a file over ``4 * limit`` bytes
-    cannot fit and is refused unread. Only regular files are read.
+    cannot fit. The file is opened once (non-blocking, so a FIFO cannot hang
+    it), checked to be a regular file with ``fstat`` on that handle, and read
+    for at most ``4 * limit + 1`` bytes: a file that grows after it was opened
+    is still refused without being read whole.
     """
     if isinstance(value, str):
         return value
+    cap = 4 * limit
     try:
-        info = value.stat()
-        if not stat.S_ISREG(info.st_mode):
-            raise JudgeError([f"input {name!r}: {value} is not a regular file"])
-        if info.st_size > 4 * limit:
+        fd = os.open(value, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise JudgeError([f"input {name!r}: {value} is not a regular file"])
+            data = _read_at_most(fd, cap + 1)
+        finally:
+            os.close(fd)
+        if len(data) > cap:
             raise JudgeError(
                 [
-                    f"input {name!r}: {value} is {info.st_size} bytes, more than "
+                    f"input {name!r}: {value} is more than {cap} bytes, more than "
                     f"{limit} characters can take"
                 ]
             )
-        return value.read_text(encoding="utf-8")
+        return data.decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise JudgeError([f"input {name!r}: cannot read {value}: {error}"]) from None
 
@@ -543,7 +564,8 @@ def parse_inputs(items: list[str]) -> dict[str, str | Path]:
     """``name=value``, ``name=@file`` or ``name=@@text``.
 
     ``@file`` becomes a :class:`~pathlib.Path`, relative to the cwd, that
-    :func:`prepare` sizes and reads; ``@@text`` is the literal ``@text``.
+    :func:`prepare` reads with a bound; ``@@text`` is the literal ``@text``. A
+    repeated name is an error naming it; the first value is never overwritten.
     """
     inputs, errors = {}, []
     for item in items:
@@ -553,6 +575,7 @@ def parse_inputs(items: list[str]) -> dict[str, str | Path]:
             continue
         if name in inputs:
             errors.append(f"input {name!r} given twice")
+            continue
         if value.startswith("@@"):
             inputs[name] = value[1:]
         elif value.startswith("@"):
