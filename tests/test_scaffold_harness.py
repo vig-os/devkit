@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests.test_scaffold_feature_groups import _run, _seeded, _tree_diff
 from tests.workflow_scaffold import scaffold
@@ -148,8 +149,7 @@ def test_the_now_source_is_stamped_with_the_scaffold_date(tmp_path: Path) -> Non
     (stub / "date").chmod(0o755)
     tree = _tree(tmp_path, "enabled", ENABLED)
     now = (tree / "docs/tracking/now.yaml").read_text()
-    stamped = [ln.split("#")[0].strip() for ln in now.splitlines()]
-    assert "updated: 2031-02-03" in stamped, now
+    assert str(yaml.safe_load(now)["updated"]) == "2031-02-03", now
     assert "{{" not in now
 
 

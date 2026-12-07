@@ -992,7 +992,8 @@ The default-off groups:
     `harness refcheck`, and `just roadmap` runs `harness render`;
   - the seeds `docs/process/harness.yaml` (the contract-1 defaults of ADR §2),
     `docs/process/ownership.yaml`, `docs/process/operating-model.md`,
-    `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml`. Like
+    `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its
+    `updated` date is stamped with the scaffold date). Like
     `justfile.project` they are written once when absent and never
     overwritten, and disabling the group never prunes them.
 

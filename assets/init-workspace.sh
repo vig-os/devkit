@@ -4469,6 +4469,12 @@ GITHUB_REPOSITORY_ESCAPED=$(printf '%s\n' "$GITHUB_REPOSITORY" | sed 's/[&/\]/\\
 # function keeps only its own destination filter. Failures are swallowed as the old
 # `2>/dev/null` + `|| true` did, so neither exit 1 (nothing matched) nor exit 2
 # (unreadable file) trips `set -o pipefail`.
+# {{SCAFFOLD_DATE}} (#2122): the UTC date of this run, for a seed that records
+# when it was written (the harness now source's `updated`, ADR-harness §2). A
+# seed is written only when absent, so the stamp is the date it was seeded; a
+# consumer's edited copy no longer carries the token and is left as it is.
+SCAFFOLD_DATE="$(date -u +%F)"
+
 emit_substitution_candidates() {
     local dest
     while IFS= read -r -d '' dest; do
@@ -4486,9 +4492,9 @@ emit_substitution_candidates() {
     fi
 } |
     { xargs -0 -r grep -lZ \
-        -e '{{SHORT_NAME}}' -e '{{ORG_NAME}}' -e '{{GITHUB_REPOSITORY}}' -- \
+        -e '{{SHORT_NAME}}' -e '{{ORG_NAME}}' -e '{{GITHUB_REPOSITORY}}' -e '{{SCAFFOLD_DATE}}' -- \
         2>/dev/null || true; } |
-    xargs -0 -r sed -i "s/{{SHORT_NAME}}/${SHORT_NAME_ESCAPED}/g; s/{{ORG_NAME}}/${ORG_NAME_ESCAPED}/g; s/{{GITHUB_REPOSITORY}}/${GITHUB_REPOSITORY_ESCAPED}/g" --
+    xargs -0 -r sed -i "s/{{SHORT_NAME}}/${SHORT_NAME_ESCAPED}/g; s/{{ORG_NAME}}/${ORG_NAME_ESCAPED}/g; s/{{GITHUB_REPOSITORY}}/${GITHUB_REPOSITORY_ESCAPED}/g; s/{{SCAFFOLD_DATE}}/${SCAFFOLD_DATE}/g" --
 
 # Host-runner hooks default (#1167): a FRESH direnv scaffold defaults to
 # flake-generated pre-commit hooks. The direnv CI lane runs on the bare host

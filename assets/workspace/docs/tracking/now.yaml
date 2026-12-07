@@ -4,7 +4,7 @@
 # The hand-maintained source of the NOW view (ADR-harness §2), read only by
 # `harness render` (`just roadmap`), which writes docs/NOW.md from it.
 # Schema: vig_utils/harness/schemas/now.v1.schema.json.
-updated: 2026-12-07   # the date you last edited this file
+updated: "{{SCAFFOLD_DATE}}"  # the scaffold stamps the date it wrote this file; set it on every edit
 # milestone: m1       # optional: overrides the active milestone
 focus: []             # item keys being worked
 waiting: []           # {key: <item>, on: owner | external | <item key>}

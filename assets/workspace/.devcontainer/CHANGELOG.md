@@ -11,12 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Default-off scaffold feature groups and `DEVKIT_FEATURES_ENABLED`** ([#2122](https://github.com/vig-os/devkit/issues/2122))
   - The scaffold feature groups now form one registry with a default per group: the nine existing groups are default-on (opt out with `DEVKIT_FEATURES_DISABLED`, unchanged), and the new `.vig-os` key `DEVKIT_FEATURES_ENABLED` opts in to default-off groups
-  - `harness` is registered as the first default-off group; it scaffolds no files yet
+  - `harness` is registered as the first default-off group; what enabling it scaffolds is described in the harness seeds entry below
   - A default-on group in `DEVKIT_FEATURES_ENABLED`, a default-off group in `DEVKIT_FEATURES_DISABLED`, a group in both keys, or an unknown name aborts the scaffold with a message naming the right key
   - `DEVKIT_FEATURES_ENABLED` round-trips on `--force` and `--preview` names the enabled set; with neither key set the scaffold is unchanged
 - **harness: seeds, `justfile.harness` and the `.harness/` ignore line** ([#2122](https://github.com/vig-os/devkit/issues/2122))
   - Enabling `harness` (`DEVKIT_FEATURES_ENABLED=harness`) scaffolds the managed `justfile.harness` with `just harness-check [base]` (config, tracking validate, `render --check`, refcheck) and `just roadmap` (render)
-  - It also seeds `docs/process/harness.yaml` (the ADR-harness §2 defaults), `docs/process/ownership.yaml`, `docs/process/operating-model.md`, `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml`; they are written once, never overwritten and never pruned, and the seeds pass `harness check`
+  - It also seeds `docs/process/harness.yaml` (the ADR-harness §2 defaults), `docs/process/ownership.yaml`, `docs/process/operating-model.md`, `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its `updated` date stamped with the scaffold date); they are written once, never overwritten and never pruned, and the seeds pass `harness check`
   - Every consumer, enabled or not, gets two unconditional lines: `import? 'justfile.harness'` in the managed root `justfile` and `.harness/` in the managed `.gitignore`
   - Disabling `harness` prunes only `justfile.harness`; a file at a harness path that devkit never wrote (no devkit banner) is neither pruned nor reported
 - **harness: config loader and `harness check`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
