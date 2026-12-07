@@ -292,6 +292,15 @@ def test_an_unclosed_fence_fails_instead_of_hiding_the_rest(tmp_path, capsys):
     ]
 
 
+def test_crlf_files_close_fences_and_keep_their_anchors(tmp_path, capsys):
+    """Kills: a CRLF fence never closing (hiding the file) or headings lost."""
+    text = "```sh\r\n[[gone]]\r\n```\r\n## Top\r\n[t](#top) [[missing]]\r\n"
+    make(tmp_path, "R1, R2", **{"docs/a.md": text})
+    assert failures(tmp_path, capsys) == [
+        "R1: docs/a.md:5: [[missing]] resolves to no key or alias"
+    ]
+
+
 # --- R3 -----------------------------------------------------------------------
 
 
