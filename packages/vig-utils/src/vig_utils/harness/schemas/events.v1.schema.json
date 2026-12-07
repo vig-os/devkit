@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/vig-os/devkit/dev/packages/vig-utils/src/vig_utils/harness/schemas/events.v1.schema.json",
+  "title": "One line of .harness/events.jsonl, event schema 1 (ADR-harness §3, §4)",
+  "description": "An OTLP/JSON LogsData document with exactly one resource, scope and log record, in the decoded form of vig_utils.harness.events.decode: every attributes and kvlistValue list is an object keyed by attribute name, every arrayValue is a list, and every intValue is an integer. Every object is closed, every string has an enum, a const or an anchored length-bounded pattern, and nothing is null. scope.version is the event-schema version, kept apart from the config contract.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["resourceLogs"],
+  "properties": {
+    "resourceLogs": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/resource_logs"}}
+  },
+  "$defs": {
+    "resource_logs": {
+      "type": "object", "additionalProperties": false, "required": ["resource", "scopeLogs"],
+      "properties": {
+        "resource": {"type": "object", "additionalProperties": false, "required": ["attributes"], "properties": {"attributes": {"$ref": "#/$defs/resource"}}},
+        "scopeLogs": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/scope_logs"}}
+      }
+    },
+    "resource": {
+      "$comment": "The allowlisted resource keys (§3). role and lane are 'unknown' when unset or outside their closed set; lane is a member of events.lanes, which the emitter checks.",
+      "type": "object", "additionalProperties": false,
+      "required": ["service.name", "repo", "harness.version", "harness.files_hash", "harness.contract", "devkit.version", "role", "lane"],
+      "properties": {
+        "service.name": {"$ref": "#/$defs/service_name"},
+        "repo": {"$ref": "#/$defs/repo"},
+        "harness.version": {"$ref": "#/$defs/version"},
+        "harness.files_hash": {"$ref": "#/$defs/files_hash"},
+        "harness.contract": {"$ref": "#/$defs/contract"},
+        "devkit.version": {"$ref": "#/$defs/version"},
+        "role": {"$ref": "#/$defs/role"},
+        "lane": {"$ref": "#/$defs/lane"}
+      }
+    },
+    "scope_logs": {
+      "type": "object", "additionalProperties": false, "required": ["scope", "logRecords"],
+      "properties": {
+        "scope": {"type": "object", "additionalProperties": false, "required": ["name", "version"],
+          "properties": {"name": {"const": "vig_utils.harness"}, "version": {"const": "1"}}},
+        "logRecords": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/record"}}
+      }
+    },
+    "record": {
+      "$comment": "body is never present: there is no content. attributes is closed by the branch eventName selects, so the record closes with unevaluatedProperties.",
+      "type": "object", "unevaluatedProperties": false,
+      "required": ["timeUnixNano", "observedTimeUnixNano", "severityNumber", "severityText", "eventName", "attributes"],
+      "properties": {
+        "timeUnixNano": {"$ref": "#/$defs/fixed64"},
+        "observedTimeUnixNano": {"$ref": "#/$defs/fixed64"},
+        "severityNumber": {"type": "integer", "const": 9},
+        "severityText": {"const": "INFO"},
+        "eventName": {"enum": ["harness.prcheck", "harness.refcheck", "harness.ci_local", "harness.land", "harness.deliver", "harness.triage", "harness.judge", "harness.judge.verdict", "context.prefix_changed"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"eventName": {"const": "harness.prcheck"}}}, "then": {"properties": {"attributes": {"$ref": "#/$defs/harness.prcheck"}}}},
+        {"if": {"properties": {"eventName": {"const": "harness.refcheck"}}}, "then": {"properties": {"attributes": {"$ref": "#/$defs/harness.refcheck"}}}},
+        {"if": {"properties": {"eventName": {"const": "harness.ci_local"}}}, "then": {"properties": {"attributes": {"$ref": "#/$defs/harness.ci_local"}}}},
+        {"if": {"properties": {"eventName": {"const": "harness.land"}}}, "then": {"properties": {"attributes": {"$ref": "#/$defs/harness.land"}}}},
+        {"if": {"properties": {"eventName": {"const": "harness.deliver"}}}, "then": {"properties": {"attributes": {"$ref": "#/$defs/harness.deliver"}}}},
+        {"if": {"properties": {"eventName": {"const": "harness.triage"}}}, "then": {"properties": {"attributes": {"$ref": "#/$defs/harness.triage"}}}},
+        {"if": {"properties": {"eventName": {"const": "harness.judge"}}}, "then": {"properties": {"attributes": {"$ref": "#/$defs/harness.judge"}}}},
+        {"if": {"properties": {"eventName": {"const": "harness.judge.verdict"}}}, "then": {"properties": {"attributes": {"$ref": "#/$defs/harness.judge.verdict"}}}},
+        {"if": {"properties": {"eventName": {"const": "context.prefix_changed"}}}, "then": {"properties": {"attributes": {"$ref": "#/$defs/context.prefix_changed"}}}}
+      ]
+    },
+
+    "harness.prcheck": {
+      "$comment": "implements and cross_scope are counts of the PR's Implements: keys and Cross-scope: escapes; failures is present exactly when outcome is fail.",
+      "type": "object", "additionalProperties": false, "required": ["head_sha", "outcome", "duration_ms"],
+      "properties": {
+        "pr": {"$ref": "#/$defs/pr"}, "head_sha": {"$ref": "#/$defs/sha"}, "outcome": {"$ref": "#/$defs/outcome_guard"},
+        "failures": {"$ref": "#/$defs/prcheck_failures"}, "changed_files": {"$ref": "#/$defs/count"},
+        "counted_lines": {"$ref": "#/$defs/count"}, "implements": {"$ref": "#/$defs/count"},
+        "cross_scope": {"$ref": "#/$defs/count"}, "new_edge_items": {"$ref": "#/$defs/count"},
+        "duration_ms": {"$ref": "#/$defs/count"}
+      },
+      "allOf": [{"$ref": "#/$defs/failures_on_fail"}]
+    },
+    "harness.refcheck": {
+      "type": "object", "additionalProperties": false, "required": ["outcome", "rules_enabled", "duration_ms"],
+      "properties": {
+        "outcome": {"$ref": "#/$defs/outcome_guard"}, "failures": {"$ref": "#/$defs/refcheck_failures"},
+        "rules_enabled": {"$ref": "#/$defs/rules"}, "files_checked": {"$ref": "#/$defs/count"},
+        "duration_ms": {"$ref": "#/$defs/count"}
+      },
+      "allOf": [{"$ref": "#/$defs/failures_on_fail"}]
+    },
+    "harness.ci_local": {
+      "$comment": "outcome refused: ci-local needs a flake and refuses in the devcontainer and bare modes (§5).",
+      "type": "object", "additionalProperties": false, "required": ["pr", "head_sha", "outcome", "duration_ms"],
+      "properties": {
+        "pr": {"$ref": "#/$defs/pr"}, "head_sha": {"$ref": "#/$defs/sha"},
+        "outcome": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["pass", "fail", "refused", "error"]}}},
+        "steps": {"$ref": "#/$defs/steps"}, "duration_ms": {"$ref": "#/$defs/count"}
+      }
+    },
+    "harness.land": {
+      "$comment": "base is the class of the PR's base branch, never its name: branch names are free text (§3).",
+      "type": "object", "additionalProperties": false, "required": ["pr", "head_sha", "outcome", "base"],
+      "properties": {
+        "pr": {"$ref": "#/$defs/pr"}, "head_sha": {"$ref": "#/$defs/sha"}, "merge_sha": {"$ref": "#/$defs/sha"},
+        "outcome": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["merged", "gate_red", "head_moved", "refused"]}}},
+        "refusal": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["base", "head_type", "release_train"]}}},
+        "base": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["main", "dev", "release", "other"]}}},
+        "gate_wait_ms": {"$ref": "#/$defs/count"}
+      },
+      "allOf": [
+        {"if": {"properties": {"outcome": {"properties": {"stringValue": {"const": "refused"}}}}},
+          "then": {"required": ["refusal"]}, "else": {"properties": {"refusal": {"not": {}}}}},
+        {"if": {"properties": {"outcome": {"properties": {"stringValue": {"const": "merged"}}}}},
+          "then": {"required": ["merge_sha"]}, "else": {"properties": {"merge_sha": {"not": {}}}}}
+      ]
+    },
+    "harness.deliver": {
+      "$comment": "report holds the hook's numeric fields only (§5); exit_code is absent when no command ran.",
+      "type": "object", "additionalProperties": false, "required": ["sha", "outcome"],
+      "properties": {
+        "sha": {"$ref": "#/$defs/sha"},
+        "outcome": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["green", "red", "skipped", "error"]}}},
+        "exit_code": {"type": "object", "additionalProperties": false, "required": ["intValue"], "properties": {"intValue": {"type": "integer", "minimum": -255, "maximum": 255}}},
+        "duration_ms": {"$ref": "#/$defs/count"}, "report": {"$ref": "#/$defs/report"}
+      }
+    },
+    "harness.triage": {
+      "$comment": "notes is the number of notes the round recorded, never their text.",
+      "type": "object", "additionalProperties": false, "required": ["round", "findings_in", "deduped", "filed", "floor_held"],
+      "properties": {
+        "round": {"$ref": "#/$defs/positive"}, "findings_in": {"$ref": "#/$defs/count"}, "deduped": {"$ref": "#/$defs/count"},
+        "filed": {"$ref": "#/$defs/count"}, "notes": {"$ref": "#/$defs/count"}, "cells": {"$ref": "#/$defs/cells"},
+        "floor_held": {"$ref": "#/$defs/bool"}
+      }
+    },
+    "harness.judge": {
+      "$comment": "§4. samples is the number of haiku samples taken; confidence is absent for self; escalation_reason is present exactly when escalated.",
+      "type": "object", "additionalProperties": false, "required": ["type", "use_case", "provider", "call_id", "label", "escalated"],
+      "properties": {
+        "type": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["triage.concern_urgency", "findings.dedupe", "owner_question.derivable", "message.asks_owner", "gate_log.failed", "pr.on_demo_path"]}}},
+        "use_case": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}}},
+        "provider": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["s1", "haiku", "self"]}}},
+        "model": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"}}},
+        "call_id": {"$ref": "#/$defs/call_id"},
+        "provider_call_id": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"}}},
+        "latency_ms": {"$ref": "#/$defs/count"},
+        "confidence": {"$ref": "#/$defs/share"},
+        "samples": {"$ref": "#/$defs/positive"},
+        "label": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}(/[a-z][a-z0-9_-]{0,31})?$"}}},
+        "escalated": {"$ref": "#/$defs/bool"},
+        "escalation_reason": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["owner_only", "high_stakes", "low_confidence"]}}}
+      },
+      "allOf": [
+        {"if": {"properties": {"provider": {"properties": {"stringValue": {"const": "self"}}}}},
+          "then": {"properties": {"confidence": {"not": {}}, "model": {"not": {}}, "samples": {"not": {}}}}},
+        {"if": {"properties": {"provider": {"properties": {"stringValue": {"const": "haiku"}}}}},
+          "then": {"required": ["confidence", "samples"]}},
+        {"if": {"properties": {"provider": {"properties": {"stringValue": {"const": "s1"}}}}},
+          "then": {"required": ["confidence"], "properties": {"samples": {"not": {}}}}},
+        {"if": {"properties": {"escalated": {"properties": {"boolValue": {"const": true}}}}},
+          "then": {"required": ["escalation_reason"]}, "else": {"properties": {"escalation_reason": {"not": {}}}}}
+      ]
+    },
+    "harness.judge.verdict": {
+      "type": "object", "additionalProperties": false, "required": ["call_id", "verdict"],
+      "properties": {
+        "call_id": {"$ref": "#/$defs/call_id"},
+        "verdict": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["right", "wrong", "unsure"]}}}
+      }
+    },
+    "context.prefix_changed": {
+      "$comment": "§7: pr is absent for a direct push; files is keyed by context-file id, a member of the measured set.",
+      "type": "object", "additionalProperties": false, "required": ["merge_sha", "files", "root_changed", "approved"],
+      "properties": {
+        "merge_sha": {"$ref": "#/$defs/sha"}, "pr": {"$ref": "#/$defs/pr"},
+        "files": {"type": "object", "additionalProperties": false, "required": ["kvlistValue"], "properties": {"kvlistValue": {
+          "type": "object", "minProperties": 1, "propertyNames": {"type": "string", "maxLength": 255, "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){0,15}$"},
+          "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["kvlistValue"], "properties": {"kvlistValue": {
+            "type": "object", "additionalProperties": false, "required": ["bytes_before", "bytes_after"],
+            "properties": {"bytes_before": {"$ref": "#/$defs/count"}, "bytes_after": {"$ref": "#/$defs/count"}}}}}}}},
+        "root_changed": {"$ref": "#/$defs/bool"}, "approved": {"$ref": "#/$defs/bool"}
+      }
+    },
+
+    "fixed64": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"},
+    "service_name": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"const": "vigos-harness"}}},
+    "repo": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "pattern": "^[A-Za-z0-9](-?[A-Za-z0-9]){0,38}/[A-Za-z0-9._-]{1,100}$"}}},
+    "version": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "maxLength": 64, "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z-]{1,20}(\\.[0-9A-Za-z-]{1,20}){0,4})?(\\+[0-9A-Za-z-]{1,20}(\\.[0-9A-Za-z-]{1,20}){0,4})?$"}}},
+    "files_hash": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}}},
+    "contract": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8}))?$"}}},
+    "role": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["architect", "lead", "implementer", "reviewer", "owner", "ci", "unknown"]}}},
+    "lane": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}}},
+    "sha": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"}}},
+    "call_id": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}}},
+    "pr": {"type": "object", "additionalProperties": false, "required": ["intValue"], "properties": {"intValue": {"type": "integer", "minimum": 1}}},
+    "positive": {"type": "object", "additionalProperties": false, "required": ["intValue"], "properties": {"intValue": {"type": "integer", "minimum": 1}}},
+    "count": {"type": "object", "additionalProperties": false, "required": ["intValue"], "properties": {"intValue": {"type": "integer", "minimum": 0}}},
+    "share": {"type": "object", "additionalProperties": false, "required": ["doubleValue"], "properties": {"doubleValue": {"type": "number", "minimum": 0, "maximum": 1}}},
+    "bool": {"type": "object", "additionalProperties": false, "required": ["boolValue"], "properties": {"boolValue": {"type": "boolean"}}},
+    "number": {"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1, "properties": {"intValue": {"type": "integer"}, "doubleValue": {"type": "number"}}},
+    "outcome_guard": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["pass", "fail", "error"]}}},
+    "failures_on_fail": {
+      "if": {"properties": {"outcome": {"properties": {"stringValue": {"const": "fail"}}}}},
+      "then": {"required": ["failures"]}, "else": {"properties": {"failures": {"not": {}}}}
+    },
+    "rule_id": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"]}}},
+    "rules": {"type": "object", "additionalProperties": false, "required": ["arrayValue"], "properties": {"arrayValue": {"type": "array", "uniqueItems": true, "maxItems": 10, "items": {"$ref": "#/$defs/rule_id"}}}},
+    "prcheck_failures": {"type": "object", "additionalProperties": false, "required": ["kvlistValue"], "properties": {"kvlistValue": {
+      "type": "object", "minProperties": 1, "propertyNames": {"enum": ["scope", "edge_items", "size_cap", "open_pr_cap", "context_marker"]}, "additionalProperties": {"$ref": "#/$defs/count"}}}},
+    "refcheck_failures": {"type": "object", "additionalProperties": false, "required": ["kvlistValue"], "properties": {"kvlistValue": {
+      "type": "object", "minProperties": 1, "propertyNames": {"enum": ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"]}, "additionalProperties": {"$ref": "#/$defs/count"}}}},
+    "steps": {"type": "object", "additionalProperties": false, "required": ["kvlistValue"], "properties": {"kvlistValue": {
+      "type": "object", "propertyNames": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+      "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["kvlistValue"], "properties": {"kvlistValue": {
+        "type": "object", "additionalProperties": false, "required": ["outcome", "duration_ms"],
+        "properties": {"outcome": {"$ref": "#/$defs/outcome_guard"}, "duration_ms": {"$ref": "#/$defs/count"}}}}}}}},
+    "cells": {"type": "object", "additionalProperties": false, "required": ["kvlistValue"], "properties": {"kvlistValue": {
+      "type": "object", "propertyNames": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}/[a-z][a-z0-9_-]{0,31}$"}, "additionalProperties": {"$ref": "#/$defs/count"}}}},
+    "report": {"type": "object", "additionalProperties": false, "required": ["kvlistValue"], "properties": {"kvlistValue": {
+      "type": "object", "maxProperties": 32, "propertyNames": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}, "additionalProperties": {"$ref": "#/$defs/number"}}}}
+  }
+}

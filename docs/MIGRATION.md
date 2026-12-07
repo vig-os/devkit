@@ -862,7 +862,7 @@ unknown keys:
 | `DEVKIT_COMMIT_TYPES` | Comma-separated FULL REPLACEMENT of the approved commit types, driving the `validate-commit-msg` hook's `--types` — scaffolded **and** flake-generated ([#1434](https://github.com/vig-os/devkit/issues/1434)) — and CI's `validate-commit-range`; empty (default) => the stock 11 types. Lowercase alphanumerics only; keep `chore`/`build` unless deliberate (bot commits — the scaffold prints a notice). `DEVKIT_REFS_POLICY=optional` mirrors this list ([#1431](https://github.com/vig-os/devkit/issues/1431)) |
 | `DEVKIT_REFS_OPTIONAL_TYPES` | Comma-separated FULL REPLACEMENT list of the commit types whose `Refs:` line is OPTIONAL, driving the `validate-commit-msg` hook — scaffolded **and** flake-generated — and CI's `validate-commit-range`; empty (default) => whatever `DEVKIT_REFS_POLICY` resolves to (`chore`). Entries must be lowercase alphanumerics AND a subset of the resolved `DEVKIT_COMMIT_TYPES`. **Wins over `DEVKIT_REFS_POLICY`** when both are set — the narrower key decides (the scaffold prints a notice); use `DEVKIT_REFS_POLICY=required` to exempt nothing ([#1633](https://github.com/vig-os/devkit/issues/1633)). The resolved list also renders the managed commit standard’s Refs wording and exemptions at scaffold time. Each exempt type also gets the issue-less `<type>/<summary>` branch form in the local guard, the flake-generated guard and CI's branch-name gate; `chore/<summary>` stays allowed under every policy, so the default is unchanged ([#1767](https://github.com/vig-os/devkit/issues/1767)) |
 | `DEVKIT_BRANCH_TYPES` | Comma-separated FULL REPLACEMENT of the issue-numbered `<type>/<issue>-<summary>` branch-type set, driving the local `validate-branch-name` guard, the flake-generated consumer surface, and CI's branch-name gate — one vig-utils validator behind all three ([#1760](https://github.com/vig-os/devkit/issues/1760)); empty (default) => the stock set (`feature,bugfix,hotfix,release,docs,test,refactor`). The `renovate/`, `worktree/`, `release/X.Y.Z` shapes are never knob-driven; the issue-less `chore/` form extends to every `DEVKIT_REFS_OPTIONAL_TYPES` type ([#1767](https://github.com/vig-os/devkit/issues/1767)). Pre-#1432 direnv consumers hand-port the flake reader (see [Commit and branch policy on the flake surface](#commit-and-branch-policy-on-the-flake-surface-direnv-consumers), [#1432](https://github.com/vig-os/devkit/issues/1432)) |
-| `DEVKIT_AUTO_UPGRADE` | Opt-out for the scaffolded `devkit-upgrade.yml` weekly schedule; empty (default) or any value but `false` keeps the auto-adoption poll on. `false` disables only the schedule — manual `workflow_dispatch` always runs ([#1296](https://github.com/vig-os/devkit/issues/1296)) |
+| `DEVKIT_AUTO_UPGRADE` | Opt-out for the scaffolded `devkit-upgrade.yml` weekly schedule; empty (default) or any value but `false` keeps the auto-adoption poll on. `false` disables only the schedule — manual `workflow_dispatch` always runs ([#1296](https://github.com/vig-os/devkit/issues/1296)). The schedule never crosses a major; see [Scheduled upgrades stay within your major](#scheduled-upgrades-stay-within-your-major) ([#2131](https://github.com/vig-os/devkit/issues/2131)) |
 | `DEVKIT_UPGRADE_EXCLUDE` | Comma-separated (whitespace-tolerant) paths the `devkit-upgrade` workflow resets before the adoption commit, so generated-doc churn never rides along in the upgrade diff; empty (default) => no exclusions ([#1296](https://github.com/vig-os/devkit/issues/1296)) |
 | `DEVKIT_FLAKE_PIN_ADVANCE` | `true` \| `false`; empty (default) or `false` => a pinned devkit flake input is never touched. `true` => an `install.sh --force` upgrade (direnv/`both`) advances a RELEASE pin (`?ref=X` or `/X`, form preserved) to the new `DEVKIT_VERSION`, atomically with `nix flake update <input>`; written back only for a non-empty value (see [`DEVKIT_VERSION` and the pinned flake `ref` move in lockstep](#devkit_version-and-the-pinned-flake-ref-move-in-lockstep), [#1752](https://github.com/vig-os/devkit/issues/1752)) |
 | `DEVKIT_LICENSE` | License the scaffold ships: `apache-2.0` (default/empty) \| `proprietary` \| `none`. `proprietary` renders an all-rights-reserved notice over an untouched Apache scaffold copy; `none` manages no `LICENSE` at all, so a delete sticks. Neither ever deletes an existing file (see [A private consumer: license and changelog](#a-private-consumer-license-and-changelog), [#1651](https://github.com/vig-os/devkit/issues/1651)) |
@@ -1569,6 +1569,45 @@ are committed with the upgrade; a pin left behind `DEVKIT_VERSION` fails CI (see
 - **Toolchain versions / CVEs:** advance the pinned `nixpkgs` revision
   (Renovate's `nix` manager opens the PR); `flake.lock` is the controlling
   version document.
+
+### Scheduled upgrades stay within your major
+
+The scaffolded `devkit-upgrade.yml` adopts devkit releases on its weekly
+schedule only **within the major of your `DEVKIT_VERSION` pin**
+([#2131](https://github.com/vig-os/devkit/issues/2131)). It lists the published
+releases and picks the newest final (non-draft, non-prerelease) `X.Y.Z` with
+your major; when your pin is already at or ahead of it, the run is a no-op and
+its log names any newer major. A new devkit major therefore never arrives as a
+scheduled adoption PR: a 1.x pin keeps receiving 1.x releases after 2.0.0
+ships.
+
+**Crossing a major is an explicit step.** Run the workflow by hand
+(**Actions → Devkit Upgrade → Run workflow**, or
+`gh workflow run devkit-upgrade.yml -f version=2.0.0`) with the version you
+want. A dispatched version is adopted as given; when its major differs from your
+pin, the run logs a notice and the adoption PR body opens with a **Major version
+crossing** line. Read that release's notes and its section of this guide before
+merging.
+
+Outside the workflow, cross with an explicit
+`install.sh --version 2.0.0 --force` on an upgrade branch. Without
+`--version`, the container path scaffolds the GHCR `:latest` image, which
+follows the newest release of any major, so always pass the version when
+upgrading.
+
+**When the guard takes effect.** Scheduled runs always use your **default
+branch's** copy of `devkit-upgrade.yml`, so the guard applies from the first
+scheduled run whose default-branch workflow contains it. Under trunk that is
+the run after you merge the adoption PR of a release with the guard. Under
+gitflow the adoption PR lands on `dev`, and `main` keeps the old copy, which
+still resolves the newest release of any major, until your own next release
+from `dev` to `main`. To stay on the current major until then, set
+`DEVKIT_AUTO_UPGRADE=false`, and remove it only once `main` carries the guarded
+workflow. As a backstop for copies without the guard, devkit publishes 2.x
+releases without the GitHub "Latest" mark, so `releases/latest` stays on the
+newest 1.x until those copies are gone
+([#2135](https://github.com/vig-os/devkit/issues/2135); the exit criterion is in
+[RELEASE_CYCLE.md](RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling)).
 
 ### Upgrade preflight guard and preview
 

@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **harness: config loader and `harness check`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - New `harness` command in `vig-utils`; `harness check [--root PATH] [--ref REF]` reads the harness config from the working tree or a git ref, validates it against config contract 1 and fails closed (exit 1) on any error
+  - Runs the conformance invariants "every ADR area is in the vocabulary" and "ownership never repeats an ADR scope"
+- **harness: event schemas** ([#2119](https://github.com/vig-os/devkit/issues/2119))
+  - `vig_utils.harness` ships event schema 1 (`events.v1.schema.json`): one OTLP/JSON Lines log record per line, with a closed, typed attribute set for each of the nine event types (`harness.prcheck`, `harness.refcheck`, `harness.ci_local`, `harness.land`, `harness.deliver`, `harness.triage`, `harness.judge`, `harness.judge.verdict`, `context.prefix_changed`)
+  - `vig_utils.harness.events.validate` decodes a line and rejects unknown attributes, `null`, repeated keys and any string without an enum or a bounded pattern; a schema walk test fails on any free string
+- **harness: tracking items and `harness validate`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `harness validate [--root PATH] [--ref REF]` loads the tracking items of `tracking.dir` and checks them against config contract 1: unique keys and aliases, vocabulary names, milestones, areas, source roots, `depends_on` cycles, edge-only fields and the now source's references
+  - `harness check` adds the invariant "every filed edge item passes triage": an edge item names a concern and is not filed below its `triage.floor`
+  - Severities order by urgency, with `derived` between `backlog` and `next`; `triage.urgency` must keep the reserved urgencies in order
+  - Config files read YAML 1.2 booleans, so the now source's `waiting: [{key: x, on: owner}]` reads `on` as a string
+- **harness: generated tracking views and `harness render`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `harness render [--root PATH] [--check]` writes the roadmap tables (spliced between generated-block markers), the verification matrix, one brief per open milestone and the NOW page; `--check` writes nothing and fails on drift
+  - Render never overwrites a matrix without its generated line, plans everything before writing, and reports unreadable views and write failures as errors
+  - `harness check` adds the rule that the `tracking.views` paths are distinct and never a harness config file or under `docs/process/`
+- **harness: OTLP/JSON Lines event emitter** ([#2119](https://github.com/vig-os/devkit/issues/2119))
+  - `vig_utils.harness.emit.emit` appends one validated OTLP/JSON `LogsData` line per event to `.harness/events.jsonl` at the repository root, for a Collector's `otlpjsonfile` receiver to ship; there is no network export and the file never rotates
+  - Concurrent harness processes append under an exclusive `flock` on `.harness/`, with short writes retried and a failed or interrupted write truncated back, so concurrent records never interleave (local filesystems only); a fragment left by a killed process gets its own line, so the next record is never glued to it
+  - `role` and `lane` are read from `OTEL_RESOURCE_ATTRIBUTES` (parsed per the OTel spec; a malformed value is discarded) and checked against their closed sets; anything unset or unlisted is recorded as `unknown` with a warning naming the key, and the harness-computed resource values always win
+  - A record that cannot be written only warns, including when `.harness/` or `events.jsonl` is a symlink, which is refused: telemetry never changes a guard's verdict
+  - Event schema 1 now rejects a float `severityNumber`, bounds the version prerelease and build segments, and gives `round`/`samples` their own `positive` definition
+
 - **Data release lane: CalVer data artefacts with a signed per-file manifest** ([#1754](https://github.com/vig-os/devkit/issues/1754))
   - Opt-in second release train (`DEVKIT_DATA_RELEASE=true`) on its own `data-YYYY.M.MICRO` tags, independent of the code train. Merging a change to the version file on `main` cuts the release.
   - Managed `data-release.yml` (verify via `ci.yml`, package, sign in the `data-release` environment, publish, landing check) and `data-release-reconcile.yml` (weekly invariant check with a tracking issue), plus a consumer-owned `data-release-mirror.yml` seam.
@@ -18,11 +40,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **2.x releases are published without the GitHub "Latest" mark** ([#2135](https://github.com/vig-os/devkit/issues/2135))
+  - `promote-release.yml` marks a release "Latest" only when its major is at or below the latest-major ceiling, currently 1. `releases/latest` stays on the newest 1.x, so `devkit-upgrade.yml` copies older than the major guard of 1.20.0 never propose 2.0.0 as a scheduled adoption PR.
+  - Crossing to 2.x stays explicit: dispatch `devkit-upgrade.yml` with `version`, or run `install.sh --version`. See [MIGRATION.md](https://github.com/vig-os/devkit/blob/main/docs/MIGRATION.md#scheduled-upgrades-stay-within-your-major).
+  - The ceiling is raised once the pre-guard copies are gone; the exit criterion is in [RELEASE_CYCLE.md](https://github.com/vig-os/devkit/blob/main/docs/RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling).
+
 ### Deprecated
 
 ### Removed
 
 ### Fixed
+
+- **harness: config sources read the working tree and a git ref alike** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - An unreadable config file is a config error instead of a traceback
+  - Git reads paths literally (`--literal-pathspecs`), so pathspec magic such as `:/x` is never interpreted at a ref
+  - A symlink, as the file or a directory on its path, is refused on disk and at a git ref alike
+  - An ADR header line with an empty value (`- Scope:`) no longer ends the header
+
+### Security
+
+## [1.20.0] - TBD
+
+### Added
+
+- **harness: config schemas and tracking vocabulary** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `vig_utils.harness` ships config contract 1 of the harness ADR: JSON Schemas (Draft 2020-12) for `harness.yaml`, `ownership.yaml`, `milestones.yaml` and `now.yaml`, with every default in the schema and unknown keys rejected outside `x-*` and `deliver.settings`
+  - Contract reading rules: integer or quoted `"major.minor"` contract, N and N-1 majors (N-1 with a deprecation warning), newer contracts rejected
+  - Default tracking vocabulary with `tracking.vocabulary.<axis>.add`; defaults cannot be removed or renamed, and an added severity declares its triage urgency
+
+### Changed
+
+- **Scheduled devkit upgrades stay within the pinned major** ([#2131](https://github.com/vig-os/devkit/issues/2131))
+  - The weekly `devkit-upgrade.yml` run now lists devkit's releases and adopts the newest final release whose major matches your `DEVKIT_VERSION` pin, instead of `releases/latest`. A 1.x repo keeps receiving 1.x releases after 2.0.0 ships, and never gets a scheduled 2.0.0 adoption PR.
+  - Crossing a major takes a `workflow_dispatch` with an explicit `version`. The run logs the crossing and the adoption PR body flags it. See [MIGRATION.md](https://github.com/vig-os/devkit/blob/main/docs/MIGRATION.md#scheduled-upgrades-stay-within-your-major).
+  - The version decision moved into the managed `.github/scripts/devkit-upgrade-target.sh` helper, part of the `devkit-upgrade` feature group. Malformed pins, dispatch versions and release lists fail the run; malformed release tags are never selected.
+  - Scheduled runs use the default branch's copy of the workflow, so the guard takes effect from the first scheduled run whose default-branch workflow contains it: under trunk on adoption, under gitflow after your next release from `dev` to `main`. To stay on 1.x until then, keep or set `DEVKIT_AUTO_UPGRADE=false`. As a backstop for copies without the guard, devkit plans to publish 2.x releases without marking them "latest" for a transition period ([#2135](https://github.com/vig-os/devkit/issues/2135)).
+
+### Deprecated
+
+- **Issue-workflow agent skills and the worktree pipeline retire in devkit 2.0.0** ([#2131](https://github.com/vig-os/devkit/issues/2131))
+  - Replaced by the opt-in `harness` feature ([ADR](https://github.com/vig-os/devkit/blob/main/docs/rfcs/ADR-harness.md#6-skills-and-retirement-2123)); there is no legacy flag.
+  - Retiring: the 33 `.claude/skills` (`issue_*`, `pr_*`, `worktree_*`, `inception_*`, `code_*`, `ci_*`, `design_*`, `git_commit`, `solve-and-pr`, and the rule skills `branch-naming`, `tdd` and `subagent-delegation`), and the worktree pipeline: `just worktree-start` and every recipe in `.devcontainer/justfile.worktree`, `.claude/agent-models.toml`, `.claude/worktrees.json`, and the managed root `justfile`'s `import? '.devcontainer/justfile.worktree'` line.
+  - To keep them, pin the last 1.x devkit. Scheduled upgrades from this release on never cross into 2.0.0 on their own.
 
 ### Security
 

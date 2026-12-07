@@ -36,6 +36,7 @@ uv run check-action-pins --help
 | `derive-branch-summary` | Shell wrapper | Generate branch-summary slug from an issue title |
 | `check-skill-names` | Shell wrapper | Enforce skill directory naming convention |
 | `setup-labels` | Shell wrapper | Sync labels from `.github/label-taxonomy.toml` |
+| `harness` | Python | Harness mechanism; `harness check` validates the harness config ([ADR](../../docs/rfcs/ADR-harness.md)) |
 | `vig-utils` | Python | Utility entrypoint (`version`, `sed`) for sync/build scripts |
 
 ## Command reference
@@ -225,6 +226,153 @@ into the effective taxonomy: its labels are created/updated alongside the
 canonical ones, `--prune` only deletes labels absent from *both* files, and on a
 `name` collision the local entry wins (overrides the canonical
 color/description). `--dry-run` previews the merged result.
+
+### `harness check`
+
+Validates a consumer's harness config against the versioned config contract of
+[ADR-harness](../../docs/rfcs/ADR-harness.md) §2, then runs the conformance
+invariants.
+
+```bash
+harness check [--root PATH] [--ref REF]
+```
+
+- Reads `docs/process/harness.yaml`, `docs/process/ownership.yaml`,
+  `<tracking.dir>/milestones.yaml`, the `tracking.now_source` file and the
+  header lines of the ADRs in `adr.dir`. `--ref` reads them at a git ref
+  instead of the working tree, as a guard does for a PR's base.
+- `contract:` lives in `harness.yaml` and selects the schema major
+  (`vig_utils/harness/schemas/<file>.v<major>.schema.json`) of every file.
+  Write it as an integer (`1`) or a quoted string (`"1.0"`); an unquoted `1.0`
+  is a YAML float and is rejected. This devkit reads contract 1.
+- Unknown keys fail, except top-level `x-*` mappings and `deliver.settings`.
+  Absent keys take the defaults written in the schemas.
+- `tracking.vocabulary.<axis>.add` extends the default kinds, statuses,
+  severities and methods; an added severity must name its `urgency`
+  (a `triage.urgency` member or `derived`). Defaults cannot be removed or
+  renamed in contract 1.
+- YAML booleans are only `true` and `false` (YAML 1.2): `on`, `off`, `yes` and
+  `no` are strings, so `waiting: [{key: x, on: owner}]` reads as written.
+- Every source file is read literally: git pathspec magic is not interpreted,
+  and a symlink (the file or a directory on its path) is an error.
+- Invariants: every ADR `Areas` name is in `ownership.yaml: areas`, no
+  ownership glob repeats an ADR `Scope` glob, and every filed edge item passes
+  triage: it names a `concern`, and its urgency is not below that concern's
+  `triage.floor`. The `tracking.views` paths are pairwise distinct, no file
+  view lies inside `views.briefs`, and none is a harness config file or under
+  `docs/process/`. `harness check` also loads the tracking items, so an item
+  `harness validate` rejects fails it too.
+- Exit codes: `0` valid (deprecation warnings go to stderr), `1` any config
+  error or invariant failure (every finding is printed), `2` usage error.
+
+### `harness validate`
+
+Validates the tracking items (ADR-harness §2) against the config.
+
+```bash
+harness validate [--root PATH] [--ref REF]
+```
+
+- Every `*.yaml` directly in `tracking.dir`, except `milestones.yaml` and the
+  now source, is a list of items checked against
+  `vig_utils/harness/schemas/items.v<major>.schema.json`.
+- Keys and aliases are unique together. `kind`, `status`, `severity` and each
+  verify `method` are in the merged vocabulary; `concern` is in
+  `triage.concerns`; `milestone` is a milestone id; every area is in
+  `ownership.yaml: areas`; every `source` path lies under a
+  `refcheck.source_roots` root (whether it exists is refcheck R3's check).
+- `depends_on` and a `[[key]]` `found_in` resolve to an item, and `depends_on`
+  has no cycle. The edge fields (`severity`, `concern`, `found_in`, `repro`)
+  appear only on kinds with the `edge` role; an edge item without a `severity`
+  has the default one.
+- The now source's `focus` and `waiting` keys resolve, and `waiting.on` is
+  `owner`, `external` or an item.
+- The remaining filing rules (`found_in` and `repro` required, the repro file
+  and its marker, the per-PR cap, the surface) belong to prcheck's
+  `edge_items` rule.
+- Severities order by urgency, least urgent first: `triage.urgency` reversed,
+  with `derived` directly below `next`, and an added severity after the
+  defaults of the same urgency. `triage.urgency` must keep `blocking`,
+  `attached`, `next` and `backlog` in that order.
+- Exit codes: `0` valid, `1` any config or item error, `2` usage error.
+
+### `harness render`
+
+Writes the generated tracking views (ADR-harness §2) from the working tree.
+
+```bash
+harness render [--root PATH] [--check]
+```
+
+- `tracking.views.roadmap`: one table per milestone, in roadmap order, spliced
+  between a `<!-- harness:roadmap:begin -->` line and a
+  `<!-- harness:roadmap:end -->` line of an otherwise hand-written file. An
+  absent file is created with a title and the block; a file without exactly
+  one marker pair is an error and is left untouched.
+- `tracking.views.matrix`: the verification matrix, one row per item and one
+  column per verify method. Render owns only a matrix that carries its
+  generated line: an existing file without it is an error and is never
+  overwritten.
+- `tracking.views.briefs`: `<id>.md` for every open milestone (one with an open
+  item), listing its ready items (open, with every `depends_on` item closed),
+  their source paths and verify refs. A generated brief whose milestone is no
+  longer open is deleted; files without the generated line are never touched.
+- `tracking.views.now`: the now source plus the active milestone
+  (`now.milestone`, else the first milestone with an open item). Render owns
+  this file whatever it holds: the scaffold seeds it and ADR §7 says render
+  rewrites it.
+- Rows are ordered by milestone, kind, most urgent severity first, then key.
+  Wholly generated files carry the line
+  ``<!-- Generated by `harness render`; do not edit. -->``. It names no path,
+  so changing `tracking.dir` never strands earlier briefs.
+- Every view is planned, and every current file read, before anything is
+  written, so a config, read or ownership error writes nothing. A file-system
+  error part-way through is reported, but the views already written stay
+  written until the next successful render.
+- The view-path rule of `harness check` is checked first.
+- The ADR index and the governing-ADRs blocks of per-folder `AGENTS.md` files
+  are not rendered yet; they land with refcheck R4 and the context layout.
+- `--check` writes nothing and lists every view that is out of date.
+- Exit codes: `0` views written or up to date, `1` any config or item error, a
+  view-path collision, a roadmap without its markers, a matrix render does not
+  own, an unreadable view, a failed write, or drift under `--check`; `2` usage
+  error.
+
+### Harness events (`vig_utils.harness.events`)
+
+Event schema 1 of [ADR-harness](../../docs/rfcs/ADR-harness.md) §3 and §4:
+`vig_utils/harness/schemas/events.v1.schema.json` describes one line of
+`.harness/events.jsonl`, an OTLP/JSON `LogsData` document with exactly one
+resource, scope (`vig_utils.harness`, version `"1"`) and log record. The
+emitter that writes these lines and the Collector round-trip test come in
+later slices of [#2119](https://github.com/vig-os/devkit/issues/2119).
+
+- `events.validate(line)` takes one parsed line and returns its decoded form,
+  or raises `EventError` listing every finding with its JSON path.
+- The schema is written over the decoded form (`events.decode`): `attributes`
+  and `kvlistValue` lists become objects keyed by name (a repeated key is an
+  error), `arrayValue` becomes a list, and `intValue` becomes an integer. An
+  `intValue` must be a canonical decimal string in the signed 64-bit range, as
+  OTLP/JSON writes it. Decoding is strict, so an already-decoded line is
+  rejected. Doubles must be finite, and time stamps must fit 64 bits.
+- Schema patterns match the whole string (ECMA-262 `$`), so a trailing newline
+  never satisfies one.
+- Every object is closed, nothing is `null`, `body` is never present, and every
+  string has an `enum`, a `const` or an anchored, length-bounded pattern. There
+  is no free text: titles, paths (except the context-file ids of
+  `context.prefix_changed`), branch names, logins and hosts cannot be written.
+- An attribute with no value is absent. Rules tie some attributes together:
+  `failures` appears exactly when a guard's `outcome` is `fail`; `refusal`
+  exactly when `land` is `refused`; `merge_sha` exactly when it `merged`;
+  `confidence` is absent for the judge's `self` provider and required for
+  `s1` and `haiku`; `escalation_reason` appears exactly when `escalated`.
+- Counts, not lists, wherever members would carry content: `implements`,
+  `cross_scope` (prcheck), `notes` (triage) and `samples` (judge) are integers.
+  `rules_enabled` (refcheck) is an `arrayValue` of rule ids `R1`–`R10`.
+- `report` (deliver) holds at most 32 numeric fields whose keys match
+  `^[a-z][a-z0-9_]{0,31}$`; values are `intValue` or `doubleValue` only.
+- `land`'s `base` is the class of the PR's base branch (`main`, `dev`,
+  `release` or `other`), never the branch name.
 
 ### `vig-utils` (utility helper)
 

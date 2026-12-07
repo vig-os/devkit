@@ -1,0 +1,67 @@
+"""Synthetic harness config fixtures (ADR-harness §2); no real consumer config."""
+
+from __future__ import annotations
+
+import subprocess
+import textwrap
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+HARNESS = "docs/process/harness.yaml"
+OWNERSHIP = "docs/process/ownership.yaml"
+MILESTONES = "docs/tracking/milestones.yaml"
+NOW = "docs/tracking/now.yaml"
+ADR = "docs/adr/0001-core-layout.md"
+# Schema keywords that say what a value is; the schema walks share this one list.
+TYPED = ("type", "$ref", "enum", "const")
+
+MINIMAL = {
+    HARNESS: "contract: 1\nversion: 1.0.0\n",
+    OWNERSHIP: "areas: [core, docs]\narea_paths: {docs: ['docs/guide/**']}\n",
+    MILESTONES: "- {id: m1, title: First}\n- {id: later, title: Later, backlog: true}\n",
+    NOW: "updated: 2026-12-07\nfocus: []\nwaiting: []\nnotes: []\n",
+    ADR: "# Core layout\n- Status: accepted\n- Scope: `src/core/**`, `tests/core/**`\n"
+    "- Areas: core\n\nBody text.\n",
+    "docs/adr/README.md": "# ADR index\n",
+}
+
+
+def write_repo(
+    root: Path, harness_extra: str = "", **files: str | bytes | None
+) -> Path:
+    """Write MINIMAL plus overrides (keyed by MINIMAL's constant names) to root."""
+    names = {"harness": HARNESS, "ownership": OWNERSHIP, "milestones": MILESTONES}
+    names |= {"now": NOW, "adr": ADR}
+    content = dict(MINIMAL)
+    for name, text in files.items():
+        content[names.get(name, name)] = text
+    if isinstance(content[HARNESS], str):
+        content[HARNESS] += textwrap.dedent(harness_extra)
+    for rel, text in content.items():
+        if text is not None:
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = text if isinstance(text, bytes) else text.encode()
+            path.write_bytes(data)
+    return root
+
+
+def git(root: Path, *args: str) -> str:
+    """Run git in root with a fixed synthetic identity."""
+    env_args = ["-c", "user.name=fixture", "-c", "user.email=fixture@example.com"]
+    return subprocess.run(
+        ["git", "-C", str(root), *env_args, *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A working tree holding the minimal valid config."""
+    return write_repo(tmp_path)

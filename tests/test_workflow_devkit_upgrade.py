@@ -8,8 +8,9 @@ release time. These tests pin the deliverable without executing the workflow:
 - the two runtime knobs (``DEVKIT_AUTO_UPGRADE`` gates the schedule path;
   ``DEVKIT_UPGRADE_EXCLUDE`` lists paths reset before the commit) are declared
   in ``.vig-os`` — pinned with every other knob in ``test_vig_os_manifest.py``;
-- the template carries the managed banner, both triggers, the public
-  ``releases/latest`` version check with prerelease-aware compare, the dedicated
+- the template carries the managed banner, both triggers, the public release
+  listing resolved by the in-major helper (#2131; behaviour in
+  ``tests/bats/devkit-upgrade-target.bats``), the dedicated
   GitHub App identity (a per-run installation token minted from
   ``DEVKIT_UPGRADE_APP_CLIENT_ID`` + ``DEVKIT_UPGRADE_APP_PRIVATE_KEY`` with no
   legacy fallback — #1366; fail-fast when absent; never the default
@@ -52,6 +53,8 @@ from tests.workflow_scaffold import (
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = WORKSPACE / ".github" / "workflows" / "devkit-upgrade.yml"
 REL = ".github/workflows/devkit-upgrade.yml"
+HELPER_REL = ".github/scripts/devkit-upgrade-target.sh"
+HELPER = WORKSPACE / HELPER_REL
 
 # The failure-report contract (#1530): a body marker is the de-duplication key
 # and the title carries no version, so a failure on a different target still
@@ -118,20 +121,56 @@ def test_triggers_are_weekly_cron_and_dispatch_version() -> None:
     assert "version" in on["workflow_dispatch"]["inputs"]
 
 
-def test_schedule_path_gated_on_auto_upgrade_and_queries_latest() -> None:
-    """Schedule path reads DEVKIT_AUTO_UPGRADE and queries the public latest."""
+def test_schedule_path_gated_on_auto_upgrade_and_lists_releases() -> None:
+    """Schedule path reads DEVKIT_AUTO_UPGRADE and lists every release (#2131).
+
+    ``releases/latest`` is the newest release of ANY major: on the day a new
+    major ships it would open a scheduled adoption PR in every consumer. The
+    schedule path lists the releases and lets the helper pick within the pin's
+    major instead.
+    """
     text = TEMPLATE.read_text(encoding="utf-8")
     assert "DEVKIT_AUTO_UPGRADE" in text
-    assert "repos/vig-os/devkit/releases/latest" in text
+    assert "releases/latest" not in text
+    run = str(step_by_id(_jobs(text)["upgrade"]["steps"], "resolve")["run"])
+    assert (
+        "gh api --paginate --slurp 'repos/vig-os/devkit/releases?per_page=100'" in run
+    )
 
 
-def test_version_compare_is_prerelease_aware() -> None:
-    """A semver compare exists and accounts for prerelease suffixes."""
+def test_resolve_delegates_the_version_decision_to_the_helper() -> None:
+    """Both triggers resolve through the tested helper, not inline shell (#2131).
+
+    The behaviour (in-major selection, prerelease-aware no-op, major-crossing
+    flag, fail-closed validation) is executed in
+    tests/bats/devkit-upgrade-target.bats.
+    """
     text = TEMPLATE.read_text(encoding="utf-8")
-    assert "version_ge" in text
-    # No-op when current or AHEAD: prerelease handling is load-bearing so a
-    # consumer on an rc of a newer train is never downgraded.
-    assert "prerelease" in text.lower()
+    run = str(step_by_id(_jobs(text)["upgrade"]["steps"], "resolve")["run"])
+    assert f'bash {HELPER_REL} schedule "$CURRENT"' in run
+    assert f'bash {HELPER_REL} dispatch "$CURRENT" "$DISPATCH_VERSION"' in run
+    # The decision logic lives in one place only.
+    assert "version_ge" not in text
+    assert "version_ge" in HELPER.read_text(encoding="utf-8")
+
+
+def test_adoption_pr_body_flags_a_major_crossing(tmp_path: Path) -> None:
+    """A dispatched major crossing is called out in the PR body (#2131)."""
+    text = TEMPLATE.read_text(encoding="utf-8")
+    step = step_by_name(
+        _jobs(text)["upgrade"]["steps"], "Open or update the adoption PR"
+    )
+    assert (
+        step["env"]["MAJOR_CROSSING"] == "${{ steps.resolve.outputs.major-crossing }}"
+    )
+    assert step["env"]["CURRENT"] == "${{ steps.resolve.outputs.current }}"
+    crossing = _run_pr_step(
+        tmp_path / "x", MAJOR_CROSSING="true", CURRENT="1.19.2", TARGET="2.0.0"
+    )
+    assert "**Major version crossing**" in crossing
+    assert "from 1.19.2 to 2.0.0" in crossing
+    in_major = _run_pr_step(tmp_path / "y", MAJOR_CROSSING="false", CURRENT="1.2.2")
+    assert "Major version crossing" not in in_major
 
 
 def test_requires_app_identity_and_never_uses_github_token_for_pr() -> None:
@@ -580,7 +619,8 @@ def test_resolve_publishes_the_versions_the_report_names() -> None:
     assert upgrade["outputs"]["current"] == "${{ steps.resolve.outputs.current }}"
     assert upgrade["outputs"]["target"] == "${{ steps.resolve.outputs.target }}"
     run = str(step_by_id(upgrade["steps"], "resolve")["run"])
-    assert run.index('echo "current=') < run.index("malformed target version")
+    # Target validation now lives in the helper, called after `current` is out.
+    assert run.index('echo "current=') < run.index("devkit-upgrade-target.sh")
 
 
 # ── security: no template injection (zizmor) ──────────────────────────────────
@@ -630,6 +670,8 @@ def test_disabling_feature_omits_the_workflow(tmp_path: Path) -> None:
     proc = scaffold(tmp_path, seed=seed, name="disabled")
     assert proc.returncode == 0, proc.stderr
     assert not (tmp_path / "disabled" / REL).exists()
+    # The resolve helper belongs to the same group (#2131).
+    assert not (tmp_path / "disabled" / HELPER_REL).exists()
     # A non-disabled workflow still ships.
     assert (tmp_path / "disabled" / ".github/workflows/ci.yml").exists()
 
@@ -638,6 +680,7 @@ def test_valid_feature_group_default_ships_the_workflow() -> None:
     """With no opt-out, the workflow is scaffolded."""
     tree = cached_tree(None)
     assert (tree / REL).is_file()
+    assert (tree / HELPER_REL).is_file()
 
 
 def test_direnv_upgrade_passes_no_container_runtime_flag() -> None:
@@ -709,17 +752,6 @@ def test_runner_migration_lines_reach_summary_and_pr_body(tmp_path: Path) -> Non
         + "\nINSTALL\n"
     )
     curl.chmod(0o755)
-    body = tmp_path / "pr-body"
-    gh = bindir / "gh"
-    gh.write_text(
-        "#!/usr/bin/env bash\n"
-        'if [[ "$2" == view ]]; then exit 1; fi\n'
-        "while [[ $# -gt 0 ]]; do\n"
-        '  if [[ "$1" == --body ]]; then printf "%s" "$2" > '
-        + shlex.quote(str(body))
-        + "; exit 0; fi\n  shift\ndone\nexit 2\n"
-    )
-    gh.chmod(0o755)
     (tmp_path / ".vig-os").write_text("DEVKIT_MODE=direnv\n")
     output, summary = tmp_path / "output", tmp_path / "summary"
     env = {
@@ -745,24 +777,47 @@ def test_runner_migration_lines_reach_summary_and_pr_body(tmp_path: Path) -> Non
     assert (
         f"ci-runner-migration<<DEVKIT_EOF\n{message}\nDEVKIT_EOF" in output.read_text()
     )
-    pr_env = {
+    body = _run_pr_step(tmp_path, CI_RUNNER_MIGRATION=message)
+    assert f"### CI runner migration\n\n{message}" in body
+
+
+def _run_pr_step(tmp_path: Path, **env: str) -> str:
+    """Execute the adoption-PR step against a stub ``gh``; return the PR body."""
+    import os
+    import shlex
+    import subprocess
+
+    bindir = tmp_path / "pr-bin"
+    bindir.mkdir(parents=True)
+    body = tmp_path / "pr-body"
+    gh = bindir / "gh"
+    gh.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$2" == view ]]; then exit 1; fi\n'
+        "while [[ $# -gt 0 ]]; do\n"
+        '  if [[ "$1" == --body ]]; then printf "%s" "$2" > '
+        + shlex.quote(str(body))
+        + "; exit 0; fi\n  shift\ndone\nexit 2\n"
+    )
+    gh.chmod(0o755)
+    step = step_by_name(_jobs()["upgrade"]["steps"], "Open or update the adoption PR")
+    # Every step env var is set (possibly empty), as on a real runner.
+    full_env = {
+        **os.environ,
+        **dict.fromkeys(step["env"], ""),
+        "PATH": f"{bindir}:{os.environ['PATH']}",
+        "TARGET": "1.2.3",
+        "BRANCH": "chore/adoption",
+        "BASE": "dev",
         **env,
-        "CI_RUNNER_MIGRATION": message,
-        "FLAKE_BUMP": "",
-        "HOOK_DRIFT": "",
-        "HOOK_RECONCILE": "",
     }
-    pr = subprocess.run(
-        [
-            "bash",
-            "-c",
-            step_by_name(job["steps"], "Open or update the adoption PR")["run"],
-        ],
+    proc = subprocess.run(
+        ["bash", "-c", step["run"]],
         cwd=tmp_path,
-        env=pr_env,
+        env=full_env,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert pr.returncode == 0, pr.stdout + pr.stderr
-    assert f"### CI runner migration\n\n{message}" in body.read_text()
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return body.read_text()

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/vig-os/devkit/dev/packages/vig-utils/src/vig_utils/harness/schemas/milestones.v1.schema.json",
+  "title": "docs/tracking/milestones.yaml, config contract 1 (ADR-harness §2)",
+  "description": "The roadmap order. Ids are unique (checked by the loader). Read at the contract of harness.yaml.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id", "title"],
+    "properties": {
+      "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "$comment": "The item-key syntax of now.yaml, so an id is safe as a briefs/<id>.md file name."},
+      "title": {"type": "string", "minLength": 1},
+      "backlog": {"type": "boolean", "default": false}
+    }
+  }
+}

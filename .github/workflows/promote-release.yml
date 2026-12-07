@@ -4,7 +4,8 @@
 # and downstream smoke-test has published a non-draft, non-prerelease release for the same tag.
 #
 # 1. validate: GHCR X.Y.Z + cosign, draft release on this repo, downstream final release
-# 2. promote: GHCR :latest manifest, publish (undraft) GitHub Release
+# 2. promote: GHCR :latest manifest, publish (undraft) GitHub Release; marked GitHub "Latest"
+#    only when its major is at or below LATEST_MAJOR_CEILING (#2135)
 # 3. merge: merge release/X.Y.Z PR to main (triggers sync-main-to-dev)
 # 4. cleanup (best-effort): delete GHCR RC images and matching RC cosign signatures for this
 #    base version; delete RC draft pre-releases, then matching git RC tags that have no
@@ -35,6 +36,14 @@ concurrency:
 permissions:
   contents: read
 
+# Highest major the published GitHub Release is marked "Latest" for (#2135).
+# A higher final publishes with make_latest=false, so `releases/latest` stays on
+# the previous major while consumer devkit-upgrade copies older than the major
+# guard (#2131) still read it. Raise it (one line, here) per the exit criterion
+# in docs/RELEASE_CYCLE.md "GitHub Latest and the latest-major ceiling".
+env:
+  LATEST_MAJOR_CEILING: "1"
+
 jobs:
   validate:
     name: Validate promote prerequisites
@@ -46,6 +55,7 @@ jobs:
     outputs:
       version: ${{ steps.vars.outputs.version }}
       architectures: ${{ steps.vars.outputs.architectures }}
+      make_latest: ${{ steps.latest.outputs.make_latest }}
 
     steps:
       - name: Checkout repository
@@ -54,6 +64,7 @@ jobs:
       - name: Set up environment
         uses: ./.github/actions/setup-env
         with:
+          sync-dependencies: 'true'
           cachix-cache: ${{ vars.CACHIX_CACHE }}
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
@@ -242,6 +253,17 @@ jobs:
             exit 1
           fi
           echo "✓ $VERSION is above the highest published release $HIGHEST; :latest moves forward"
+
+      # Decided here, before anything irreversible, so a malformed ceiling
+      # fails the run instead of publishing on a guess (#2135).
+      - name: Decide the GitHub Latest mark
+        id: latest
+        env:
+          VERSION: ${{ steps.vars.outputs.version }}
+        run: |
+          set -euo pipefail
+          uv run release-version --make-latest --version "$VERSION" \
+            --latest-major-ceiling "$LATEST_MAJOR_CEILING" >> "$GITHUB_OUTPUT"
 
       - name: Generate cross-repo token for downstream gate
         id: smoke-check-token
@@ -528,11 +550,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           VERSION: ${{ needs.validate.outputs.version }}
+          MAKE_LATEST: ${{ needs.validate.outputs.make_latest }}
         run: |
           set -euo pipefail
+          # Explicit either way: publishing a draft without it marks it Latest.
           retry --retries 3 --backoff 5 --max-backoff 30 -- \
-            gh release edit "$VERSION" --draft=false
-          echo "✓ GitHub Release $VERSION published (no longer draft)"
+            gh release edit "$VERSION" --draft=false --latest="$MAKE_LATEST"
+          echo "✓ GitHub Release $VERSION published (no longer draft; Latest=$MAKE_LATEST)"
 
       - name: Summary
         env:
