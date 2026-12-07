@@ -10,7 +10,7 @@ import pytest
 import yaml
 from vig_utils.harness.contract import schema, validate_harness
 
-FILES = ("harness", "ownership", "milestones", "now")
+FILES = ("harness", "ownership", "milestones", "now", "events")
 
 # The only open keys ADR-harness §2 allows ("Unknown keys fail validation...
 # The only exceptions are the two opaque namespaces deliver.settings and x-*").
@@ -42,13 +42,17 @@ def open_objects(node, path: str = "") -> list[str]:
     """Paths that accept keys the schema does not name and type.
 
     That is an object whose ``additionalProperties`` is absent, ``true``, ``{}``
-    or otherwise untyped, and every ``patternProperties`` entry.
+    or otherwise untyped, and every ``patternProperties`` entry. An object that
+    sets ``unevaluatedProperties: false`` is closed: the event record names its
+    ``attributes`` only in the branch its ``eventName`` selects (ADR §3).
     """
     found = []
     if isinstance(node, dict):
         types = node.get("type")
         is_object = types == "object" or (isinstance(types, list) and "object" in types)
-        extra = node.get("additionalProperties", True)
+        extra = node.get(
+            "additionalProperties", node.get("unevaluatedProperties", True)
+        )
         typed = isinstance(extra, dict) and any(key in extra for key in TYPED)
         if is_object and extra is not False and not typed:
             found.append(path)
@@ -122,3 +126,9 @@ def test_defaults_equal_the_adr_sketch():
 def test_a_missing_sketch_fails_loudly():
     with pytest.raises(AssertionError, match="no §2 harness.yaml sketch"):
         adr_sketch("### 2. Consumer config contract\nno block here\n")
+
+
+def test_the_walk_catches_an_opened_event_record():
+    mutated = copy.deepcopy(schema("events", 1))
+    del mutated["$defs"]["record"]["unevaluatedProperties"]
+    assert "$defs/record" in open_objects(mutated)

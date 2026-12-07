@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **harness: config loader and `harness check`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
   - New `harness` command in `vig-utils`; `harness check [--root PATH] [--ref REF]` reads the harness config from the working tree or a git ref, validates it against config contract 1 and fails closed (exit 1) on any error
   - Runs the conformance invariants "every ADR area is in the vocabulary" and "ownership never repeats an ADR scope"
+- **harness: event schemas** ([#2119](https://github.com/vig-os/devkit/issues/2119))
+  - `vig_utils.harness` ships event schema 1 (`events.v1.schema.json`): one OTLP/JSON Lines log record per line, with a closed, typed attribute set for each of the nine event types (`harness.prcheck`, `harness.refcheck`, `harness.ci_local`, `harness.land`, `harness.deliver`, `harness.triage`, `harness.judge`, `harness.judge.verdict`, `context.prefix_changed`)
+  - `vig_utils.harness.events.validate` decodes a line and rejects unknown attributes, `null`, repeated keys and any string without an enum or a bounded pattern; a schema walk test fails on any free string
 
 ### Changed
 

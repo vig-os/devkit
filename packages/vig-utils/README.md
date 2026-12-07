@@ -256,6 +256,42 @@ harness check [--root PATH] [--ref REF]
 - Exit codes: `0` valid (deprecation warnings go to stderr), `1` any config
   error or invariant failure (every finding is printed), `2` usage error.
 
+### Harness events (`vig_utils.harness.events`)
+
+Event schema 1 of [ADR-harness](../../docs/rfcs/ADR-harness.md) §3 and §4:
+`vig_utils/harness/schemas/events.v1.schema.json` describes one line of
+`.harness/events.jsonl`, an OTLP/JSON `LogsData` document with exactly one
+resource, scope (`vig_utils.harness`, version `"1"`) and log record. The
+emitter that writes these lines and the Collector round-trip test come in
+later slices of [#2119](https://github.com/vig-os/devkit/issues/2119).
+
+- `events.validate(line)` takes one parsed line and returns its decoded form,
+  or raises `EventError` listing every finding with its JSON path.
+- The schema is written over the decoded form (`events.decode`): `attributes`
+  and `kvlistValue` lists become objects keyed by name (a repeated key is an
+  error), `arrayValue` becomes a list, and `intValue` becomes an integer. An
+  `intValue` must be a canonical decimal string in the signed 64-bit range, as
+  OTLP/JSON writes it. Decoding is strict, so an already-decoded line is
+  rejected. Doubles must be finite, and time stamps must fit 64 bits.
+- Schema patterns match the whole string (ECMA-262 `$`), so a trailing newline
+  never satisfies one.
+- Every object is closed, nothing is `null`, `body` is never present, and every
+  string has an `enum`, a `const` or an anchored, length-bounded pattern. There
+  is no free text: titles, paths (except the context-file ids of
+  `context.prefix_changed`), branch names, logins and hosts cannot be written.
+- An attribute with no value is absent. Rules tie some attributes together:
+  `failures` appears exactly when a guard's `outcome` is `fail`; `refusal`
+  exactly when `land` is `refused`; `merge_sha` exactly when it `merged`;
+  `confidence` is absent for the judge's `self` provider and required for
+  `s1` and `haiku`; `escalation_reason` appears exactly when `escalated`.
+- Counts, not lists, wherever members would carry content: `implements`,
+  `cross_scope` (prcheck), `notes` (triage) and `samples` (judge) are integers.
+  `rules_enabled` (refcheck) is an `arrayValue` of rule ids `R1`–`R10`.
+- `report` (deliver) holds at most 32 numeric fields whose keys match
+  `^[a-z][a-z0-9_]{0,31}$`; values are `intValue` or `doubleValue` only.
+- `land`'s `base` is the class of the PR's base branch (`main`, `dev`,
+  `release` or `other`), never the branch name.
+
 ### `vig-utils` (utility helper)
 
 General utility entrypoint used by sync/build tooling.
