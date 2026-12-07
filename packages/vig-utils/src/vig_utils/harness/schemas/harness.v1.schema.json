@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/vig-os/devkit/dev/packages/vig-utils/src/vig_utils/harness/schemas/harness.v1.schema.json",
+  "title": "docs/process/harness.yaml, config contract 1 (ADR-harness §2)",
+  "description": "Every key except contract and version is optional; each default below is what the loader fills in. Unknown keys fail, except under deliver.settings and top-level x-* keys.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "version"],
+  "patternProperties": {"^x-": {"type": "object"}},
+  "properties": {
+    "contract": {"type": ["integer", "string"]},
+    "version": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"},
+    "changelog": {"type": "array", "default": [], "items": {"type": "string", "minLength": 1}},
+    "harness_files": {"$ref": "#/$defs/paths", "minItems": 1, "default": ["docs/process/*", "AGENTS.md"]},
+    "batch": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "pr_max_changed_lines": {"$ref": "#/$defs/count", "default": 400},
+        "pr_max_review_rounds": {"$ref": "#/$defs/count", "default": 3},
+        "open_prs_max": {"$ref": "#/$defs/count", "default": 2},
+        "edge_items_max_per_pr": {"type": "integer", "minimum": 0, "default": 2},
+        "branch_max_age_hours": {"$ref": "#/$defs/count", "default": 24},
+        "gate_target_minutes": {"$ref": "#/$defs/count", "default": 10},
+        "uncounted": {"$ref": "#/$defs/paths", "default": ["*.lock", "**/*.lock", "tests/**", "**/test_*.py"]}
+      }
+    },
+    "passes": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "triage_max_new_items_per_round": {"type": "integer", "minimum": 0, "default": 5},
+        "consolidation_every_rounds": {"$ref": "#/$defs/count", "default": 3},
+        "rule_of_three": {"$ref": "#/$defs/count", "default": 3}
+      }
+    },
+    "triage": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "concerns": {"$ref": "#/$defs/names", "default": ["correctness", "security_privacy", "data_integrity", "usability", "performance"]},
+        "urgency": {"$ref": "#/$defs/names", "default": ["blocking", "attached", "next", "backlog"]},
+        "floor": {"type": "object", "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {"$ref": "#/$defs/name"}, "default": {"security_privacy": "next", "data_integrity": "next"}}
+      }
+    },
+    "budget": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "progress": {"$ref": "#/$defs/share", "default": 0.75},
+        "quality": {"$ref": "#/$defs/share", "default": 0.20},
+        "exploration": {"$ref": "#/$defs/share", "default": 0.05}
+      }
+    },
+    "error_budget": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "change_failure_rate_max": {"$ref": "#/$defs/share", "default": 0.15},
+        "rework_rate_max": {"$ref": "#/$defs/share", "default": 0.20}
+      }
+    },
+    "tuning": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "window_prs": {"$ref": "#/$defs/count", "default": 20},
+        "min_samples": {"$ref": "#/$defs/count", "default": 5}
+      }
+    },
+    "tracking": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "dir": {"$ref": "#/$defs/path", "default": "docs/tracking"},
+        "now_source": {"$ref": "#/$defs/path", "default": "docs/tracking/now.yaml"},
+        "sync_issues": {"type": "boolean", "default": false},
+        "views": {
+          "type": "object", "additionalProperties": false, "default": {},
+          "properties": {
+            "roadmap": {"$ref": "#/$defs/path", "default": "docs/ROADMAP.md"},
+            "matrix": {"$ref": "#/$defs/path", "default": "docs/tracking/MATRIX.md"},
+            "briefs": {"$ref": "#/$defs/path", "default": "docs/tracking/briefs"},
+            "now": {"$ref": "#/$defs/path", "default": "docs/NOW.md"}
+          }
+        },
+        "vocabulary": {
+          "type": "object", "additionalProperties": false, "default": {},
+          "properties": {
+            "kinds": {"$ref": "#/$defs/axis", "default": {}, "properties": {"add": {"items": {"$ref": "#/$defs/role_term", "properties": {"role": {"const": "edge"}}}}}},
+            "statuses": {"$ref": "#/$defs/axis", "default": {}, "properties": {"add": {"items": {"$ref": "#/$defs/role_term", "properties": {"role": {"const": "closed"}}}}}},
+            "severities": {"$ref": "#/$defs/axis", "default": {}, "properties": {"add": {"items": {
+              "type": "object", "additionalProperties": false, "required": ["name", "urgency"],
+              "properties": {"name": {"$ref": "#/$defs/name"}, "urgency": {"$ref": "#/$defs/name"}}}}}},
+            "methods": {"$ref": "#/$defs/axis", "default": {}, "properties": {"add": {"items": {"$ref": "#/$defs/term"}}}}
+          }
+        }
+      }
+    },
+    "adr": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "dir": {"$ref": "#/$defs/path", "default": "docs/adr"},
+        "name_pattern": {"type": "string", "minLength": 1, "default": "^(\\d{4})-[a-z0-9-]+\\.md$"},
+        "ref_prefix": {"type": "string", "minLength": 1, "default": "ADR-"},
+        "index": {"$ref": "#/$defs/path", "default": "docs/adr/README.md"},
+        "amendment_heading": {"type": "string", "minLength": 1, "default": "## Amendment"}
+      }
+    },
+    "refcheck": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "rules": {"type": "array", "uniqueItems": true, "items": {"enum": ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"]}, "default": ["R1", "R2", "R3", "R4", "R6", "R9", "R10"]},
+        "markdown": {
+          "type": "object", "additionalProperties": false, "default": {},
+          "properties": {
+            "include": {"$ref": "#/$defs/paths", "default": ["**/*.md"]},
+            "exclude": {"$ref": "#/$defs/paths", "default": ["CHANGELOG.md"]}
+          }
+        },
+        "source_roots": {"$ref": "#/$defs/paths", "default": ["src", "tests", "docs"]},
+        "probe_index": {"type": ["object", "null"], "default": null, "additionalProperties": false, "required": ["file", "glob"],
+          "properties": {"file": {"$ref": "#/$defs/path"}, "glob": {"$ref": "#/$defs/path"}}},
+        "settings": {"type": ["object", "null"], "default": null, "additionalProperties": false, "required": ["file", "ref_prefix"],
+          "properties": {"file": {"$ref": "#/$defs/path"}, "ref_prefix": {"type": "string", "minLength": 1}}}
+      }
+    },
+    "prcheck": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "rules": {"type": "array", "uniqueItems": true, "items": {"enum": ["scope", "edge_items", "size_cap", "open_pr_cap", "context_marker"]}, "default": ["scope", "edge_items", "size_cap", "open_pr_cap", "context_marker"]},
+        "repro_globs": {"$ref": "#/$defs/paths", "default": ["tests/**/test_*.py"]},
+        "repro_markers": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}, "default": ["xfail"]},
+        "owners": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9](-?[A-Za-z0-9]){0,38}$"}, "default": []}
+      }
+    },
+    "land": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "head_types": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$", "not": {"const": "release"}}, "default": ["feature", "bugfix", "chore"]}
+      }
+    },
+    "context": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "extra_dirs": {"$ref": "#/$defs/paths", "default": []},
+        "root_max_lines": {"$ref": "#/$defs/count", "default": 90},
+        "nested_max_lines": {"$ref": "#/$defs/count", "default": 120},
+        "path_max_bytes": {"type": ["integer", "null"], "minimum": 1, "default": null},
+        "volatile": {"$ref": "#/$defs/paths", "default": ["docs/NOW.md", "docs/tracking/briefs/**"]},
+        "prefix_files": {"$ref": "#/$defs/paths", "default": []},
+        "approval_marker": {"type": "string", "minLength": 1, "default": "Owner-approved-context:"}
+      }
+    },
+    "events": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "lanes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}, "default": []}
+      }
+    },
+    "gate": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "contexts": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "default": ["CI Summary"]},
+        "local_context": {"type": "string", "minLength": 1, "default": "harness/ci-local"},
+        "steps": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}, "default": ["lint", "test", "harness-check", "precommit"]},
+        "merge_method": {"enum": ["squash", "rebase", "merge"], "default": "squash"}
+      }
+    },
+    "deliver": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "command": {"type": ["string", "null"], "minLength": 1, "default": null},
+        "settings": {"type": "object", "default": {}}
+      }
+    },
+    "judge": {
+      "type": "object", "additionalProperties": false, "default": {},
+      "properties": {
+        "provider": {"enum": ["auto", "s1", "haiku", "self"], "default": "auto"},
+        "model": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$", "default": null},
+        "min_confidence": {"$ref": "#/$defs/share", "default": 0.85},
+        "haiku_samples": {"$ref": "#/$defs/count", "default": 3},
+        "types": {"type": "object", "default": {}, "propertyNames": {"pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)*$"},
+          "additionalProperties": {"type": "object", "additionalProperties": false, "properties": {"min_confidence": {"$ref": "#/$defs/share"}}}}
+      }
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"},
+    "names": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+    "path": {"type": "string", "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$)).+$"},
+    "paths": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/path"}},
+    "count": {"type": "integer", "minimum": 1},
+    "share": {"type": "number", "minimum": 0, "maximum": 1},
+    "axis": {"type": "object", "additionalProperties": false, "properties": {"add": {"type": "array", "default": []}}},
+    "term": {
+      "if": {"type": "string"}, "then": {"$ref": "#/$defs/name"},
+      "else": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"$ref": "#/$defs/name"}}}
+    },
+    "role_term": {
+      "if": {"type": "string"}, "then": {"$ref": "#/$defs/name"},
+      "else": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"$ref": "#/$defs/name"}, "role": true}}
+    }
+  }
+}
