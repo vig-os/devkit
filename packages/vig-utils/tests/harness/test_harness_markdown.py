@@ -71,6 +71,67 @@ def test_an_unclosed_fence_is_reported_only_when_it_runs_to_the_end():
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "````\n```sh\nx\n```\n````\n",
+        "```\nx\n`````\n",
+        "~~~\n```\nx\n~~~\n",
+        "```\nx\n   ```\n",
+        "```\nx\n```\t \n",
+        "```\r\nx\r\n```\r\n",
+        "```\nx\n```",
+        "> ```\n> x\n> ```\n",
+        "- ```\n  x\n  ```\n",
+    ],
+    ids=[
+        "longer-fence-wraps-shorter",
+        "longer-closer",
+        "backticks-inside-tildes",
+        "closer-indented-3",
+        "closer-trailing-blanks",
+        "crlf-closer",
+        "closer-without-newline",
+        "closer-in-blockquote",
+        "closer-in-list-item",
+    ],
+)
+def test_a_commonmark_closer_closes_the_fence(text):
+    """Kills: a false "never closed" on a fence CommonMark closes."""
+    assert unterminated_block(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "````\nx\n```\n",
+        "```\n~~~\n",
+        "~~~\n```\n",
+        "```\nx\n``` x\n",
+        "```\nx\n    ```\n",
+        "```\nx\n\t```\n",
+        "  ```\nx\n     ```\n",
+        "- ```\n  x\n      ```\n",
+        "```\nx\n\n",
+    ],
+    ids=[
+        "shorter-closer",
+        "tildes-inside-backticks",
+        "backticks-inside-tildes",
+        "closer-with-trailing-text",
+        "closer-indented-4",
+        "closer-indented-by-tab",
+        "closer-indented-4-under-indented-opener",
+        "closer-indented-4-in-list-item",
+        "trailing-blank-line",
+    ],
+)
+def test_a_non_closer_leaves_the_fence_open(text):
+    """Kills: a lookalike closer (indented 4+ spaces, shorter, other character,
+    trailing text) taken as one, so the rest of the file goes unchecked."""
+    assert unterminated_block(text) == (1, "code fence")
+
+
+@pytest.mark.parametrize(
     ("opener", "closer", "canonical"),
     [
         ("<!-- open", "-->", "<!--"),
