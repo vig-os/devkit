@@ -279,7 +279,8 @@ def serialize(
     return f"{text}\n".encode()
 
 
-def _write_all(fd: int, data: bytes) -> None:
+def write_all(fd: int, data: bytes) -> None:
+    """Write all of ``data`` to ``fd``, looping on short writes."""
     view = memoryview(data)
     while view:
         written = os.write(fd, view)
@@ -288,7 +289,7 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[written:]
 
 
-def _open_directory(directory: Path) -> int:
+def open_directory(directory: Path) -> int:
     """Open ``.harness/`` without following a symlink; create it when missing."""
     directory.mkdir(exist_ok=True)
     if stat.S_ISLNK(os.lstat(directory).st_mode):
@@ -320,7 +321,7 @@ def _write_record(fd: int, line: bytes) -> None:
     if start and os.pread(fd, 1, start - 1) != b"\n":
         line = b"\n" + line
     try:
-        _write_all(fd, line)
+        write_all(fd, line)
     except BaseException:
         # A failed rollback must not replace the original exception: the
         # fragment it leaves is isolated by the next write's newline check.
@@ -332,7 +333,7 @@ def _write_record(fd: int, line: bytes) -> None:
 def append(root: Path | str, line: bytes) -> None:
     """Append one line to the sink under the directory lock; raise OSError on failure."""
     directory = Path(root) / SINK_DIR
-    dir_fd = _open_directory(directory)
+    dir_fd = open_directory(directory)
     try:
         fcntl.flock(dir_fd, fcntl.LOCK_EX)
         fd = _open_sink(dir_fd)

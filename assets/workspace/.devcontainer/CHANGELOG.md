@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - devkit's own dev shell ships `otelcol-contrib` (OpenTelemetry Collector contrib 0.151.0, pinned through `flake.lock`); consumer shells and the image do not
   - A `collector`-marked conformance test runs every event type through the Collector's `otlpjsonfile` receiver and checks that every record comes out unchanged, including past garbage and torn lines; CI runs it with `HARNESS_COLLECTOR_REQUIRED=1`, so it never skips there
   - The emitter opens `events.jsonl` relative to the locked `.harness/` directory, and a failed rollback no longer replaces the original exception
+- **harness: judgment types and `harness judge prepare`** ([#2120](https://github.com/vig-os/devkit/issues/2120))
+  - `vig_utils.harness` ships the six fast-judge judgment types of contract 1 as data (`judgments/<type>.json`), each validated by the meta-schema `judgment.v1.schema.json`; `triage.concern_urgency` derives its labels and high-stakes labels from the `triage` config
+  - `harness judge prepare <type> --input NAME=VALUE|NAME=@FILE` checks the inputs against the type (an `@FILE` is a regular file, sized before it is read; `@@text` passes a literal `@text`), prints a UUIDv4 `call_id`, the rendered prompt and the labels, and stores the call's type (never its inputs) under `.harness/judge/`
+  - A `judge.types` override that names no judgment type is a config error
 
 ### Changed
 

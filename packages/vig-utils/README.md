@@ -338,6 +338,48 @@ harness render [--root PATH] [--check]
   own, an unreadable view, a failed write, or drift under `--check`; `2` usage
   error.
 
+### `harness judge prepare`
+
+The first step of the fast judge of [ADR-harness](../../docs/rfcs/ADR-harness.md)
+§4: it renders the request for one judgment and issues its call id. `record`
+and `verdict` follow in the next slice of
+[#2120](https://github.com/vig-os/devkit/issues/2120).
+
+```bash
+harness judge prepare <type> --input NAME=VALUE|NAME=@FILE [--input ...] [--root PATH]
+```
+
+- The judgment types are data: `vig_utils/harness/judgments/<type>.json`, each
+  checked against `vig_utils/harness/schemas/judgment.v1.schema.json`. Contract
+  1 ships `triage.concern_urgency`, `findings.dedupe`,
+  `owner_question.derivable`, `message.asks_owner`, `gate_log.failed` and
+  `pr.on_demo_path`. A type names its `use_case` tag, its `kind` (`yes_no`,
+  `choice`, `score`), its inputs with their `max_chars`, its labels (lowest
+  first for `score`; for `yes_no` the first label is the yes answer), a fixed
+  prompt template, `high_stakes`, `owner_only` and an optional
+  `min_confidence`.
+- `triage.concern_urgency` derives its labels from config: `<concern>/<urgency>`
+  for every pair of `triage.concerns` × `triage.urgency`, and every label whose
+  concern has a `triage.floor` is high-stakes.
+- A consumer may override `min_confidence` per type in
+  `harness.yaml: judge.types`, and nothing else. A key there that names no type
+  is a config error.
+- `--input NAME=@FILE` reads the file as UTF-8, relative to the current
+  directory; `NAME=VALUE` takes the value as written, and `NAME=@@text` passes
+  the literal `@text`. Only a regular file is read, and it is sized first: a
+  file over 4 bytes per allowed character cannot fit and is refused unread.
+  Every input of the type must be given once; an unknown, repeated,
+  unreadable or over-long input is refused, never truncated.
+- Prints one JSON object: `call_id` (a UUIDv4), `type`, `use_case`, `kind`,
+  `labels` (in order), `haiku_samples` (`judge.haiku_samples`) and the rendered
+  `prompt`.
+- Stores `.harness/judge/<call_id>.prepared.json` with the type and the time
+  only, created exclusively (an existing call's state is never overwritten),
+  in one write and fsynced. The inputs are never written anywhere: they stay in the process. A
+  symlinked `.harness/` or `.harness/judge/` is refused.
+- Exit codes: `0` request printed, `1` config or I/O error, `2` the call is
+  refused (unknown type, bad input) or a usage error.
+
 ### Harness events (`vig_utils.harness.events`)
 
 Event schema 1 of [ADR-harness](../../docs/rfcs/ADR-harness.md) §3 and §4:

@@ -1,10 +1,11 @@
-"""The ``harness`` command: ``check``, ``validate`` and ``render [--check]``."""
+"""The ``harness`` command: ``check``, ``validate``, ``render [--check]`` and ``judge``."""
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 
+from vig_utils.harness import judge
 from vig_utils.harness.check import run_check, run_validate
 from vig_utils.harness.views import run_render
 
@@ -19,6 +20,29 @@ def _ref(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--ref", help="read the config at this git ref instead of the working tree"
     )
+
+
+def _judge(commands: argparse._SubParsersAction) -> None:
+    """``harness judge prepare`` (ADR-harness §4); ``record`` and ``verdict`` follow."""
+    parser = commands.add_parser(
+        "judge",
+        help="the fast judge: prepare a request",
+        description="Exit 0 with JSON on stdout, 1 on a config or I/O error, "
+        "2 when the call is refused.",
+    )
+    calls = parser.add_subparsers(dest="judge_command", required=True)
+    prepare = calls.add_parser(
+        "prepare", help="print a call_id, the prompt, the labels"
+    )
+    prepare.add_argument("type", help="a judgment type, such as findings.dedupe")
+    prepare.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE|NAME=@FILE",
+        help="one input of the type; repeat for each",
+    )
+    _root(prepare)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,7 +73,10 @@ def main(argv: list[str] | None = None) -> int:
         _root(command)
     for command in (check, validate):
         _ref(command)
+    _judge(commands)
     args = parser.parse_args(argv)
+    if args.command == "judge":
+        return judge.run_judge(args)
     if args.command == "render":
         return run_render(args.root, args.check)
     runner = run_check if args.command == "check" else run_validate

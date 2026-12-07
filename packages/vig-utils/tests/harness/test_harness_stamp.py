@@ -10,24 +10,20 @@ import hashlib
 from typing import TYPE_CHECKING
 
 import pytest
-from harness_fixtures import HARNESS, MINIMAL, OWNERSHIP, git, write_repo
+from harness_fixtures import (
+    HARNESS,
+    MANIFEST,
+    MINIMAL,
+    OWNERSHIP,
+    consumer,
+    git,
+)
 from vig_utils.harness.emit import Stamp
 from vig_utils.harness.errors import ConfigError
 from vig_utils.harness.source import GitRef, WorkTree
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-MANIFEST = (
-    "# vig-os devkit configuration\nDEVKIT_VERSION=2.0.0\nDEVKIT_REPO=owner/name\n"
-)
-AGENTS = "# Agents\n"
-
-
-def consumer(root: Path, harness_extra: str = "", **files: str | None) -> Path:
-    """The minimal config plus the manifest and AGENTS.md that the default globs need."""
-    files = {".vig-os": MANIFEST, "AGENTS.md": AGENTS, **files}
-    return write_repo(root, harness_extra, **files)
 
 
 def expected_hash(root: Path, paths: list[str]) -> str:

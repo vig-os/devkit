@@ -1,0 +1,16 @@
+{
+  "type": "message.asks_owner",
+  "use_case": "message-asks-owner",
+  "kind": "yes_no",
+  "inputs": {
+    "message": 4000
+  },
+  "labels": {
+    "asks": "the message asks the owner for a decision, an answer or an action",
+    "no_ask": "the message only informs; it asks the owner for nothing"
+  },
+  "prompt": "Does this message ask the owner for something?\n\nMessage:\n${message}\n\nAnswer with exactly one label from this list, and nothing else:\n${labels}\n",
+  "high_stakes": "never",
+  "owner_only": "never",
+  "min_confidence": 0.95
+}
