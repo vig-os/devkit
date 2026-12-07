@@ -10,6 +10,7 @@ the superseded ADR 0002's ``src/old/**`` no longer; ``docs`` owns ``docs/guide/*
 from __future__ import annotations
 
 import json
+import shutil
 from typing import TYPE_CHECKING
 
 import yaml
@@ -142,6 +143,14 @@ def failures(
     root: Path, capsys: pytest.CaptureFixture[str], body: str, *args: str
 ) -> list[str]:
     return run(root, capsys, body, *args)[2]
+
+
+def without_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Set ``PATH`` to a directory holding only ``git``."""
+    bin_dir = tmp_path / "nogh"
+    bin_dir.mkdir()
+    (bin_dir / "git").symlink_to(shutil.which("git"))
+    monkeypatch.setenv("PATH", str(bin_dir))
 
 
 def last_event(root: Path) -> dict:

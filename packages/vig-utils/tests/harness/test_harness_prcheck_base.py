@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
 from harness_fixtures import git
 from prcheck_fixtures import change, failures, last_event, make, run
 from vig_utils.harness import events
@@ -63,11 +62,9 @@ def test_a_missing_body_file_fails_closed(tmp_path, capsys):
     assert "none.md: cannot read" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(
-    "rule", ["edge_items", "size_cap", "open_pr_cap", "context_marker"]
-)
-def test_a_listed_rule_not_implemented_yet_fails_closed(tmp_path, capsys, rule):
-    """Kills: a listed rule this devkit lacks (#2121 4c, #2124) silently passing."""
+def test_context_marker_listed_fails_until_it_ships(tmp_path, capsys):
+    """Kills: the §7 rule (#2124) listed but silently passing."""
+    rule = "context_marker"
     make(tmp_path, rule)
     change(tmp_path)
     code, out, found = run(tmp_path, capsys, "")
@@ -92,6 +89,7 @@ def test_every_run_records_a_valid_prcheck_event(tmp_path, capsys):
         "head_sha": {"stringValue": head},
         "outcome": {"stringValue": "pass"},
         "changed_files": {"intValue": "2"},
+        "counted_lines": {"intValue": "2"},
         "implements": {"intValue": "1"},
         "cross_scope": {"intValue": "1"},
         "new_edge_items": {"intValue": "0"},
