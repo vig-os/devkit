@@ -76,11 +76,18 @@ def test_contract_minor_and_opaque_namespaces_are_accepted():
         ("x-team: 3\n", "$.x-team: 3 is not of type 'object'"),
         ("refcheck: {rules: [R11]}\n", "'R11' is not one of"),
         ("tracking: {dir: ../elsewhere}\n", "$.tracking.dir: '../elsewhere' does not"),
+        # ADR §5: `land` refuses release heads; `release` is not accepted.
         (
             "land: {head_types: [release]}\n",
             "$.land.head_types[0]: 'release' should not",
         ),
         ("judge: {provider: gpt}\n", "'gpt' is not one of"),
+        # ADR §5: prcheck.owners holds GitHub logins.
+        ("prcheck: {owners: [-bad]}\n", "'-bad' does not match"),
+        (
+            "triage: {urgency: [blocking, attached, next, backlog, derived]}\n",
+            "triage.urgency: 'derived' is reserved",
+        ),
         ("adr: {name_pattern: '^\\d{4}\\.md$'}\n", "adr.name_pattern: needs a group"),
         ("adr: {name_pattern: '('}\n", "adr.name_pattern: invalid regex"),
         ("refcheck: {rules: [R5]}\n", "refcheck.rules lists R5 but probe_index"),
@@ -112,6 +119,10 @@ def test_listed_rule_with_its_inputs_configured_passes():
         ("contract: 1.0\nversion: 1.0.0\n", 'quote it as "1.0"'),
         ("contract: one\nversion: 1.0.0\n", "contract: 'one' is not"),
         ("contract: true\nversion: 1.0.0\n", "contract: True is not"),
+        (
+            'contract: "0.1"\nversion: 1.0.0\n',
+            "contract 0.1 is not read by this devkit",
+        ),
     ],
 )
 def test_wrong_contract_or_version_is_rejected(head: str, expected: str):
@@ -163,6 +174,9 @@ def test_valid_documents_get_their_defaults():
             "o.yaml: duplicate milestone id 'm'",
         ),
         ("milestones", [{"id": "m"}], "'title' is a required property"),
+        ("milestones", [{"id": "../x", "title": "T"}], "'../x' does not match"),
+        ("now", dict(NOW, **{"x-team": {}}), "('x-team' was unexpected)"),
+        ("ownership", {"areas": ["a"], "x-team": {}}, "('x-team' was unexpected)"),
         ("milestones", {"id": "m"}, "is not of type 'array'"),
         ("now", dict(NOW, updated="2026-13-45"), "'2026-13-45' is not a 'date'"),
         ("now", dict(NOW, focus=["Bad Key"]), "'Bad Key' does not match"),
@@ -178,3 +192,18 @@ def test_errors_are_collected_not_first_only():
     doc = harness_doc("bogus: 1\nbatch: {open_prs_max: 0}\n")
     errors = errors_of(validate_harness, doc).splitlines()
     assert len(errors) == 2
+
+
+def test_validation_does_not_change_the_callers_documents():
+    doc = harness_doc()
+    validate_harness(doc)
+    assert doc == {"contract": 1, "version": "1.0.0"}
+    ownership = {"areas": ["core"]}
+    validate_document("ownership", ownership, "o.yaml", 1)
+    assert ownership == {"areas": ["core"]}
+
+
+def test_judge_model_is_not_normalised_here():
+    """#2120 decides model-id normalisation; the contract only types it."""
+    doc = harness_doc("judge: {model: Claude-Model_X}\n")
+    assert validate_harness(doc).settings["judge"]["model"] == "Claude-Model_X"
