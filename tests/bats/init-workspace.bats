@@ -5485,6 +5485,14 @@ _seed_license() {
     assert_success
     run test -d "$ws/.claude/skills/worktree_execute"
     assert_success
+    # The default-off harness group stays out (#2122); only its unconditional
+    # .harness/ ignore line reaches this consumer.
+    run test -e "$ws/justfile.harness"
+    assert_failure
+    run test -e "$ws/docs/process"
+    assert_failure
+    run grep -qxF '.harness/' "$ws/.gitignore"
+    assert_success
 }
 
 @test "disabling a feature keeps its files out of the scaffold (#1284)" {

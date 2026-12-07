@@ -27,6 +27,11 @@ justfile.local
 # Pre-commit cache
 .pre-commit-cache/
 
+# Harness events and judge state (ADR-harness §1, §3). Unconditional: the
+# `harness` CLI ships in every install, so the line stays whether or not the
+# `harness` feature group is enabled.
+.harness/
+
 # process-compose / services-flake local dev services state (#795)
 data/
 

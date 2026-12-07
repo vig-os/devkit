@@ -232,21 +232,31 @@ def test_the_root_justfile_loads_with_and_without_the_recipes(
 
 
 def test_the_recipes_run_the_real_cli(tmp_path: Path) -> None:
-    """``roadmap`` renders the views, then ``harness-check <base>`` passes."""
+    """``roadmap`` renders the views, then ``harness-check <base>`` passes.
+
+    The recipes run in a repo holding only the scaffolded justfiles, the seeds,
+    an ADR index and AGENTS.md (the default ``harness_files`` names it), so the
+    result proves the recipe wiring, not the state of the rest of the scaffold.
+    """
     if shutil.which("just") is None:
         pytest.fail("just is required on PATH")
     tree = _tree(tmp_path, "tree", ENABLED)
-    (tree / "docs/adr").mkdir()
-    (tree / "docs/adr/README.md").write_text("# ADR index\n")
-    (tree / "AGENTS.md").write_text("# Agents\n")
-    roadmap = _just(tree / "justfile", "roadmap")
+    repo = tmp_path / "repo"
+    for rel in ("justfile", *MANAGED, *SEEDS):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(tree / rel, repo / rel)
+    (repo / ".vig-os").write_text("DEVKIT_VERSION=2.0.0\nDEVKIT_REPO=owner/name\n")
+    (repo / "docs/adr").mkdir()
+    (repo / "docs/adr/README.md").write_text("# ADR index\n")
+    (repo / "AGENTS.md").write_text("# Agents\n")
+    roadmap = _just(repo / "justfile", "roadmap")
     assert roadmap.returncode == 0, roadmap.stdout + roadmap.stderr
-    assert (tree / "docs/ROADMAP.md").is_file()
-    _git(tree, "init", "-q")
-    _git(tree, "add", "-A")
-    _git(tree, "commit", "-q", "-m", "seed")
-    check = _just(tree / "justfile", "harness-check", "HEAD")
+    assert (repo / "docs/ROADMAP.md").is_file()
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "seed")
+    check = _just(repo / "justfile", "harness-check", "HEAD")
     assert check.returncode == 0, check.stdout + check.stderr
-    no_base = _just(tree / "justfile", "harness-check")
+    no_base = _just(repo / "justfile", "harness-check")
     assert no_base.returncode != 0
     assert "--base" in no_base.stdout + no_base.stderr
