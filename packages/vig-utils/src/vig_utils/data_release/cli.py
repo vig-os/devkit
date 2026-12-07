@@ -174,6 +174,16 @@ def _add_package_parser(subparsers: argparse._SubParsersAction) -> None:
         default=1,
         help="Minimum number of payload files to accept (default: 1)",
     )
+    _add_tag_prefix(p)
+    p.add_argument(
+        "--commit",
+        default=None,
+        help=(
+            "Source git sha1 recorded in MANIFEST.json so landing can "
+            "trace the archive back to its source tree (default: "
+            "`git rev-parse HEAD` in the cwd, omitted when not a repo)"
+        ),
+    )
 
 
 def _add_sign_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -448,28 +458,52 @@ def _cmd_check(args: argparse.Namespace) -> int:
 # ────────────────────────────────────────────────────────────────────────────
 
 
+def _detect_head_sha() -> str | None:
+    """Return ``git rev-parse HEAD`` for the cwd or ``None`` outside a repo."""
+    import subprocess as _sp  # local import keeps the dispatch module lean
+
+    try:
+        result = _sp.run(  # noqa: S603, S607 -- git on PATH, argv is literal
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return None
+    if result.returncode != 0:
+        return None
+    sha = result.stdout.strip()
+    return sha or None
+
+
 def _cmd_package(args: argparse.Namespace) -> int:
     outdir = Path(args.outdir)
+    tag_prefix = resolve_tag_prefix(args.tag_prefix)
+    commit = args.commit if args.commit is not None else _detect_head_sha()
     manifest = build_package(
         outdir,
         version=args.version,
         tag=args.tag,
         repo=args.repo,
         min_files=args.min_files,
+        tag_prefix=tag_prefix,
+        commit=commit,
     )
     manifest_bytes = (outdir / "MANIFEST.json").read_bytes()
     archive = manifest["archives"][0]
-    _emit_kv(
-        [
-            ("version", manifest["version"]),
-            ("tag", manifest["tag"]),
-            ("archive", archive["name"]),
-            ("archive_sha256", archive["sha256"]),
-            ("archive_size", archive["size"]),
-            ("file_count", manifest["file_count"]),
-            ("manifest_sha256", _sha256_bytes(manifest_bytes)),
-        ]
-    )
+    pairs: list[tuple[str, object]] = [
+        ("version", manifest["version"]),
+        ("tag", manifest["tag"]),
+        ("archive", archive["name"]),
+        ("archive_sha256", archive["sha256"]),
+        ("archive_size", archive["size"]),
+        ("file_count", manifest["file_count"]),
+        ("manifest_sha256", _sha256_bytes(manifest_bytes)),
+    ]
+    if "commit" in manifest:
+        pairs.append(("commit", manifest["commit"]))
+    _emit_kv(pairs)
     return 0
 
 
@@ -619,6 +653,13 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             partial=args.partial,
         )
     print(_format_verify_result(result, args.json), end="")
+    if result.status == "incomplete":
+        if result.missing:
+            print(
+                f"missing: {', '.join(result.missing)}",
+                file=sys.stderr,
+            )
+        return 3
     return 0
 
 

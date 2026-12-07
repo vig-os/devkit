@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import compression.zstd
 import json
+import re
 import stat as stat_mod
 import tarfile
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -114,16 +116,23 @@ def _walk_payload(payload: Path) -> list[tuple[str, Path]]:
 
 
 def _check_case_collisions(relpaths: Iterable[str]) -> None:
-    """Refuse a payload that contains two files whose names collide case-insensitively."""
+    """Refuse payloads with Unicode-collision pairs.
+
+    Normalises each name to NFC and then casefolds it (so ``café`` in
+    NFC and ``café`` in NFD collide, as do ``ß`` and ``SS``). A
+    casefold-insensitive filesystem would otherwise destroy one of the
+    members at extract time.
+    """
     buckets: dict[str, list[str]] = {}
     for rel in relpaths:
-        buckets.setdefault(rel.lower(), []).append(rel)
+        key = unicodedata.normalize("NFC", rel).casefold()
+        buckets.setdefault(key, []).append(rel)
     for group in buckets.values():
         if len(group) > 1:
             names = ", ".join(repr(n) for n in sorted(group))
             raise DataReleaseError(
-                f"Path collision (case-insensitive): {names} map to the same "
-                "name on case-folding filesystems"
+                f"Path collision (Unicode NFC/casefold): {names} map to the "
+                "same name on casefold-insensitive filesystems"
             )
 
 
@@ -140,7 +149,7 @@ def _canonical_manifest_bytes(manifest: dict[str, object]) -> bytes:
     ).encode("utf-8")
 
 
-def _tar_info_for_file(relpath: str, size: int) -> tarfile.TarInfo:
+def _tar_info_for_file(relpath: str, size: int, *, mode: int) -> tarfile.TarInfo:
     """A reset ``TarInfo`` for a regular payload file (ADR §3 determinism)."""
     info = tarfile.TarInfo(name=relpath)
     info.size = size
@@ -149,9 +158,19 @@ def _tar_info_for_file(relpath: str, size: int) -> tarfile.TarInfo:
     info.gid = 0
     info.uname = ""
     info.gname = ""
-    info.mode = 0o644
+    info.mode = mode
     info.type = tarfile.REGTYPE
     return info
+
+
+def _preserve_exec_bit(path: Path) -> int:
+    """Return 0o755 if any x-bit is set on ``path``, else 0o644 (ADR §3)."""
+    mode = path.stat().st_mode
+    return (
+        0o755
+        if mode & (stat_mod.S_IXUSR | stat_mod.S_IXGRP | stat_mod.S_IXOTH)
+        else 0o644
+    )
 
 
 def _write_deterministic_archive(
@@ -163,14 +182,30 @@ def _write_deterministic_archive(
     tar members are written in the order of ``members`` (which the caller
     has sorted); metadata is zeroed as in :func:`_tar_info_for_file`;
     compression is zstd level 19 via stdlib ``compression.zstd``.
+
+    ADR §3 originally specified ``USTAR_FORMAT``. The format has a
+    100-byte name limit (``name is too long`` on a long payload name,
+    fix-round-1 F4), so this switches to ``PAX_FORMAT``, whose per-member
+    headers only hold a ``path`` key when the name exceeds that limit.
+    Determinism is pinned by the archive-level test that rebuilds and
+    compares bytes.
     """
     with (
         archive_path.open("wb") as raw_fh,
         compression.zstd.ZstdFile(raw_fh, mode="w", level=_ZSTD_LEVEL) as zfh,
-        tarfile.open(fileobj=zfh, mode="w|", format=tarfile.USTAR_FORMAT) as tar,
+        tarfile.open(
+            fileobj=zfh,
+            mode="w|",
+            format=tarfile.PAX_FORMAT,
+            pax_headers={},
+        ) as tar,
     ):
         for relpath, abs_path in members:
-            info = _tar_info_for_file(relpath, abs_path.stat().st_size)
+            info = _tar_info_for_file(
+                relpath,
+                abs_path.stat().st_size,
+                mode=_preserve_exec_bit(abs_path),
+            )
             with abs_path.open("rb") as member_fh:
                 tar.addfile(info, fileobj=member_fh)
     return _sha256_file(archive_path)
@@ -265,6 +300,43 @@ def _write_and_gate_archive(
     return arch_sha, arch_size
 
 
+_COMMIT_SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
+
+
+def _check_tag_identity(tag: str, version: str, tag_prefix: str | None = None) -> None:
+    """Refuse a tag whose shape or body does not match ``<prefix><version>``.
+
+    Raises :class:`ConfigError` (exit 2 — the caller passed a bad
+    argument, nothing ran). ``tag_prefix=None`` defers the prefix check
+    to the caller; this always enforces the version half of the identity.
+    """
+    if not isinstance(tag, str) or tag != tag.strip() or not tag:
+        raise ConfigError(
+            f"Invalid data tag {tag!r}: contains leading/trailing "
+            "whitespace or is empty (tag shape is '<prefix><YYYY>.<M>.<MICRO>')"
+        )
+    if tag_prefix is not None and not tag.startswith(tag_prefix):
+        raise ConfigError(
+            f"Invalid data tag {tag!r}: does not start with configured "
+            f"prefix {tag_prefix!r}"
+        )
+    body = tag.rsplit("-", 1)[-1] if "-" in tag else tag
+    if body != version:
+        raise ConfigError(
+            f"Tag {tag!r} does not end with version {version!r}: refuse to "
+            "sign an identity mismatch (<prefix><version> is the tag shape)"
+        )
+
+
+def _check_commit_sha(commit: str | None) -> str | None:
+    """Return ``commit`` unchanged, or raise if its shape is wrong."""
+    if commit is None:
+        return None
+    if not _COMMIT_SHA_RE.match(commit):
+        raise ConfigError(f"--commit {commit!r} is not a 40-char lowercase sha1")
+    return commit
+
+
 def build_package(
     outdir: Path,
     *,
@@ -272,6 +344,8 @@ def build_package(
     tag: str,
     repo: str,
     min_files: int = 1,
+    commit: str | None = None,
+    tag_prefix: str | None = None,
 ) -> dict[str, object]:
     """Build the archive and manifest from ``<outdir>/payload/``.
 
@@ -279,6 +353,13 @@ def build_package(
     ``<outdir>/<repo-name>-data-<version>.tar.zst``.  Enforces the ADR §3
     hard gates (file-count floor, path safety, size ceiling, set
     equality).  Returns the manifest as a dict.
+
+    ``commit`` (40-hex) binds the manifest to the source tree the archive
+    was built from (fix-round-1 C5) so ``landed`` and ``reconcile`` can
+    trace a published tag back to its commit without trusting the
+    push event. ``tag_prefix`` enables a cross-check against the
+    configured prefix; omitted locally, it is still enforced via the
+    version half of the identity.
     """
     outdir = Path(outdir)
     payload = outdir / "payload"
@@ -288,6 +369,8 @@ def build_package(
             "<outdir>/payload/ built by `just data-pack`)"
         )
     parse_calver(version)
+    _check_tag_identity(tag, version, tag_prefix=tag_prefix)
+    commit = _check_commit_sha(commit)
     short = _repo_short_name(repo)
     archive_name = f"{short}-data-{version}.tar.zst"
     archive_path = outdir / archive_name
@@ -309,5 +392,7 @@ def build_package(
             {"name": archive_name, "sha256": arch_sha, "size": arch_size},
         ],
     }
+    if commit is not None:
+        manifest["commit"] = commit
     (outdir / "MANIFEST.json").write_bytes(_canonical_manifest_bytes(manifest))
     return manifest

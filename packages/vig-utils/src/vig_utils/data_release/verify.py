@@ -23,7 +23,7 @@ import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import DataReleaseError, IncompleteError
+from .errors import DataReleaseError
 from .hashing import _sha256_bytes, _sha256_file, _sha256_stream
 from .minisign import _parse_trusted_comment, _verify_signature
 from .package import format_set_diff
@@ -222,10 +222,11 @@ def _check_extracted_tree(
         raise DataReleaseError(
             f"Extracted tree missing files: {', '.join(sorted(missing))}"
         )
-    if missing and partial:
-        raise IncompleteError(
-            f"Extracted tree missing files (--partial): {', '.join(sorted(missing))}"
-        )
+    # With ``partial``, missing files are no longer an exception: the
+    # caller (:func:`verify_release`) folds them into a ``VerifyResult``
+    # whose ``status`` is ``incomplete``. The pre-fix behaviour raised
+    # :class:`IncompleteError`, which the CLI caught too early to print
+    # the missing/verified lists (fix-round-1 F5).
     return tuple(verified), tuple(missing), tuple(tampered)
 
 
