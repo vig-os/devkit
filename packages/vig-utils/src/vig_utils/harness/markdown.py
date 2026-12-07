@@ -43,6 +43,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from importlib import import_module
 from typing import TYPE_CHECKING
 
 from markdown_it import MarkdownIt
@@ -55,15 +56,15 @@ if TYPE_CHECKING:
     from markdown_it.token import Token
 
 _PARSER = MarkdownIt("commonmark")
-_HTML_BLOCK_ENDS = (
-    (
-        re.compile(r"<(?:pre|script|style|textarea)(?=[\s>]|$)", re.I),
-        re.compile(r"</(?:pre|script|style|textarea)>", re.I),
-    ),
-    (re.compile(r"<!--"), re.compile(r"-->")),
-    (re.compile(r"<\?"), re.compile(r"\?>")),
-    (re.compile(r"<![A-Za-z]"), re.compile(r">")),
-    (re.compile(r"<!\[CDATA\["), re.compile(r"\]\]>")),
+# The (opener, end condition) pairs of CommonMark HTML block types 1-5, taken
+# from the parser itself so this check can never disagree with how it parses.
+# The package re-exports the rule function under the module's name, hence
+# import_module. Types 6 and 7 end at a blank line and cannot run on unseen.
+_HTML_BLOCK_ENDS = tuple(
+    (opener, ending)
+    for opener, ending, _ in import_module(
+        "markdown_it.rules_block.html_block"
+    ).HTML_SEQUENCES[:5]
 )
 _REFERENCE = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _HTML_ID = re.compile(r"<[a-zA-Z][^>]*?\s(?:id|name)\s*=\s*[\"']([^\"']+)[\"']")
@@ -161,11 +162,10 @@ def _unclosed_fence(token: Token, lines: list[str]) -> bool:
 
 def _unclosed_html(token: Token) -> str | None:
     """The opener of an HTML block of types 1-5 that lacks its end, else None."""
+    content = token.content.lstrip(" ")
     for opener, ending in _HTML_BLOCK_ENDS:
-        found = opener.match(token.content.lstrip(" "))
-        if found:
-            rest = token.content.lstrip(" ")[found.end() :]
-            return None if ending.search(rest) else token.content.split()[0]
+        if opener.search(content):
+            return None if ending.search(content) else content.split()[0]
     return None
 
 
