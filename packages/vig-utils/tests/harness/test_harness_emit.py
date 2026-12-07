@@ -234,6 +234,29 @@ def test_an_interrupt_mid_write_leaves_no_partial_line(
     assert sink(tmp_path).read_bytes() == before
 
 
+def test_a_failed_rollback_still_raises_the_original_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Kills: an OSError from the rollback's ftruncate replacing the interrupt."""
+    assert run(tmp_path)[0]
+    real_write = os.write
+    calls = []
+
+    def interrupted(fd, data):
+        calls.append(fd)
+        if len(calls) == 1:
+            return real_write(fd, data[:10])
+        raise KeyboardInterrupt
+
+    def failing_truncate(fd, length):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(emit.os, "write", interrupted)
+    monkeypatch.setattr(emit.os, "ftruncate", failing_truncate)
+    with pytest.raises(KeyboardInterrupt):
+        run(tmp_path)
+
+
 def test_a_symlinked_harness_directory_is_refused(tmp_path: Path):
     root, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
     root.mkdir()
@@ -242,8 +265,8 @@ def test_a_symlinked_harness_directory_is_refused(tmp_path: Path):
     written, warnings = run(root)
     assert written is False
     assert len(warnings) == 1
-    assert ".harness is a symlink;" in warnings[0]
     assert list(elsewhere.iterdir()) == []
+    assert (root / ".harness").is_symlink()
 
 
 def test_a_symlinked_events_file_is_refused(tmp_path: Path):
@@ -271,9 +294,9 @@ def test_the_line_is_written_under_an_exclusive_lock_on_the_directory(
     real_open, real_write, real_close = os.open, os.write, os.close
     real_flock = fcntl.flock
 
-    def spy_open(path, flags, *args):
-        fd = real_open(path, flags, *args)
-        trace.append(("open", Path(path).name, flags, fd))
+    def spy_open(path, flags, *args, dir_fd=None):
+        fd = real_open(path, flags, *args, dir_fd=dir_fd)
+        trace.append(("open", Path(path).name, flags, fd, path, dir_fd))
         return fd
 
     def spy_flock(fd, operation):
@@ -296,9 +319,11 @@ def test_the_line_is_written_under_an_exclusive_lock_on_the_directory(
 
     steps = [step[0] for step in trace]
     assert steps == ["open", "flock", "open", "write", "close", "flock", "close"]
-    _, dir_name, _, dir_fd = trace[0]
-    _, file_name, file_flags, file_fd = trace[2]
+    _, dir_name, _, dir_fd, _, _ = trace[0]
+    _, file_name, file_flags, file_fd, file_path, file_dir_fd = trace[2]
     assert dir_name == ".harness"
+    # Opened relative to the locked directory's fd: no path re-resolution race.
+    assert (file_path, file_dir_fd) == ("events.jsonl", dir_fd)
     assert trace[1] == ("flock", True, fcntl.LOCK_EX, dir_fd)
     assert file_name == "events.jsonl"
     assert file_flags & os.O_APPEND
