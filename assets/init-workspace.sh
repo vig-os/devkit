@@ -2008,7 +2008,8 @@ feature_paths() {
             ;;
         devkit-upgrade)
             printf '%s\n' \
-                ".github/workflows/devkit-upgrade.yml"
+                ".github/workflows/devkit-upgrade.yml" \
+                ".github/scripts/devkit-upgrade-target.sh"
             ;;
         actionlint)
             # Only the label config is a PATH; the hook lives inside the

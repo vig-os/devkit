@@ -16,7 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Scheduled devkit upgrades stay within the pinned major** ([#2131](https://github.com/vig-os/devkit/issues/2131))
+  - The weekly `devkit-upgrade.yml` run now lists devkit's releases and adopts the newest final release whose major matches your `DEVKIT_VERSION` pin, instead of `releases/latest`. A 1.x repo keeps receiving 1.x releases after 2.0.0 ships, and never gets a scheduled 2.0.0 adoption PR.
+  - Crossing a major takes a `workflow_dispatch` with an explicit `version`. The run logs the crossing and the adoption PR body flags it. See [MIGRATION.md](https://github.com/vig-os/devkit/blob/main/docs/MIGRATION.md#scheduled-upgrades-stay-within-your-major).
+  - The version decision moved into the managed `.github/scripts/devkit-upgrade-target.sh` helper, part of the `devkit-upgrade` feature group. Malformed pins, dispatch versions and release lists fail the run; malformed release tags are never selected.
+  - Scheduled runs use the default branch's copy of the workflow, so the guard takes effect from the first scheduled run whose default-branch workflow contains it: under trunk on adoption, under gitflow after your next release from `dev` to `main`. To stay on 1.x until then, keep or set `DEVKIT_AUTO_UPGRADE=false`. As a backstop for copies without the guard, devkit plans to publish 2.x releases without marking them "latest" for a transition period ([#2135](https://github.com/vig-os/devkit/issues/2135)).
+
 ### Deprecated
+
+- **Issue-workflow agent skills and the worktree pipeline retire in devkit 2.0.0** ([#2131](https://github.com/vig-os/devkit/issues/2131))
+  - Replaced by the opt-in `harness` feature ([ADR](https://github.com/vig-os/devkit/blob/main/docs/rfcs/ADR-harness.md#6-skills-and-retirement-2123)); there is no legacy flag.
+  - Retiring: the 33 `.claude/skills` (`issue_*`, `pr_*`, `worktree_*`, `inception_*`, `code_*`, `ci_*`, `design_*`, `git_commit`, `solve-and-pr`, and the rule skills `branch-naming`, `tdd` and `subagent-delegation`), and the worktree pipeline: `just worktree-start` and every recipe in `.devcontainer/justfile.worktree`, `.claude/agent-models.toml`, `.claude/worktrees.json`, and the managed root `justfile`'s `import? '.devcontainer/justfile.worktree'` line.
+  - To keep them, pin the last 1.x devkit. Scheduled upgrades from this release on never cross into 2.0.0 on their own.
 
 ### Removed
 

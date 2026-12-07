@@ -241,6 +241,9 @@ def test_hook_findings_use_the_migration_channel_under_both_body_builders(
         "TARGET": "1.2.3",
         "BASE": "dev",
         "BRANCH": "chore/adoption",
+        # The step sets these for the major guard (#2131); no crossing here.
+        "CURRENT": "",
+        "MAJOR_CROSSING": "",
         "FLAKE_BUMP": "",
         "HOOK_DRIFT": "\n".join(
             line for line in findings if line.startswith("preserved-hook-drift:")
