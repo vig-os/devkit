@@ -643,6 +643,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         assert manifest_path is not None  # for type narrowing
         assert sig_path is not None
         assert archive_dir is not None
+        target_path = Path(args.target)
         result = verify_release(
             manifest_path=manifest_path,
             sig_path=sig_path,
@@ -651,6 +652,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             expected_tag=None,
             extracted=Path(args.extracted) if args.extracted else None,
             partial=args.partial,
+            archive_target=target_path if target_path.is_file() else None,
         )
     print(_format_verify_result(result, args.json), end="")
     if result.status == "incomplete":

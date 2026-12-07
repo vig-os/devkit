@@ -165,7 +165,8 @@ def test_verify_tag_refuses_path_traversal_archive_name(
         def read(self, n: int = -1) -> bytes:
             return self._buf.read(n)
 
-    def fake_urlopen(url: str, *_: object, **__: object) -> FakeResponse:
+    def fake_urlopen(request: object, *_: object, **__: object) -> FakeResponse:
+        url = request.full_url if hasattr(request, "full_url") else str(request)
         name = url.rsplit("/", 1)[1]
         if name not in files:
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
@@ -173,7 +174,7 @@ def test_verify_tag_refuses_path_traversal_archive_name(
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
 
-    code, _, stderr = _invoke(
+    code, _, _ = _invoke(
         [
             "verify",
             "data-2026.12.0",
@@ -392,7 +393,8 @@ def test_verify_tag_target_rejects_different_repo(
         def read(self, n: int = -1) -> bytes:
             return self._buf.read(n)
 
-    def fake_urlopen(url: str, *_: object, **__: object) -> FakeResponse:
+    def fake_urlopen(request: object, *_: object, **__: object) -> FakeResponse:
+        url = request.full_url if hasattr(request, "full_url") else str(request)
         name = url.rsplit("/", 1)[1]
         if name not in source_files:
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)

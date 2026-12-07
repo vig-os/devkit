@@ -322,7 +322,8 @@ def test_verify_tag_target_downloads_and_verifies(
         def read(self, n: int = -1) -> bytes:
             return self._buf.read(n)
 
-    def fake_urlopen(url: str, *args: object, **kwargs: object) -> FakeResponse:
+    def fake_urlopen(request: object, *args: object, **kwargs: object) -> FakeResponse:
+        url = request.full_url if hasattr(request, "full_url") else str(request)
         name = url.rsplit("/", 1)[1]
         if name not in source_files:
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)

@@ -1,19 +1,25 @@
 """GitHub helpers: release-asset URL, download, and ``gh api``.
 
 The consumer path for ``data-release verify <tag>`` (ADR §6) pulls
-``MANIFEST.json``, ``.minisig`` and every archive over the unauthenticated
-``https://github.com/.../releases/download/...`` URL and then hands them
-to :func:`vig_utils.data_release.verify.verify_release`.
+``MANIFEST.json``, ``.minisig`` and every archive, verifies the
+signature over the manifest FIRST, then downloads the archives named in
+the (now signed-over) manifest. An ``Authorization`` header is added
+when ``GH_TOKEN`` or ``GITHUB_TOKEN`` is in the environment so private
+repos work; unauthenticated otherwise (ADR §6).
 
-``gh api`` is called with a 404 vs. non-200 split so reconcile can map
-"release not found" to exit 1 and "API error" to exit 2.
+``gh api`` is called with ``-i`` so the 404 vs. non-200 split is read
+from the response status line rather than a substring match on stderr
+(fix-round-1 C6).
 
 Refs: #1754
 """
 
 from __future__ import annotations
 
+import http.client
 import json
+import os
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -24,6 +30,18 @@ from .verify import VerifyResult, load_manifest, verify_release
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+# Archive basename allowlist (matches verify._ARCHIVE_BASENAME_RE): refuse
+# any manifest-named asset whose filename would escape the workdir.
+_ARCHIVE_BASENAME_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z")
+# Hard ceiling on a single downloaded file.  Public releases can post a
+# 2 GiB asset at most; this is the asset size ceiling + a healthy margin.
+# Serves as a fail-safe so an invalid ``Content-Length`` cannot drive the
+# reader to OOM.
+_DOWNLOAD_HARD_CEILING = 4 * 1024**3  # 4 GiB
+# urlopen timeout in seconds (fix-round-1 F8). Cuts off a hung peer.
+_DOWNLOAD_TIMEOUT = 60.0
 
 
 class _GhNotFoundError(Exception):
@@ -38,24 +56,71 @@ def _github_asset_url(repo: str, tag: str, name: str) -> str:
     return f"https://github.com/{repo}/releases/download/{tag}/{name}"
 
 
-def _download(url: str, target: Path, *, chunk: int = 1024 * 1024) -> None:
-    """Fetch ``url`` to ``target`` streaming in 1 MiB chunks (unauthenticated).
+def _auth_token() -> str | None:
+    """Return a GitHub token from the environment, or ``None``.
 
-    ADR §6: consumers verify a published release over the public
-    ``https://github.com/.../releases/download/...`` URL. The scheme is
-    pinned by :func:`_github_asset_url`.
+    Prefers ``GH_TOKEN`` (the ``gh`` CLI's canonical variable) over
+    ``GITHUB_TOKEN`` (set in-workflow by ``actions/checkout`` and the
+    runner). Public releases work unauthenticated, so ``None`` is fine.
+    """
+    return os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+
+
+def _download(
+    url: str,
+    target: Path,
+    *,
+    chunk: int = 1024 * 1024,
+    max_bytes: int | None = None,
+) -> None:
+    """Fetch ``url`` to ``target`` streaming in 1 MiB chunks.
+
+    An ``Authorization: token <t>`` header is attached when the env
+    carries ``GH_TOKEN``/``GITHUB_TOKEN``; the GitHub release-download
+    host strips the header before redirecting to S3, so authenticated
+    downloads work for private repos without leaking the token to the
+    CDN. Everything else (timeout, size cap, broad HTTP/URL error
+    catch) is the fix-round-1 F8 hardening.
     """
     if not url.startswith("https://"):  # defence-in-depth against injected URLs
         raise ConfigError(f"Refusing to fetch non-https URL: {url!r}")
+    request = urllib.request.Request(url)  # noqa: S310 - https pinned above
+    token = _auth_token()
+    if token:
+        request.add_header("Authorization", f"token {token}")
+        request.add_header("Accept", "application/octet-stream")
+    ceiling = max_bytes if max_bytes is not None else _DOWNLOAD_HARD_CEILING
     try:
         with (
-            urllib.request.urlopen(url) as response,  # noqa: S310 - https pinned above # nosec B310
+            urllib.request.urlopen(  # noqa: S310 - https pinned above # nosec B310
+                request, timeout=_DOWNLOAD_TIMEOUT
+            ) as response,
             target.open("wb") as fh,
         ):
+            headers = getattr(response, "headers", None)
+            length_header = (
+                headers.get("Content-Length") if headers is not None else None
+            )
+            if length_header is not None:
+                try:
+                    declared = int(length_header)
+                except ValueError:
+                    declared = None
+                if declared is not None and declared > ceiling:
+                    raise DataReleaseError(
+                        f"Download {url} declares Content-Length {declared} "
+                        f"> ceiling {ceiling}"
+                    )
+            total = 0
             while True:
                 buf = response.read(chunk)
                 if not buf:
                     break
+                total += len(buf)
+                if total > ceiling:
+                    raise DataReleaseError(
+                        f"Download {url} exceeded size ceiling {ceiling} bytes"
+                    )
                 fh.write(buf)
     except urllib.error.HTTPError as error:
         raise DataReleaseError(
@@ -63,6 +128,8 @@ def _download(url: str, target: Path, *, chunk: int = 1024 * 1024) -> None:
         ) from error
     except urllib.error.URLError as error:
         raise DataReleaseError(f"Download failed for {url}: {error.reason}") from error
+    except (http.client.HTTPException, TimeoutError, OSError) as error:
+        raise DataReleaseError(f"Download failed for {url}: {error}") from error
 
 
 def _run_gh_api(
@@ -82,38 +149,102 @@ def _run_gh_api(
     )
 
 
-def _gh_api_json(path: str) -> object:
-    """``gh api <path>``: returns parsed JSON, raises :class:`_GhNotFoundError` on 404.
+_HTTP_STATUS_RE = re.compile(r"\AHTTP/[0-9.]+\s+(\d{3})\b")
 
-    Anything else that isn't success raises :class:`_GhApiError`. The
-    404 vs. 500 distinction drives the reconcile exit-code contract:
-    404 is "not published" (exit 1), 500 is "couldn't determine" (exit 2).
+
+def _http_status_from_i_stdout(stdout: str) -> int | None:
+    """Parse the HTTP status from ``gh api -i`` output.
+
+    ``-i`` prepends the status line and headers before the body. We read
+    the first line and return the 3-digit status code, or ``None`` if the
+    output is malformed.
     """
-    result = _run_gh_api(["gh", "api", path])
-    if result.returncode == 0:
+    first = stdout.lstrip().splitlines()[0] if stdout.strip() else ""
+    match = _HTTP_STATUS_RE.match(first)
+    return int(match.group(1)) if match else None
+
+
+def _split_i_body(stdout: str) -> str:
+    """Return the JSON body from ``gh api -i`` output (strips the headers).
+
+    ``gh api -i`` separates headers and body with a blank line.
+    """
+    try:
+        _headers, body = stdout.split("\n\n", 1)
+    except ValueError:
+        return stdout
+    return body
+
+
+def _gh_api_json(path: str) -> object:
+    """``gh api -i <path>``: returns parsed JSON, raises on 404/non-200.
+
+    The 404 vs. non-200 distinction drives the reconcile exit-code
+    contract: 404 is "not published" (exit 1), everything else is
+    "couldn't determine" (exit 2). We read the HTTP status from
+    ``gh``'s own ``-i`` headers rather than matching a substring in
+    stderr, so an uninformative error message cannot misclassify
+    (fix-round-1 C6).
+    """
+    result = _run_gh_api(["gh", "api", "-i", path])
+    status = _http_status_from_i_stdout(result.stdout)
+    if status == 404:
+        raise _GhNotFoundError(f"gh api {path}: 404 Not Found")
+    if status is not None and 200 <= status < 300 and result.returncode == 0:
+        body = _split_i_body(result.stdout)
         try:
-            return json.loads(result.stdout)
+            return json.loads(body)
         except json.JSONDecodeError as error:
             raise _GhApiError(f"gh api {path}: bad JSON ({error.msg})") from error
     stderr = (result.stderr or "").strip()
-    if "404" in stderr or "Not Found" in stderr:
-        raise _GhNotFoundError(stderr)
-    raise _GhApiError(stderr or f"gh api {path} exited {result.returncode}")
+    raise _GhApiError(
+        f"gh api {path} returned HTTP {status}: "
+        f"{stderr or f'exited {result.returncode}'}"
+    )
+
+
+def _validate_archive_basename(name: str) -> None:
+    """Refuse an archive name that is not a plain, well-formed basename.
+
+    The consumer path for ``verify <tag>`` downloads files whose names
+    come from the UNSIGNED manifest (we haven't verified the signature
+    yet at this point in the pipeline). A path-traversal basename would
+    let the manifest escape the workdir on a consumer host, so we gate
+    the shape before writing anything (fix-round-1 C3 / F2).
+    """
+    if not isinstance(name, str) or not _ARCHIVE_BASENAME_RE.match(name):
+        raise DataReleaseError(
+            f"Manifest archive name {name!r} is not a plain basename "
+            "(allowed: letters, digits, '.', '_', '-'); refusing to download"
+        )
 
 
 def _download_archives(
-    repo: str, tag: str, manifest: dict[str, object], workdir: Path
+    repo: str,
+    tag: str,
+    manifest: dict[str, object],
+    workdir: Path,
 ) -> None:
-    """Fetch each archive declared in ``manifest`` into ``workdir``."""
+    """Fetch each archive declared in ``manifest`` into ``workdir``.
+
+    Each archive name is checked against the basename allowlist and its
+    declared size is used as the per-download size cap, so a tampered
+    manifest cannot drive the reader to consume more than it signed for.
+    """
     archives = manifest.get("archives", [])
     if not isinstance(archives, list):
         raise DataReleaseError("Manifest 'archives' is not a list")
     for entry in archives:
-        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+        if not isinstance(entry, dict):
             raise DataReleaseError(f"Bad archive entry: {entry!r}")
+        name = entry.get("name")
+        _validate_archive_basename(name if isinstance(name, str) else "")
+        size = entry.get("size")
+        max_bytes = size if isinstance(size, int) and size > 0 else None
         _download(
-            _github_asset_url(repo, tag, entry["name"]),
-            workdir / entry["name"],
+            _github_asset_url(repo, tag, name),
+            workdir / name,
+            max_bytes=max_bytes,
         )
 
 
@@ -124,13 +255,31 @@ def verify_tag_via_download(
     pubkey: str | Path,
     workdir: Path,
 ) -> VerifyResult:
-    """Download ``MANIFEST.json``, ``.minisig`` and archives, then verify."""
+    """Download ``MANIFEST.json``, ``.minisig`` and archives, then verify.
+
+    Order: fetch ``MANIFEST.json`` + ``.minisig``, verify the signature
+    before any manifest-driven write, then fetch each archive from the
+    now-signed-over manifest. Fix-round-1 F2/C3: pre-fix, archives were
+    downloaded under their UNSIGNED manifest-supplied names first and a
+    path-traversal basename could escape the workdir.
+    """
+    import pathlib
+
+    from .minisign import _verify_signature
+
     manifest_url = _github_asset_url(repo, tag, "MANIFEST.json")
     sig_url = _github_asset_url(repo, tag, "MANIFEST.json.minisig")
     manifest_path = workdir / "MANIFEST.json"
     sig_path = workdir / "MANIFEST.json.minisig"
     _download(manifest_url, manifest_path)
     _download(sig_url, sig_path)
+    # Verify the signature BEFORE acting on manifest contents (fix-round-1 F2):
+    # a tampered manifest otherwise names the archives to download, including
+    # names that traverse out of the workdir.
+    pubkey_path = (
+        pubkey if isinstance(pubkey, pathlib.Path) else pathlib.Path(str(pubkey))
+    )
+    _verify_signature(manifest_path, sig_path, pubkey_path)
     manifest, _ = load_manifest(manifest_path)
     _download_archives(repo, tag, manifest, workdir)
     return verify_release(
@@ -139,4 +288,5 @@ def verify_tag_via_download(
         archive_dir=workdir,
         pubkey=pubkey,
         expected_tag=tag,
+        expected_repo=repo,
     )

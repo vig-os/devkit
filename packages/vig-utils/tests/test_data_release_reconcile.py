@@ -108,23 +108,27 @@ def _install_gh_mock(
             raise AssertionError(f"unexpected subprocess call: {argv}")
         if argv[:2] != ["gh", "api"]:
             raise AssertionError(f"unexpected gh args: {argv}")
+        # The CLI calls ``gh api -i`` so the status line is in stdout.
         if http_status == 404:
             return subprocess.CompletedProcess(
                 args=argv,
                 returncode=1,
-                stdout="",
+                stdout="HTTP/2.0 404 Not Found\n\n",
                 stderr="gh: Not Found (HTTP 404)",
             )
         if http_status >= 500:
             return subprocess.CompletedProcess(
                 args=argv,
                 returncode=1,
-                stdout="",
+                stdout=f"HTTP/2.0 {http_status} Internal Server Error\n\n",
                 stderr=f"gh: Internal Server Error (HTTP {http_status})",
             )
         body = json.dumps(release_body or {})
         return subprocess.CompletedProcess(
-            args=argv, returncode=0, stdout=body, stderr=""
+            args=argv,
+            returncode=0,
+            stdout=f"HTTP/2.0 {http_status} OK\n\n{body}",
+            stderr="",
         )
 
     monkeypatch.setattr(dr.github, "_run_gh_api", fake_run)
@@ -134,7 +138,13 @@ def _install_gh_mock(
 def _install_download_mock(monkeypatch: pytest.MonkeyPatch, source_dir: Path) -> None:
     """Replace :func:`dr._download` with a filesystem copy from ``source_dir``."""
 
-    def fake_download(url: str, target: Path, *, chunk: int = 0) -> None:
+    def fake_download(
+        url: str,
+        target: Path,
+        *,
+        chunk: int = 0,
+        max_bytes: int | None = None,
+    ) -> None:
         name = url.rsplit("/", 1)[1]
         source = source_dir / name
         if not source.is_file():
@@ -419,11 +429,13 @@ def test_preflight_checks_workflow_state(
     monkeypatch.setenv("DEVKIT_DATA_VERSION_SOURCE", "data/catalog.json#/data_version")
 
     def fake_gh(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        # Workflow API returns a state field.
+        # Workflow API returns a state field; CLI calls ``gh api -i`` so
+        # the status line is prepended in stdout.
+        body = json.dumps({"state": "active"})
         return subprocess.CompletedProcess(
             args=argv,
             returncode=0,
-            stdout=json.dumps({"state": "active"}),
+            stdout=f"HTTP/2.0 200 OK\n\n{body}",
             stderr="",
         )
 
