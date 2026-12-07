@@ -757,6 +757,7 @@ source = { editable = "packages/vig-utils" }
 dependencies = [
     { name = "defusedxml" },
     { name = "jsonschema" },
+    { name = "markdown-it-py" },
     { name = "pyyaml" },
     { name = "rich" },
 ]
@@ -765,6 +766,7 @@ dependencies = [
 requires-dist = [
     { name = "defusedxml" },
     { name = "jsonschema" },
+    { name = "markdown-it-py", specifier = ">=4.0" },
     { name = "pyyaml" },
     { name = "rich" },
 ]

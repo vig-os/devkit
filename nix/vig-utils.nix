@@ -1,6 +1,6 @@
 # vig-utils packaged from THIS flake's `packages/vig-utils` (#993, #666).
 #
-# A pure-Python hatchling package (runtime deps `rich` + `pyyaml`) whose console
+# A pure-Python hatchling package (runtime deps in `dependencies` below) whose console
 # scripts (prepare-changelog, validate-commit-msg, check-agent-identity, …)
 # are the devkit's own automation surface.
 #
@@ -27,6 +27,7 @@ pkgs.python314.pkgs.buildPythonPackage {
     pkgs.python314.pkgs.pyyaml
     pkgs.python314.pkgs.jsonschema
     pkgs.python314.pkgs.defusedxml
+    pkgs.python314.pkgs.markdown-it-py
   ];
   pythonImportsCheck = [ "vig_utils" ];
   # The package's own tests need pytest + the repo; CI covers them.

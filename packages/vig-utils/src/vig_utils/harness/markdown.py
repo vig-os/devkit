@@ -1,148 +1,160 @@
 """The Markdown that refcheck reads: references, links and anchors.
 
-Only rendered prose counts. Fenced code blocks (backtick or tilde fences),
-inline code spans and HTML comments are masked before anything is extracted,
-so an example such as ```[[key]]``` or a commented-out link is not a reference.
-Masking keeps every newline, so line numbers stay those of the file. CRLF line
-endings are read as LF.
+Files are parsed by markdown-it-py in CommonMark mode, so block structure,
+code spans, escapes and raw HTML follow the spec rather than a lookalike regex.
+Only rendered prose counts:
 
-As in CommonMark, a code span never crosses a blank line, so a stray backtick
-masks nothing beyond its own paragraph. A fence that is never closed runs to the
-end of the file, as CommonMark says; :func:`unclosed_fence` reports where it
-opened, so refcheck fails on it rather than silently skipping the rest.
+- ``[[name]]`` references are read from the ``text`` of inline content;
+- link targets are the ``href`` of links and the ``src`` of images, which
+  includes reference-style links (``[text][label]``) with a definition;
+- nothing is read from inline code, indented or fenced code blocks, or raw HTML
+  (blocks, inline tags and comments).
 
-Known limits, each a deliberate simplification of CommonMark:
+Line numbers are the 1-based line each reference or link is on.
 
-- an indented (four-space) code block is read as prose;
-- a link target is taken from ``](target)`` and from a reference definition
-  (``[label]: target``, footnotes excluded); autolinks and HTML ``href``s are
-  not links here;
-- anchors are GitHub's heading slugs (ATX and setext headings; a repeated slug
-  gets ``-1``, ``-2``, …) plus the ``id`` and ``name`` of HTML elements.
-  Emphasis markers in a heading are dropped as punctuation, so ``_x_`` keeps
-  its underscores.
+A fence that is never closed runs to the end of the file, as CommonMark says.
+:func:`unclosed_fence` reports where it opened, so refcheck fails on it rather
+than silently skipping the rest of the file.
+
+Known limits:
+
+- a reference or link inside raw HTML is not checked, and neither is an
+  ``href`` written as HTML;
+- a reference definition that no link uses renders nothing, so its target is
+  not checked; a broken reference-style link is reported at its use;
+- an escaped bracket still renders a bracket, so ``\\[[name]]`` is read as a
+  reference;
+- anchors are GitHub's heading slugs (from the heading's rendered text and code;
+  a repeated slug gets ``-1``, ``-2``, …) plus the ``id`` and ``name`` of
+  elements in raw HTML.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
+from typing import TYPE_CHECKING
 
-_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
-_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-_BLANK_LINE = re.compile(r"(\n[ \t]*\n)")
-_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
+from markdown_it import MarkdownIt
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from markdown_it.token import Token
+
+_PARSER = MarkdownIt("commonmark")
 _REFERENCE = re.compile(r"\[\[([^\[\]\n]+)\]\]")
-_TARGET = r"(<[^<>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)"
-_INLINE = re.compile(
-    rf"\]\(\s*{_TARGET}(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*\)"
-)
-_DEFINITION = re.compile(r"^ {0,3}\[(?!\^)[^\[\]\n]+\]:[ \t]*(<[^<>\n]*>|\S+)", re.M)
-_ATX = re.compile(r" {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*")
-_SETEXT = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
 _HTML_ID = re.compile(r"<[a-zA-Z][^>]*?\s(?:id|name)\s*=\s*[\"']([^\"']+)[\"']")
-_LINK_TEXT = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_BREAKS = ("softbreak", "hardbreak")
+_HTML = ("html_block", "html_inline")
 
 
 @dataclass(frozen=True)
 class Link:
-    """A link target as written, with the 1-based line it starts on."""
+    """A link target as written, with the 1-based line it is on."""
 
     line: int
     target: str
 
 
-def _blank(match: re.Match[str]) -> str:
-    return re.sub(r"[^\n]", " ", match[0])
+@lru_cache(maxsize=64)
+def _tokens(text: str) -> tuple[Token, ...]:
+    return tuple(_PARSER.parse(text))
 
 
-def _mask_fences(text: str) -> tuple[str, int | None]:
-    """The text with fenced code masked, and the 1-based line of an unclosed fence."""
-    lines, fence, opened_on = text.replace("\r\n", "\n").split("\n"), None, None
-    for n, line in enumerate(lines):
-        opened = _FENCE.match(line)
-        if fence is None and opened:
-            fence, opened_on = opened[1], n + 1
-        elif fence is not None:
-            closing = re.fullmatch(rf" {{0,3}}({re.escape(fence[0])}+)[ \t]*", line)
-            if closing and len(closing[1]) >= len(fence):
-                fence = None
-        else:
+def _inline(text: str) -> Iterator[tuple[int, Token]]:
+    """Every inline child token of prose, with the 1-based line it is on."""
+    for block in _tokens(text):
+        if block.type != "inline" or block.map is None:
             continue
-        lines[n] = ""
-    return "\n".join(lines), opened_on if fence is not None else None
-
-
-def unclosed_fence(text: str) -> int | None:
-    """The line a never-closed code fence opens on, or None."""
-    return _mask_fences(text)[1]
-
-
-def _blocks(text: str) -> str:
-    """The text with fenced code and HTML comments masked."""
-    return _COMMENT.sub(_blank, _mask_fences(text)[0])
-
-
-def prose(text: str) -> str:
-    """The text with fenced code, HTML comments and inline code masked.
-
-    Code spans are matched within one paragraph: a blank line ends them.
-    """
-    parts = _BLANK_LINE.split(_blocks(text))
-    return "".join(
-        part if n % 2 else _CODE_SPAN.sub(_blank, part) for n, part in enumerate(parts)
-    )
-
-
-def _line(text: str, offset: int) -> int:
-    return text.count("\n", 0, offset) + 1
+        line = block.map[0] + 1
+        for child in block.children or []:
+            if child.type in _BREAKS:
+                line += 1
+            yield line, child
 
 
 def references(text: str) -> list[tuple[int, str]]:
-    """Every ``[[name]]`` in prose, as (line, name)."""
-    masked = prose(text)
-    return [(_line(masked, m.start()), m[1]) for m in _REFERENCE.finditer(masked)]
+    """Every ``[[name]]`` in prose, as (line, name).
+
+    Adjacent ``text`` tokens on one line are joined first, so a reference the
+    parser splits (around an escape, say) is still read whole.
+    """
+    found, line, run = [], 0, []
+
+    def flush() -> None:
+        found.extend((line, m[1]) for m in _REFERENCE.finditer("".join(run)))
+        run.clear()
+
+    for at, child in _inline(text):
+        if child.type != "text" or at != line:
+            flush()
+        line = at
+        if child.type == "text":
+            run.append(child.content)
+    flush()
+    return found
 
 
 def links(text: str) -> list[Link]:
-    """Every inline and reference-definition link target in prose, in file order."""
-    masked = prose(text)
-    found = [
-        (m.start(1), m[1])
-        for pattern in (_INLINE, _DEFINITION)
-        for m in pattern.finditer(masked)
+    """Every link and image target in prose, in file order."""
+    found = []
+    for line, child in _inline(text):
+        target = child.attrs.get("href" if child.type == "link_open" else "src")
+        if child.type in ("link_open", "image") and isinstance(target, str):
+            found.append(Link(line, target))
+    return found
+
+
+def unclosed_fence(text: str) -> int | None:
+    """The line a code fence that runs to the end without a closer opens on.
+
+    A fence that its container (a blockquote or list item) ends early hides
+    nothing after it, so only a fence running to the end of the file counts.
+    """
+    lines = text.replace("\r\n", "\n").splitlines()
+    for token in _tokens(text):
+        if token.type != "fence" or token.map is None:
+            continue
+        start, end = token.map
+        if end < len(lines):
+            continue
+        marker = re.escape(token.markup[0]) + f"{{{len(token.markup)},}}"
+        last = lines[end - 1] if end - 1 > start else ""
+        if not re.fullmatch(rf"[ \t>]*{marker}[ \t]*", last):
+            return start + 1
+    return None
+
+
+def _slug(heading: Token) -> str:
+    text = "".join(
+        child.content
+        for child in heading.children or []
+        if child.type in ("text", "code_inline")
+    )
+    return re.sub(r"[^\w\- ]", "", text.strip().lower()).replace(" ", "-")
+
+
+def _html_ids(tokens: tuple[Token, ...]) -> set[str]:
+    html = [token for token in tokens if token.type in _HTML]
+    html += [
+        child
+        for token in tokens
+        for child in token.children or []
+        if child.type in _HTML
     ]
-    return [Link(_line(masked, start), target) for start, target in sorted(found)]
-
-
-def _slug(heading: str) -> str:
-    text = _LINK_TEXT.sub(r"\1", heading)
-    text = re.sub(r"<[^>]+>", "", text).strip().lower()
-    return re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
-
-
-def _headings(lines: list[str]) -> list[str]:
-    headings, previous = [], ""
-    for line in lines:
-        atx = _ATX.fullmatch(line)
-        if atx:
-            headings.append(atx[1] or "")
-        elif (
-            _SETEXT.fullmatch(line)
-            and previous.strip()
-            and not _ATX.fullmatch(previous)
-        ):
-            headings.append(previous.strip())
-        previous = line
-    return headings
+    return {name for token in html for name in _HTML_ID.findall(token.content)}
 
 
 def anchors(text: str) -> set[str]:
     """The fragment ids a link may point at in this file."""
-    masked = _blocks(text)
-    found, seen = set(_HTML_ID.findall(masked)), {}
-    for heading in _headings(masked.split("\n")):
-        slug = _slug(heading)
+    tokens = _tokens(text)
+    found, seen = _html_ids(tokens), {}
+    for opening, inline in zip(tokens, tokens[1:], strict=False):
+        if opening.type != "heading_open":
+            continue
+        slug = _slug(inline)
         count = seen.get(slug, 0)
         seen[slug] = count + 1
         found.add(f"{slug}-{count}" if count else slug)
