@@ -85,9 +85,9 @@ def test_listed_rules_report_ok_and_unlisted_ones_disabled(tmp_path, capsys):
 
 
 def test_a_listed_rule_this_devkit_lacks_fails_closed(tmp_path, capsys):
-    """Kills: R6–R10 listed (as the seed does) but silently passing."""
-    make(tmp_path, "R1, R6")
-    assert failures(tmp_path, capsys) == ["R6: listed but not implemented yet"]
+    """Kills: R7 (the context guards of #2124) listed but silently passing."""
+    make(tmp_path, "R1, R7")
+    assert failures(tmp_path, capsys) == ["R7: listed but not implemented yet"]
 
 
 def test_r5_listed_without_its_input_is_a_config_error(tmp_path, capsys):
