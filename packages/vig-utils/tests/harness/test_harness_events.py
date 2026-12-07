@@ -598,3 +598,42 @@ def test_time_stamps_fit_in_an_unsigned_64_bit_integer():
 )
 def test_a_trailing_newline_does_not_satisfy_a_pattern(doc):
     rejected(doc())
+
+
+def test_severity_number_is_an_integer_not_a_float():
+    doc = line("harness.land")
+    record_of(doc)["severityNumber"] = 9.0
+    assert "logRecords[0].severityNumber: 9.0 is not of type 'integer'" in rejected(doc)
+
+
+def test_round_and_samples_use_the_positive_def():
+    defs = schema("events", 1)["$defs"]
+    assert defs["positive"] == {**defs["pr"]}
+    assert defs["harness.triage"]["properties"]["round"] == {"$ref": "#/$defs/positive"}
+    samples = defs["harness.judge"]["properties"]["samples"]
+    assert samples == {"$ref": "#/$defs/positive"}
+    events.validate(changed("harness.triage", round=i(1)))
+    assert ".round" in rejected(changed("harness.triage", round=i(0)))
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        "1.0.0-" + "a" * 21,
+        "1.0.0+" + "b" * 21,
+        "1.0.0-a.b.c.d.e.f",
+        "1.0.0+a.b.c.d.e.f",
+        "1234567890.0.0",
+    ],
+)
+def test_version_prerelease_and_build_segments_are_bounded(version: str):
+    resource = {**RESOURCE, "harness.version": s(version)}
+    assert ".harness.version" in rejected(line("harness.land", resource=resource))
+
+
+@pytest.mark.parametrize(
+    "version", ["1.4.0", "2.0.0-rc.1+build.5", "1.0.0-" + "a" * 20, "1.0.0-a.b.c.d.e"]
+)
+def test_version_accepts_semver_within_the_bounds(version: str):
+    resource = {**RESOURCE, "devkit.version": s(version)}
+    events.validate(line("harness.land", resource=resource))

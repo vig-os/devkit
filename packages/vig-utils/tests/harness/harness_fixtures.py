@@ -16,6 +16,8 @@ OWNERSHIP = "docs/process/ownership.yaml"
 MILESTONES = "docs/tracking/milestones.yaml"
 NOW = "docs/tracking/now.yaml"
 ADR = "docs/adr/0001-core-layout.md"
+# Schema keywords that say what a value is; the schema walks share this one list.
+TYPED = ("type", "$ref", "enum", "const")
 
 MINIMAL = {
     HARNESS: "contract: 1\nversion: 1.0.0\n",

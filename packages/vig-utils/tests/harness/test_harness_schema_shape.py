@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from harness_fixtures import TYPED
 from vig_utils.harness.contract import schema, validate_harness
 
 FILES = ("harness", "ownership", "milestones", "now", "events", "items")
@@ -22,7 +23,6 @@ OPEN_OBJECTS = {
 }
 
 ADR = Path(__file__).resolve().parents[4] / "docs/rfcs/ADR-harness.md"
-TYPED = ("type", "$ref", "enum", "const")
 
 
 def adr_sketch(text: str) -> str:

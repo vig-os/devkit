@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `harness render [--root PATH] [--check]` writes the roadmap tables (spliced between generated-block markers), the verification matrix, one brief per open milestone and the NOW page; `--check` writes nothing and fails on drift
   - Render never overwrites a matrix without its generated line, plans everything before writing, and reports unreadable views and write failures as errors
   - `harness check` adds the rule that the `tracking.views` paths are distinct and never a harness config file or under `docs/process/`
+- **harness: OTLP/JSON Lines event emitter** ([#2119](https://github.com/vig-os/devkit/issues/2119))
+  - `vig_utils.harness.emit.emit` appends one validated OTLP/JSON `LogsData` line per event to `.harness/events.jsonl` at the repository root, for a Collector's `otlpjsonfile` receiver to ship; there is no network export and the file never rotates
+  - Concurrent harness processes append under an exclusive `flock` on `.harness/`, with short writes retried and a failed or interrupted write truncated back, so concurrent records never interleave (local filesystems only); a fragment left by a killed process gets its own line, so the next record is never glued to it
+  - `role` and `lane` are read from `OTEL_RESOURCE_ATTRIBUTES` (parsed per the OTel spec; a malformed value is discarded) and checked against their closed sets; anything unset or unlisted is recorded as `unknown` with a warning naming the key, and the harness-computed resource values always win
+  - A record that cannot be written only warns, including when `.harness/` or `events.jsonl` is a symlink, which is refused: telemetry never changes a guard's verdict
+  - Event schema 1 now rejects a float `severityNumber`, bounds the version prerelease and build segments, and gives `round`/`samples` their own `positive` definition
 
 ### Changed
 
