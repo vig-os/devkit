@@ -13,8 +13,14 @@ Only rendered prose counts:
 Line numbers are the 1-based line each reference or link is on.
 
 A fence that is never closed runs to the end of the file, as CommonMark says.
-:func:`unclosed_fence` reports where it opened, so refcheck fails on it rather
-than silently skipping the rest of the file.
+:func:`unterminated_block` reports where it opened, so refcheck fails on it
+rather than silently skipping the rest of the file. The same holds for an HTML
+block of CommonMark types 1–5 (``<pre``, ``<script``, ``<style``,
+``<textarea``, ``<!--``, ``<?``, ``<!X`` declarations and ``<![CDATA[``) whose
+end condition never comes.
+
+A code span or inline HTML tag may span lines; the lines it covers are counted,
+so later references and links keep their own line.
 
 Known limits:
 
@@ -24,6 +30,9 @@ Known limits:
   not checked; a broken reference-style link is reported at its use;
 - an escaped bracket still renders a bracket, so ``\\[[name]]`` is read as a
   reference;
+- ``[[label]]`` is a link, not a reference, when a definition ``[label]: url``
+  exists, so it is checked by R2 rather than R1;
+- the alt text of an image is not scanned for references;
 - anchors are GitHub's heading slugs (from the heading's rendered text and code;
   a repeated slug gets ``-1``, ``-2``, …) plus the ``id`` and ``name`` of
   elements in raw HTML.
@@ -37,13 +46,25 @@ from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from markdown_it import MarkdownIt
+from markdown_it.rules_inline import backtick
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from markdown_it.rules_inline import StateInline
     from markdown_it.token import Token
 
 _PARSER = MarkdownIt("commonmark")
+_HTML_BLOCK_ENDS = (
+    (
+        re.compile(r"<(?:pre|script|style|textarea)(?=[\s>]|$)", re.I),
+        re.compile(r"</(?:pre|script|style|textarea)>", re.I),
+    ),
+    (re.compile(r"<!--"), re.compile(r"-->")),
+    (re.compile(r"<\?"), re.compile(r"\?>")),
+    (re.compile(r"<![A-Za-z]"), re.compile(r">")),
+    (re.compile(r"<!\[CDATA\["), re.compile(r"\]\]>")),
+)
 _REFERENCE = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _HTML_ID = re.compile(r"<[a-zA-Z][^>]*?\s(?:id|name)\s*=\s*[\"']([^\"']+)[\"']")
 _BREAKS = ("softbreak", "hardbreak")
@@ -58,9 +79,32 @@ class Link:
     target: str
 
 
+def _backticks(state: StateInline, silent: bool) -> bool:  # noqa: FBT001 - rule API
+    """The CommonMark code-span rule, recording the newlines the span covers.
+
+    The rule turns a span's line endings into spaces, so the count is kept in
+    ``meta`` for :func:`_inline`'s line tracking.
+    """
+    start, count = state.pos, len(state.tokens)
+    if not backtick(state, silent):
+        return False
+    if not silent and len(state.tokens) > count:
+        state.tokens[-1].meta["newlines"] = state.src.count("\n", start, state.pos)
+    return True
+
+
+_PARSER.inline.ruler.at("backticks", _backticks)
+
+
 @lru_cache(maxsize=64)
 def _tokens(text: str) -> tuple[Token, ...]:
     return tuple(_PARSER.parse(text))
+
+
+def _covered_newlines(child: Token) -> int:
+    if child.type == "code_inline":
+        return child.meta.get("newlines", 0)
+    return child.content.count("\n") if child.type == "html_inline" else 0
 
 
 def _inline(text: str) -> Iterator[tuple[int, Token]]:
@@ -73,6 +117,7 @@ def _inline(text: str) -> Iterator[tuple[int, Token]]:
             if child.type in _BREAKS:
                 line += 1
             yield line, child
+            line += _covered_newlines(child)
 
 
 def references(text: str) -> list[tuple[int, str]]:
@@ -107,23 +152,40 @@ def links(text: str) -> list[Link]:
     return found
 
 
-def unclosed_fence(text: str) -> int | None:
-    """The line a code fence that runs to the end without a closer opens on.
+def _unclosed_fence(token: Token, lines: list[str]) -> bool:
+    start, end = token.map
+    marker = re.escape(token.markup[0]) + f"{{{len(token.markup)},}}"
+    last = lines[end - 1] if end - 1 > start else ""
+    return not re.fullmatch(rf"[ \t>]*{marker}[ \t]*", last)
 
-    A fence that its container (a blockquote or list item) ends early hides
-    nothing after it, so only a fence running to the end of the file counts.
+
+def _unclosed_html(token: Token) -> str | None:
+    """The opener of an HTML block of types 1-5 that lacks its end, else None."""
+    for opener, ending in _HTML_BLOCK_ENDS:
+        found = opener.match(token.content.lstrip(" "))
+        if found:
+            rest = token.content.lstrip(" ")[found.end() :]
+            return None if ending.search(rest) else token.content.split()[0]
+    return None
+
+
+def unterminated_block(text: str) -> tuple[int, str] | None:
+    """A block that runs to the end of the file without its closer, else None.
+
+    Returns the 1-based line it opens on and what it is: ``code fence`` or
+    ``HTML block <opener>``. A block that its container (a blockquote or list
+    item) ends early hides nothing after it, so only one running to the end of
+    the file counts.
     """
     lines = text.replace("\r\n", "\n").splitlines()
     for token in _tokens(text):
-        if token.type != "fence" or token.map is None:
+        if token.map is None or token.map[1] < len(lines):
             continue
-        start, end = token.map
-        if end < len(lines):
-            continue
-        marker = re.escape(token.markup[0]) + f"{{{len(token.markup)},}}"
-        last = lines[end - 1] if end - 1 > start else ""
-        if not re.fullmatch(rf"[ \t>]*{marker}[ \t]*", last):
-            return start + 1
+        if token.type == "fence" and _unclosed_fence(token, lines):
+            return token.map[0] + 1, "code fence"
+        opener = _unclosed_html(token) if token.type == "html_block" else None
+        if opener:
+            return token.map[0] + 1, f"HTML block {opener}"
     return None
 
 

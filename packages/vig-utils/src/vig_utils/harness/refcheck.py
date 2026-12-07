@@ -26,8 +26,8 @@ rule never silently passes. Implemented so far:
 
 The checked Markdown files are those matching ``refcheck.markdown.include`` and
 no ``exclude`` glob (:mod:`.globs`); :mod:`.markdown` says what counts as a
-reference or a link. A code fence that is never closed fails R1 and R2 for its
-file, because everything after it would otherwise go unchecked. A symlinked Markdown file is not read; its target is
+reference or a link. A code fence or HTML block that is never closed fails R1
+and R2 for its file, because everything after it would otherwise go unchecked. A symlinked Markdown file is not read; its target is
 checked under its own path.
 
 **Base-ref invariant.** With ``--base <ref>``, the config (which rules run and
@@ -158,13 +158,14 @@ def _link_failure(ctx: Context, target: Target) -> str | None:
     return None
 
 
-def _unclosed_fence(path: str, text: str) -> list[str]:
-    """A never-closed fence hides the rest of the file, so it is a failure."""
-    line = markdown.unclosed_fence(text)
-    if line is None:
+def _unterminated(path: str, text: str) -> list[str]:
+    """A never-closed fence or HTML block hides the rest of the file: a failure."""
+    found = markdown.unterminated_block(text)
+    if found is None:
         return []
+    line, what = found
     return [
-        f"{path}:{line}: code fence is never closed; the rest of the file is not checked"
+        f"{path}:{line}: {what} is never closed; the rest of the file is not checked"
     ]
 
 
@@ -173,7 +174,7 @@ def r1_references(ctx: Context) -> list[str]:
     failures = []
     for path in ctx.markdown_files():
         text = ctx.text(path) or ""
-        failures += _unclosed_fence(path, text)
+        failures += _unterminated(path, text)
         failures += [
             f"{path}:{line}: [[{name}]] resolves to no key or alias"
             for line, name in markdown.references(text)
@@ -187,7 +188,7 @@ def r2_links(ctx: Context) -> list[str]:
     failures = []
     for path in ctx.markdown_files():
         text = ctx.text(path) or ""
-        failures += _unclosed_fence(path, text)
+        failures += _unterminated(path, text)
         for link, target in _resolved(path, text):
             failure = _link_failure(ctx, target)
             if failure:
