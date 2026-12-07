@@ -173,48 +173,78 @@ and `DATA_SIGNING_KEY_PASSWORD`. Key material is written to `RUNNER_TEMP` under
    against future `ci.yml` changes (fix-round-1 W1).
 4. **`package`** — guarded by `if: github.ref == 'refs/heads/main'` (a
    `workflow_dispatch` from a topic branch never signs, fix-round-1 W4).
-   Installs `minisign` via the shared `setup-minisign` composite action
-   (fix-round-1 W11, nixpkgs → `apt-get` fallback), probes the consumer's
-   `just data-pack` (which `justfile.gh` deliberately does not ship — `just`
-   errors on duplicate recipes imported across `justfile.gh` and
-   `justfile.project`, fix-round-1 J1), then runs `just data-pack`,
-   `data-release package --commit $(git rev-parse HEAD)` **with no signing
-   env in scope** (fix-round-1 W3), and a **separate** sign step that writes
-   `$DATA_SIGNING_KEY` to `$RUNNER_TEMP/minisign.key` under `umask 077` with
-   a `shred` trap. On a `resume`, checkout targets the tag's existing
-   commit (not `github.sha`) so the archive is bit-identical to the first
-   attempt (fix-round-1 W5). Uploads only `MANIFEST.json`,
-   `MANIFEST.json.minisig` and the archives named in the signed manifest as
-   a run artefact (fix-round-1 W2).
-5. **`publish`** — guarded by `if: github.ref == 'refs/heads/main'` and
-   bound to a **`data-release` deployment environment** (fix-round-1 W4 —
-   same pattern as `DEVKIT_COMMIT_APP_ENVIRONMENT` for the code lane), whose
-   deployment branch policy names `main` as the only admitted ref. Setup is
-   the consumer's responsibility — a bound job whose environment does not
-   exist auto-creates an unprotected one — and the data-side setup is
-   documented in `docs/DATA_RELEASE.md`.
+   Probes the consumer's `just data-pack` (which `justfile.gh`
+   deliberately does not ship — `just` errors on duplicate recipes
+   imported across `justfile.gh` and `justfile.project`, fix-round-1
+   J1), then runs `just data-pack` and `data-release package --commit
+   $(git rev-parse HEAD)` **with no signing env in scope** (fix-round-1
+   W3). On a `resume`, checkout targets the tag's existing commit
+   (not `github.sha`) so the archive is bit-identical to the first
+   attempt (fix-round-1 W5). Uploads an **unsigned** artefact of
+   `MANIFEST.json` + the archives named in the manifest — the
+   `.minisig` does not exist yet because `package` deliberately does
+   not bind the `data-release` environment and so cannot read the
+   signing secret (fix-round-2 B2; the signing secret is an
+   environment-scoped secret, and leaving `package` unbound keeps the
+   pack-time blast radius minimal).
+5. **`sign`** — guarded by `if: github.ref == 'refs/heads/main'` and
+   bound to the **`data-release` deployment environment** (fix-round-2
+   B2). Installs `minisign` via the shared `setup-minisign` composite
+   action (fix-round-1 W11, nixpkgs with an `apt-get` fallback that
+   only uses `sudo` when it is actually on `PATH` — fix-round-2 S8 —
+   so the step works inside root containers that ship no `sudo`).
+   Downloads the unsigned artefact, writes `$DATA_SIGNING_KEY` to
+   `$RUNNER_TEMP/minisign.key` under `umask 077` with a `shred` trap,
+   calls `data-release sign` and `data-release verify --offline`, and
+   uploads the now-signed artefact. An inline `[ -n
+   "$DATA_SIGNING_KEY" ]` check at the top of the sign step emits a
+   loud `::error::` annotation when the environment secret is
+   unwired (the lane-wide preflight cannot inspect env-scoped secrets
+   because it does not bind the environment itself; splitting the
+   presence gate into the one job that does keeps unreviewed branches
+   from ever reaching a job with the key material).
+6. **`publish`** — guarded by `if: github.ref == 'refs/heads/main'` and
+   bound to the **`data-release` deployment environment**, whose
+   deployment branch policy names `main` as the only admitted ref.
+   Setup is the consumer's responsibility — a bound job whose
+   environment does not exist auto-creates an unprotected one — and
+   the data-side setup is documented in `docs/DATA_RELEASE.md`.
    - Pushes the tag with the Release App token via `git push` (the
-     tag-ruleset bypass actor); the token is supplied only to that one
-     `git push` and never persisted to `.git/config` (fix-round-1 W7).
-   - Creates or adopts a draft release and uploads only the signed
-     manifest, its `.minisig` and the archives declared in
-     `MANIFEST.json` (fix-round-1 W2 — a `"$OUTDIR"/*` glob would publish
-     unsigned stray files), then attests the archive with
-     `actions/attest-build-provenance`.
+     tag-ruleset bypass actor); the token is supplied through
+     `http.<base>.extraheader` via `GIT_CONFIG_COUNT` /
+     `GIT_CONFIG_KEY_0` / `GIT_CONFIG_VALUE_0` — carried in an HTTP
+     Basic-Auth header, never in the push URL's argv (fix-round-2 S9;
+     an embedded `x-access-token:$TOKEN@github.com/…` URL lands in
+     `ps(1)` and the shell audit log every time the step runs). The
+     token is also never persisted to `.git/config` (fix-round-1 W7).
+   - Creates or adopts a draft release by listing `/releases` with
+     `gh api --paginate` and filtering by `tag_name` (fix-round-2 B3;
+     the `/releases/tags/<tag>` endpoint only returns published
+     releases — a draft from an interrupted previous run would 404
+     there and the create step below would mint a duplicate).
+     Uploads only the signed manifest, its `.minisig` and the archives
+     declared in `MANIFEST.json` (fix-round-1 W2), then attests the
+     archive with `actions/attest-build-provenance`.
    - Undrafts with **`GITHUB_TOKEN`** and **`--latest=false`**.
      `GITHUB_TOKEN` fires no `release: published` workflows, so code
      publish lanes never run on a data tag.
-6. **`landed`** — `data-release verify <tag>` followed by
+7. **`landed`** — `data-release verify <tag>` followed by
    `data-release reconcile --tag <tag>` so the asset `state=uploaded` and
    `.digest == manifest` cross-checks reuse reconcile's logic rather than
    a weaker inline check (fix-round-1 W12). Downloads carry an
-   `Authorization: token $GH_TOKEN` header when set, so private repos
-   verify without a second code path (fix-round-1 C4).
-7. **`mirror`** — calls `./.github/workflows/data-release-mirror.yml`
+   `Authorization: token $GH_TOKEN` header when set, with a custom
+   redirect handler that strips the header on any cross-host 302 so
+   the token never reaches the storage CDN (fix-round-2 B1).
+8. **`mirror`** — calls `./.github/workflows/data-release-mirror.yml`
    (`workflow_call`) with the published tag as input (fix-round-1 W10,
-   previously the mirror seam was never invoked). No blanket
-   `secrets: inherit` on the call: a mirror that needs a secret declares
-   it on the called workflow.
+   previously the mirror seam was never invoked). The seam declares
+   `HF_TOKEN`, `OCI_PASSWORD` and `ZENODO_TOKEN` as named optional
+   `workflow_call` secrets and the caller forwards each one
+   explicitly — no `secrets: inherit` (fix-round-2 B4). The seeded
+   recipes gate on `vars.MIRROR_*` at the job level and check token
+   presence with a shell `[ -z "$TOKEN" ] || …` inside the step, never
+   `if: ${{ !secrets.X }}` (which `actionlint` rejects — context
+   `secrets` is not allowed in `if:`).
 
 `concurrency: group: data-release, cancel-in-progress: false`. There is no
 `paths:` filter, because it only evaluates 300 changed files; `resolve`
