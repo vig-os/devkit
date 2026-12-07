@@ -248,9 +248,12 @@ def test_read_pointer_missing_key(tmp_path: Path) -> None:
     ],
 )
 def test_write_pointer_preserves_bytes(tmp_path: Path, before: str) -> None:
-    path = _write(tmp_path, "d.json", before)
+    path = tmp_path / "d.json"
+    # read_bytes / write_bytes so CRLF cases survive universal-newline
+    # translation on both ends of the test.
+    path.write_bytes(before.encode("utf-8"))
     dr.write_json_pointer(path, "/data_version", "2026.12.1")
-    after = path.read_text(encoding="utf-8")
+    after = path.read_bytes().decode("utf-8")
     # Only the scalar changed; everything else is byte-identical.
     expected = before.replace("2026.12.0", "2026.12.1", 1)
     assert after == expected
@@ -722,10 +725,13 @@ def test_cli_check_stale_month_is_warning_not_failure(
 def test_cli_usage_error_on_bad_subcommand(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # argparse exits 2 for a usage error -- we should match.
-    with pytest.raises(SystemExit) as exc:
-        _run(["version", "bogus"], monkeypatch=monkeypatch, tmp_path=tmp_path)
-    assert exc.value.code == 2
+    # argparse would raise SystemExit(2) for a usage error; main() catches
+    # it and returns the same code so callers can introspect it.
+    code, _, err = _run(
+        ["version", "bogus"], monkeypatch=monkeypatch, tmp_path=tmp_path
+    )
+    assert code == 2
+    assert err  # argparse's own usage line went to stderr
 
 
 # ── Console script entry point ──────────────────────────────────────────────
