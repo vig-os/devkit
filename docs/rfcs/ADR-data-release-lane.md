@@ -231,10 +231,17 @@ and `DATA_SIGNING_KEY_PASSWORD`. Key material is written to `RUNNER_TEMP` under
 7. **`landed`** — `data-release verify <tag>` followed by
    `data-release reconcile --tag <tag>` so the asset `state=uploaded` and
    `.digest == manifest` cross-checks reuse reconcile's logic rather than
-   a weaker inline check (fix-round-1 W12). Downloads carry an
-   `Authorization: token $GH_TOKEN` header when set, with a custom
-   redirect handler that strips the header on any cross-host 302 so
-   the token never reaches the storage CDN (fix-round-2 B1).
+   a weaker inline check (fix-round-1 W12). When a token is set, every
+   asset is resolved to its id from the release JSON and fetched through
+   the REST asset endpoint `https://api.github.com/repos/<r>/releases/
+   assets/<id>` with `Accept: application/octet-stream` and an
+   `Authorization: token $GH_TOKEN` header; a custom redirect handler
+   strips the header on any cross-host 302 so the token never reaches
+   the storage CDN (fix-round-2 B1, fix-round-3). The public
+   `/releases/download/<tag>/<name>` URL returns HTTP 404 on a private
+   repo even with a valid admin token, so the lane never routes
+   authenticated downloads through it; the browser URL is used only
+   when no token is set (public releases, unauthenticated).
 8. **`mirror`** — calls `./.github/workflows/data-release-mirror.yml`
    (`workflow_call`) with the published tag as input (fix-round-1 W10,
    previously the mirror seam was never invoked). The seam declares
@@ -263,7 +270,7 @@ actions once #1777/#1786 land. Until then the lane calls `gh` and
 | `version write <v>` | Rewrites only the pointed-at scalar and preserves the rest of the file byte for byte (`just data-bump`). |
 | `version check --tag T` | `validate` step: the tag equals prefix + file value, the spelling is valid, and the version is strictly newer. |
 | `package <outdir> --version V --tag T --repo R [--commit SHA] [--tag-prefix PFX]` | Builds the archive and `MANIFEST.json` and applies the gates in §3. Rejects a `tag` whose body is not `<prefix><version>` (exit 2). `--commit` defaults to `git rev-parse HEAD` when invoked in a repo and is omitted otherwise. |
-| `sign <outdir>` / `verify <tag\|dir\|archive> [--offline] [--extracted DIR] [--partial] [--json] [--repo R] [--tag-prefix PFX] [--pubkey P]` | One verifier for packaging, landing, reconcile and consumers. Order (strict): minisign signature → manifest structural gates (schema, file_count, path shape, archive basenames) → trusted-comment identity (including `repo` when `--repo` is given) → each archive sha256 / size → members (or the extracted tree). `verify <archive.tar.zst>` confirms the file's basename is a declared archive. `verify <tag>` downloads MANIFEST.json + .minisig first and verifies the signature **before** downloading any archive named in the manifest; downloads add an `Authorization: token <t>` header when `GH_TOKEN`/`GITHUB_TOKEN` is set. `--extracted` / `--partial` on a tag target is a usage error (exit 2). |
+| `sign <outdir>` / `verify <tag\|dir\|archive> [--offline] [--extracted DIR] [--partial] [--json] [--repo R] [--tag-prefix PFX] [--pubkey P]` | One verifier for packaging, landing, reconcile and consumers. Order (strict): minisign signature → manifest structural gates (schema, file_count, path shape, archive basenames) → trusted-comment identity (including `repo` when `--repo` is given) → each archive sha256 / size → members (or the extracted tree). `verify <archive.tar.zst>` confirms the file's basename is a declared archive. `verify <tag>` downloads MANIFEST.json + .minisig first and verifies the signature **before** downloading any archive named in the manifest; when `GH_TOKEN`/`GITHUB_TOKEN` is set, the asset ids are resolved from the release JSON and every download is routed through `https://api.github.com/repos/<r>/releases/assets/<id>` with `Accept: application/octet-stream` and an `Authorization: token <t>` header so private repos work (the public `/releases/download/` URL 404s there). `--extracted` / `--partial` on a tag target is a usage error (exit 2). |
 | `reconcile [--report FILE] [--tag TAG]` | Checks that the version claimed on the default branch (or the explicit `--tag`, for the `landed` workflow job) is published, complete and verified. Emits `status=` on every exit path, including exception paths. `just data-release-status` runs the same code. |
 | `preflight` | As in §4. |
 

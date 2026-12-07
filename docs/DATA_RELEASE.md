@@ -273,9 +273,15 @@ Jobs, in order:
    just-published release and `data-release reconcile --tag <tag>`, so the
    asset `state=uploaded` and `.digest == manifest` checks are applied to
    the tag the run just created without racing the default-branch version
-   file. Private-repo downloads carry an `Authorization: token $GH_TOKEN`
-   header, and the custom opener strips the header on any cross-host 302
-   so the token never reaches the signed storage URL's host.
+   file. On a PRIVATE repo, downloads route through the REST asset
+   endpoint `https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>`
+   (asset ids resolved from the release JSON) with `Accept:
+   application/octet-stream` and an `Authorization: token $GH_TOKEN`
+   header; the custom opener strips the header on any cross-host 302 so
+   the token never reaches the signed storage URL's host. The public
+   `/releases/download/<tag>/<name>` URL returns HTTP 404 on a private
+   repo even with a valid admin token, so the lane never routes
+   authenticated downloads through it.
 8. **`mirror`** — calls the consumer-seeded `data-release-mirror.yml`
    `workflow_call` seam with the published tag as `tag` input. Named
    optional secrets (`HF_TOKEN`, `OCI_PASSWORD`, `ZENODO_TOKEN`) are
@@ -381,15 +387,26 @@ The verifier runs, in order:
    in the extracted tree that the manifest does not name are rejected as
    tampered.
 
-For a `verify <tag>` target against a private repository, downloads add
-`Authorization: token $GH_TOKEN` (or `$GITHUB_TOKEN`) when set, routed
-through an opener that **strips the `Authorization` header on any
-cross-host 302** so the token reaches the GitHub release endpoint but not
-the signed storage URL the endpoint redirects to. Same-host redirects
-keep the header. Unauthenticated otherwise. The `MANIFEST.json` /
-`MANIFEST.json.minisig` fetches are capped at 64 MiB and 4 KiB
-respectively so a tampered endpoint cannot stream unbounded filler into
-the consumer.
+For a `verify <tag>` target against a private repository, the verifier
+routes every download through the **REST asset endpoint**
+`https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>` with
+`Accept: application/octet-stream` and `Authorization: token
+$GH_TOKEN` (or `$GITHUB_TOKEN`) when set — the asset id is looked up
+once from the release JSON (`GET /repos/<r>/releases/tags/<tag>`) and
+every named asset (`MANIFEST.json`, `.minisig`, archives) is fetched
+through that endpoint. The public `/releases/download/<tag>/<name>` URL
+returns HTTP 404 on a private repo even with a valid admin token, so
+the lane never routes authenticated downloads through it. An opener
+**strips the `Authorization` header on any cross-host 302** so the
+token reaches the API host but not the signed storage URL the endpoint
+redirects to; same-host redirects keep the header. When no token is
+set the verifier uses the public `/releases/download/` URL
+unauthenticated — public releases keep working. A manifest-declared
+asset that the release does not carry raises a `DataReleaseError`
+naming the missing asset, not a bare HTTP 404 from the storage host.
+The `MANIFEST.json` / `MANIFEST.json.minisig` fetches are capped at
+64 MiB and 4 KiB respectively so a tampered endpoint cannot stream
+unbounded filler into the consumer.
 
 Exit codes:
 

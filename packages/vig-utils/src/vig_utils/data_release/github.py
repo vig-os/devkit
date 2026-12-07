@@ -62,8 +62,108 @@ class _GhApiError(Exception):
     """``gh api`` returned something that is not 200 or 404."""
 
 
-def _github_asset_url(repo: str, tag: str, name: str) -> str:
+def _browser_asset_url(repo: str, tag: str, name: str) -> str:
+    """The public ``/releases/download/{tag}/{name}`` URL.
+
+    Works for a PUBLIC repo unauthenticated. Returns HTTP 404 on a PRIVATE
+    repo even with a valid ``Authorization: token …`` header: that path
+    only authenticates a public release's redirect. Private callers must
+    go through :func:`_resolve_asset_url` instead, which routes them to
+    the REST asset endpoint.
+    """
     return f"https://github.com/{repo}/releases/download/{tag}/{name}"
+
+
+def _api_asset_url(repo: str, asset_id: int) -> str:
+    """The REST ``/repos/{repo}/releases/assets/{id}`` endpoint.
+
+    Works for PUBLIC and PRIVATE repos when requested with
+    ``Accept: application/octet-stream`` and a token; the endpoint
+    returns an HTTP 302 to a short-lived signed storage URL on a
+    different host. :class:`_AuthStrippingRedirectHandler` strips the
+    ``Authorization`` header on that cross-host hop so the token never
+    reaches the storage host.
+    """
+    return f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
+
+
+def _asset_id_for_name(release: dict[str, object], name: str) -> int | None:
+    """Return the id of the asset called ``name`` in ``release``, or ``None``.
+
+    Walks ``release["assets"]`` once and matches by ``name`` + an integer
+    ``id``. The release-JSON shape is pinned by the REST contract
+    (https://docs.github.com/en/rest/releases/assets#get-a-release-asset):
+    each asset carries ``id`` (int), ``name`` (str), ``url`` (the REST
+    asset URL) and ``browser_download_url`` (the public URL).
+    """
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        return None
+    for asset in assets:
+        if (
+            isinstance(asset, dict)
+            and asset.get("name") == name
+            and isinstance(asset.get("id"), int)
+        ):
+            return asset["id"]
+    return None
+
+
+def _resolve_asset_url(
+    repo: str,
+    tag: str,
+    name: str,
+    *,
+    release: dict[str, object] | None = None,
+) -> str:
+    """Return the download URL for the ``name`` asset on ``repo`` at ``tag``.
+
+    Without a token in the environment, returns the public browser URL —
+    public releases keep working unauthenticated and the REST asset
+    endpoint also requires a token, so we never route public callers
+    through it.
+
+    With a token in the environment, returns the REST asset URL
+    ``https://api.github.com/repos/{repo}/releases/assets/{id}``. The id
+    is looked up in ``release``; when the caller does not yet have one
+    (standalone ``verify <tag>``), we fetch it via ``gh api`` once per
+    call. Reconcile already fetched the release for its own asset checks
+    and passes it through so we do not double-hit the API.
+
+    The ``/releases/download/{tag}/{name}`` URL that was used before this
+    fix returned HTTP 404 on PRIVATE repos even with a valid admin token
+    — the ``landed`` job and the weekly reconcile always failed on
+    private repos. The REST asset endpoint is the only private-asset
+    path the GitHub REST contract blesses.
+
+    Raises :class:`DataReleaseError` when the release cannot be reached
+    or does not carry ``name`` — the caller sees a message naming the
+    missing asset (reconcile: ``violated`` + exit 1; verify: exit 1),
+    not a bare HTTP 404 from the storage host.
+    """
+    if not _auth_token():
+        return _browser_asset_url(repo, tag, name)
+    if release is None:
+        try:
+            fetched = _gh_api_json(f"repos/{repo}/releases/tags/{tag}")
+        except _GhNotFoundError as error:
+            raise DataReleaseError(
+                f"Release {tag!r} not found on {repo} (HTTP 404)"
+            ) from error
+        except _GhApiError as error:
+            raise DataReleaseError(
+                f"Could not look up {repo} release {tag}: {error}"
+            ) from error
+        if not isinstance(fetched, dict):
+            raise DataReleaseError(
+                f"gh api returned non-object for releases/tags/{tag}: "
+                f"{type(fetched).__name__}"
+            )
+        release = fetched
+    asset_id = _asset_id_for_name(release, name)
+    if asset_id is None:
+        raise DataReleaseError(f"Release {tag!r} on {repo} has no asset named {name!r}")
+    return _api_asset_url(repo, asset_id)
 
 
 def _auth_token() -> str | None:
@@ -313,12 +413,17 @@ def _download_archives(
     tag: str,
     manifest: dict[str, object],
     workdir: Path,
+    *,
+    release: dict[str, object] | None = None,
 ) -> None:
     """Fetch each archive declared in ``manifest`` into ``workdir``.
 
     Each archive name is checked against the basename allowlist and its
     declared size is used as the per-download size cap, so a tampered
     manifest cannot drive the reader to consume more than it signed for.
+    When a token is set the URL is resolved via the REST asset endpoint
+    using ``release`` (passed from reconcile to avoid a second fetch);
+    when no release is passed, :func:`_resolve_asset_url` fetches one.
     """
     archives = manifest.get("archives", [])
     if not isinstance(archives, list):
@@ -334,7 +439,7 @@ def _download_archives(
         # :func:`gh_download`) so a ``monkeypatch.setattr(..., "_download")``
         # in tests still intercepts the archive fetch.
         _download(
-            _github_asset_url(repo, tag, name),
+            _resolve_asset_url(repo, tag, name, release=release),
             workdir / name,
             max_bytes=max_bytes,
         )
@@ -346,6 +451,7 @@ def verify_tag_via_download(
     repo: str,
     pubkey: str | Path,
     workdir: Path,
+    release: dict[str, object] | None = None,
 ) -> VerifyResult:
     """Download ``MANIFEST.json``, ``.minisig`` and archives, then verify.
 
@@ -354,13 +460,41 @@ def verify_tag_via_download(
     now-signed-over manifest. Fix-round-1 F2/C3: pre-fix, archives were
     downloaded under their UNSIGNED manifest-supplied names first and a
     path-traversal basename could escape the workdir.
+
+    When a token is set, URLs for all three asset groups (manifest,
+    signature, archives) are resolved via the REST asset endpoint so
+    PRIVATE repos work (fix-round-3 B1 follow-up). Reconcile passes its
+    already-fetched ``release`` through so we do not re-hit ``gh api``;
+    the standalone ``verify <tag>`` path leaves it ``None`` and the
+    resolver fetches it once.
     """
     import pathlib
 
     from .minisign import _verify_signature
 
-    manifest_url = _github_asset_url(repo, tag, "MANIFEST.json")
-    sig_url = _github_asset_url(repo, tag, "MANIFEST.json.minisig")
+    # Fetch the release JSON once up front when a token is set and the
+    # caller has not passed one through. Reconcile DOES pass it, so this
+    # fetch only happens for the standalone ``verify <tag>`` path.
+    if release is None and _auth_token():
+        try:
+            fetched = _gh_api_json(f"repos/{repo}/releases/tags/{tag}")
+        except _GhNotFoundError as error:
+            raise DataReleaseError(
+                f"Release {tag!r} not found on {repo} (HTTP 404)"
+            ) from error
+        except _GhApiError as error:
+            raise DataReleaseError(
+                f"Could not look up {repo} release {tag}: {error}"
+            ) from error
+        if not isinstance(fetched, dict):
+            raise DataReleaseError(
+                f"gh api returned non-object for releases/tags/{tag}: "
+                f"{type(fetched).__name__}"
+            )
+        release = fetched
+
+    manifest_url = _resolve_asset_url(repo, tag, "MANIFEST.json", release=release)
+    sig_url = _resolve_asset_url(repo, tag, "MANIFEST.json.minisig", release=release)
     manifest_path = workdir / "MANIFEST.json"
     sig_path = workdir / "MANIFEST.json.minisig"
     # Small-file caps (fix-round-2 S10): MANIFEST.json is JSON (a few MiB
@@ -379,7 +513,7 @@ def verify_tag_via_download(
     )
     _verify_signature(manifest_path, sig_path, pubkey_path)
     manifest, _ = load_manifest(manifest_path)
-    _download_archives(repo, tag, manifest, workdir)
+    _download_archives(repo, tag, manifest, workdir, release=release)
     return verify_release(
         manifest_path=manifest_path,
         sig_path=sig_path,

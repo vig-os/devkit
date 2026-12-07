@@ -124,7 +124,11 @@ def _fetch_release(repo: str, tag: str) -> dict[str, object]:
 
 
 def _load_manifest_fingerprints(
-    repo: str, tag: str, workdir: Path
+    repo: str,
+    tag: str,
+    workdir: Path,
+    *,
+    release: dict[str, object] | None = None,
 ) -> tuple[set[str], dict[str, str], str | None]:
     """Download and parse ``MANIFEST.json`` to collect archive names + digests.
 
@@ -132,15 +136,25 @@ def _load_manifest_fingerprints(
     sets the third slot (string message); on success it is ``None``.
     An invalid published manifest is a VIOLATED state, not API
     weirdness (fix-round-1 F7), so the error is folded into the
-    ``reasons`` tuple rather than raising out of reconcile.
+    ``reasons`` tuple rather than raising out of reconcile. The
+    ``release`` dict is passed through so the URL resolver does not
+    re-hit ``gh api`` for the asset-id lookup when a token is set
+    (fix-round-3 B1).
     """
     manifest_names: set[str] = set()
     manifest_digests: dict[str, str] = {}
     try:
-        _github._download(
-            _github._github_asset_url(repo, tag, "MANIFEST.json"),
-            workdir / "MANIFEST.json",
+        manifest_url = _github._resolve_asset_url(
+            repo, tag, "MANIFEST.json", release=release
         )
+    except DataReleaseError as error:
+        return (
+            manifest_names,
+            manifest_digests,
+            f"Could not resolve MANIFEST.json asset URL: {error}",
+        )
+    try:
+        _github._download(manifest_url, workdir / "MANIFEST.json")
     except TransientDownloadError as error:
         # HTTP 5xx / network error: the API is transiently down. Promote
         # to ConfigError so the CLI exits 2 (undetermined) rather than 1
@@ -187,7 +201,7 @@ def _reconcile_bundle(
         reasons.append(f"Release {tag!r} is a draft")
 
     manifest_names, manifest_digests, dl_error = _load_manifest_fingerprints(
-        repo, tag, workdir
+        repo, tag, workdir, release=release
     )
     if dl_error is not None:
         reasons.append(dl_error)
@@ -198,11 +212,16 @@ def _reconcile_bundle(
     warnings.extend(asset_warnings)
 
     # If we got this far without a structural problem, verify the
-    # whole bundle end-to-end.
+    # whole bundle end-to-end. Pass the pre-fetched release through so
+    # the download path does not re-hit ``gh api`` (fix-round-3 B1).
     if not reasons:
         try:
             _github.verify_tag_via_download(
-                tag, repo=repo, pubkey=pubkey_path, workdir=workdir
+                tag,
+                repo=repo,
+                pubkey=pubkey_path,
+                workdir=workdir,
+                release=release,
             )
         except DataReleaseError as error:
             reasons.append(f"verify failed: {error}")
