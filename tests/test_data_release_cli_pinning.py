@@ -98,6 +98,24 @@ def _strip_env_prefix(tokens: list[str]) -> list[str]:
     return tokens
 
 
+_REDIR_TOKENS = {">", ">>", "<", "<<", "2>", "2>>", "&>", "<<<"}
+
+
+def _strip_redirects(tokens: list[str]) -> list[str]:
+    """Drop trailing shell redirects (``>``, ``>>``, ``<``, …) and their targets."""
+    out: list[str] = []
+    skip_next = False
+    for tok in tokens:
+        if skip_next:
+            skip_next = False
+            continue
+        if tok in _REDIR_TOKENS:
+            skip_next = True
+            continue
+        out.append(tok)
+    return out
+
+
 def _is_data_release_call(tokens: list[str]) -> bool:
     if not tokens:
         return False
@@ -140,7 +158,8 @@ def _extract_from_run_block(run_text: str) -> list[list[str]]:
                 continue
             toks = _strip_env_prefix(toks)
             if _is_data_release_call(toks):
-                calls.append(_data_release_argv(toks))
+                argv = _strip_redirects(_data_release_argv(toks))
+                calls.append(argv)
     return calls
 
 

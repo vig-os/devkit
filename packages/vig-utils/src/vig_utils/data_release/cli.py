@@ -323,6 +323,23 @@ def _add_preflight_parser(subparsers: argparse._SubParsersAction) -> None:
             f"${PUBKEY_ENV}; default: {DEFAULT_PUBKEY_PATH})"
         ),
     )
+    # Presence-only secret gating (#1279): the preflight step is scoped to
+    # 'are the secrets wired?', not 'what are they?'. Workflows pass each
+    # secret's presence as NAME=true|false (built from `secrets.X != ''`)
+    # instead of exporting the value into a preflight shell.
+    p.add_argument(
+        "--secret-present",
+        action="append",
+        default=[],
+        metavar="NAME=true|false",
+        dest="secret_present",
+        help=(
+            "Mark a secret as present / absent without exposing its value. "
+            "Repeat per secret. Overrides the env-lookup fallback for that "
+            "name. Known names: DATA_SIGNING_KEY, DATA_SIGNING_KEY_PASSWORD, "
+            "RELEASE_APP_CLIENT_ID, RELEASE_APP_PRIVATE_KEY."
+        ),
+    )
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -613,8 +630,38 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
     return 1
 
 
+def _parse_secret_presence(items: list[str]) -> dict[str, bool]:
+    """Parse ``--secret-present NAME=true|false`` repeats into a map.
+
+    The workflow builds each ``true``/``false`` from ``secrets.X != ''`` so
+    this only has to accept those literals; anything else is a usage error.
+    """
+    out: dict[str, bool] = {}
+    for raw in items:
+        if "=" not in raw:
+            raise ConfigError(f"--secret-present expects NAME=true|false, got {raw!r}")
+        name, _, value = raw.partition("=")
+        name = name.strip()
+        value_norm = value.strip().lower()
+        if not name:
+            raise ConfigError(f"--secret-present {raw!r}: empty secret name")
+        if value_norm not in {"true", "false"}:
+            raise ConfigError(
+                f"--secret-present {raw!r}: value must be 'true' or 'false' "
+                "(built from `secrets.NAME != ''` in the workflow)"
+            )
+        out[name] = value_norm == "true"
+    return out
+
+
 def _cmd_preflight(args: argparse.Namespace) -> int:
-    result = preflight(source=args.source, pubkey=args.pubkey, repo=args.repo)
+    presence = _parse_secret_presence(args.secret_present)
+    result = preflight(
+        source=args.source,
+        pubkey=args.pubkey,
+        repo=args.repo,
+        secret_presence=presence,
+    )
     _emit_kv(list(result.pairs))
     for reason in result.reasons:
         print(f"ERROR: {reason}", file=sys.stderr)
