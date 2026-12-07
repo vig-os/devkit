@@ -365,14 +365,17 @@ harness judge prepare <type> --input NAME=VALUE|NAME=@FILE [--input ...] [--root
   `harness.yaml: judge.types`, and nothing else. A key there that names no type
   is a config error.
 - `--input NAME=@FILE` reads the file as UTF-8, relative to the current
-  directory; `NAME=VALUE` takes the value as written. Every input of the type
-  must be given once; an unknown, repeated, unreadable or over-long input is
-  refused, never truncated.
+  directory; `NAME=VALUE` takes the value as written, and `NAME=@@text` passes
+  the literal `@text`. Only a regular file is read, and it is sized first: a
+  file over 4 bytes per allowed character cannot fit and is refused unread.
+  Every input of the type must be given once; an unknown, repeated,
+  unreadable or over-long input is refused, never truncated.
 - Prints one JSON object: `call_id` (a UUIDv4), `type`, `use_case`, `kind`,
   `labels` (in order), `haiku_samples` (`judge.haiku_samples`) and the rendered
   `prompt`.
 - Stores `.harness/judge/<call_id>.prepared.json` with the type and the time
-  only. The inputs are never written anywhere: they stay in the process. A
+  only, created exclusively (an existing call's state is never overwritten),
+  in one write and fsynced. The inputs are never written anywhere: they stay in the process. A
   symlinked `.harness/` or `.harness/judge/` is refused.
 - Exit codes: `0` request printed, `1` config or I/O error, `2` the call is
   refused (unknown type, bad input) or a usage error.
