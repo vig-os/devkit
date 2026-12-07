@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `harness validate [--root PATH] [--ref REF]` loads the tracking items of `tracking.dir` and checks them against config contract 1: unique keys and aliases, vocabulary names, milestones, areas, source roots, `depends_on` cycles, edge-only fields and the now source's references
   - `harness check` adds the invariant "every filed edge item passes triage": an edge item names a concern and is not filed below its `triage.floor`
   - Severities order by urgency, with `derived` between `backlog` and `next`; `triage.urgency` must keep the reserved urgencies in order
-  - Config files read YAML 1.2 booleans, so `on: owner` is a string; sources read paths literally and refuse symlinks alike on disk and at a git ref
+  - Config files read YAML 1.2 booleans, so the now source's `waiting: [{key: x, on: owner}]` reads `on` as a string
 
 ### Changed
 
@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 ### Fixed
+
+- **harness: config sources read the working tree and a git ref alike** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - An unreadable config file is a config error instead of a traceback
+  - Git reads paths literally (`--literal-pathspecs`), so pathspec magic such as `:/x` is never interpreted at a ref
+  - A symlink, as the file or a directory on its path, is refused on disk and at a git ref alike
+  - An ADR header line with an empty value (`- Scope:`) no longer ends the header
 
 ### Security
 
