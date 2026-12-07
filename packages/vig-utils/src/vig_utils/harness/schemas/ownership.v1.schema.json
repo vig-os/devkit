@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/vig-os/devkit/dev/packages/vig-utils/src/vig_utils/harness/schemas/ownership.v1.schema.json",
+  "title": "docs/process/ownership.yaml, config contract 1 (ADR-harness §2)",
+  "description": "areas is required; every other key defaults to empty. Read at the contract of harness.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["areas"],
+  "patternProperties": {"^x-": {"type": "object"}},
+  "properties": {
+    "areas": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+    "area_paths": {"type": "object", "default": {}, "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {"$ref": "#/$defs/globs"}},
+    "always_allowed": {"$ref": "#/$defs/globs", "default": []},
+    "shared": {"$ref": "#/$defs/globs", "default": []},
+    "paired_tests": {"type": "array", "uniqueItems": true, "default": [], "items": {"type": "string", "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$)).*\\{module\\}"}},
+    "surface": {"$ref": "#/$defs/globs", "default": []}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"},
+    "globs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$)).+$"}}
+  }
+}

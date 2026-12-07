@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/vig-os/devkit/dev/packages/vig-utils/src/vig_utils/harness/schemas/now.v1.schema.json",
+  "title": "The tracking.now_source file (default docs/tracking/now.yaml), config contract 1 (ADR-harness §2)",
+  "description": "The hand-maintained source of the NOW view. milestone must be an id from milestones.yaml (checked by the loader).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["updated", "focus", "waiting", "notes"],
+  "patternProperties": {"^x-": {"type": "object"}},
+  "properties": {
+    "updated": {"type": "string", "format": "date"},
+    "milestone": {"type": "string", "minLength": 1},
+    "focus": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/key"}},
+    "waiting": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["key", "on"],
+      "properties": {"key": {"$ref": "#/$defs/key"}, "on": {"$ref": "#/$defs/key", "description": "owner, external or an item key"}}}},
+    "notes": {"type": "array", "items": {"type": "string", "minLength": 1}}
+  },
+  "$defs": {
+    "key": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"}
+  }
+}

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **harness: config schemas, loader and `harness check`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - New `harness` command in `vig-utils`; `harness check [--ref REF]` validates `docs/process/harness.yaml`, `ownership.yaml`, `milestones.yaml`, `now.yaml` and ADR header lines against config contract 1 (JSON Schema, Draft 2020-12) and fails closed on any error
+  - Ships the default tracking vocabulary with `tracking.vocabulary.<axis>.add`; defaults cannot be removed, and added severities declare their triage urgency
+  - Runs the conformance invariants "every ADR area is in the vocabulary" and "ownership never repeats an ADR scope"
+
 ### Changed
 
 ### Deprecated
