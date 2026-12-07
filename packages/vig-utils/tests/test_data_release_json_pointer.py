@@ -157,9 +157,11 @@ def test_cli_next_rejects_malformed_tombstone_line(
         ],
         stdin="data-2026.11.0\n",
     )
-    # Operator-typed tombstones must be canonical (ADR §2), so a bad line
-    # is an invariant error (exit 1), not a usage error.
-    assert code == 1
+    # Operator-typed tombstones must be canonical (ADR §2). A bad line is a
+    # config error (exit 2, fix-round-2 S6): the operator hand-edited the
+    # file; the invariant is unknown, nothing ran, and the CLI's ConfigError
+    # branch is the right exit code.
+    assert code == 2
     assert "2026.11.1" in stderr or "spelling" in stderr.lower()
     assert "Traceback" not in stderr
 

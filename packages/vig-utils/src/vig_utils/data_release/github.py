@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING
 
-from .errors import ConfigError, DataReleaseError
+from .errors import ConfigError, DataReleaseError, TransientDownloadError
 from .verify import VerifyResult, load_manifest, verify_release
 
 if TYPE_CHECKING:
@@ -42,6 +42,14 @@ _ARCHIVE_BASENAME_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z")
 _DOWNLOAD_HARD_CEILING = 4 * 1024**3  # 4 GiB
 # urlopen timeout in seconds (fix-round-1 F8). Cuts off a hung peer.
 _DOWNLOAD_TIMEOUT = 60.0
+# Small-file caps for the MANIFEST / .minisig downloads (fix-round-2 S10).
+# MANIFEST.json is a JSON file; a healthy many-small-files regime produces a
+# manifest on the order of tens of MiB. 64 MiB covers that with a wide margin
+# while keeping a tampered endpoint from streaming GiB of filler.
+_MANIFEST_MAX_BYTES = 64 * 1024 * 1024
+# A minisign signature over a sha256 is ~128 bytes; the trusted comment adds a
+# few hundred more. 4 KiB is wildly more than needed and still a hard cap.
+_MINISIG_MAX_BYTES = 4 * 1024
 
 
 class _GhNotFoundError(Exception):
@@ -66,7 +74,7 @@ def _auth_token() -> str | None:
     return os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
 
 
-def _download(
+def gh_download(
     url: str,
     target: Path,
     *,
@@ -123,13 +131,18 @@ def _download(
                     )
                 fh.write(buf)
     except urllib.error.HTTPError as error:
-        raise DataReleaseError(
+        # HTTP 5xx is "API transiently down": raise the transient subclass
+        # so reconcile can distinguish it from a 4xx (fix-round-2 S5).
+        klass = TransientDownloadError if 500 <= error.code < 600 else DataReleaseError
+        raise klass(
             f"Download failed for {url}: HTTP {error.code} {error.reason}"
         ) from error
     except urllib.error.URLError as error:
-        raise DataReleaseError(f"Download failed for {url}: {error.reason}") from error
+        raise TransientDownloadError(
+            f"Download failed for {url}: {error.reason}"
+        ) from error
     except (http.client.HTTPException, TimeoutError, OSError) as error:
-        raise DataReleaseError(f"Download failed for {url}: {error}") from error
+        raise TransientDownloadError(f"Download failed for {url}: {error}") from error
 
 
 def _run_gh_api(
@@ -241,6 +254,9 @@ def _download_archives(
         _validate_archive_basename(name if isinstance(name, str) else "")
         size = entry.get("size")
         max_bytes = size if isinstance(size, int) and size > 0 else None
+        # Call through ``_download`` (the module-level alias of
+        # :func:`gh_download`) so a ``monkeypatch.setattr(..., "_download")``
+        # in tests still intercepts the archive fetch.
         _download(
             _github_asset_url(repo, tag, name),
             workdir / name,
@@ -271,8 +287,14 @@ def verify_tag_via_download(
     sig_url = _github_asset_url(repo, tag, "MANIFEST.json.minisig")
     manifest_path = workdir / "MANIFEST.json"
     sig_path = workdir / "MANIFEST.json.minisig"
-    _download(manifest_url, manifest_path)
-    _download(sig_url, sig_path)
+    # Small-file caps (fix-round-2 S10): MANIFEST.json is JSON (a few MiB
+    # at most in the many-small regime); ``.minisig`` is a few hundred bytes.
+    # Without the caps, a tampered endpoint could stream GiB of filler into
+    # a consumer's verify. The archive loop below uses the declared size.
+    # Call via the ``_download`` module alias so tests that patch the
+    # underscored attribute still hit this code path.
+    _download(manifest_url, manifest_path, max_bytes=_MANIFEST_MAX_BYTES)
+    _download(sig_url, sig_path, max_bytes=_MINISIG_MAX_BYTES)
     # Verify the signature BEFORE acting on manifest contents (fix-round-1 F2):
     # a tampered manifest otherwise names the archives to download, including
     # names that traverse out of the workdir.
@@ -290,3 +312,7 @@ def verify_tag_via_download(
         expected_tag=tag,
         expected_repo=repo,
     )
+
+
+# Legacy underscored alias retained; prefer ``gh_download``. fix-round-2 S7.
+_download = gh_download

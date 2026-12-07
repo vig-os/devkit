@@ -18,7 +18,7 @@ from pathlib import Path
 from . import github as _github
 from .calver import parse_calver
 from .config import resolve_pubkey, resolve_source, resolve_tag_prefix
-from .errors import ConfigError, DataReleaseError
+from .errors import ConfigError, DataReleaseError, TransientDownloadError
 from .hashing import _sha256_file
 from .json_pointer import read_json_pointer
 from .verify import load_manifest
@@ -96,7 +96,15 @@ def _reconcile_assets(
 
 
 def _fetch_release(repo: str, tag: str) -> dict[str, object]:
-    """Pull the release JSON for ``tag`` or raise ConfigError/DataReleaseError."""
+    """Pull the release JSON for ``tag`` or raise ConfigError/DataReleaseError.
+
+    A 200 with a non-object body (e.g. an array, as some GitHub endpoints
+    emit on misrouted requests) is classified as ``undetermined`` (exit 2),
+    not ``violated`` (fix-round-2 S5): the API misbehaved, and nothing is
+    known about the invariant yet. The 404 split still raises
+    ``_GhNotFoundError`` so the caller can mark that specific state as
+    ``violated``.
+    """
     try:
         release = _github._gh_api_json(f"repos/{repo}/releases/tags/{tag}")
     except _github._GhNotFoundError:
@@ -108,8 +116,9 @@ def _fetch_release(repo: str, tag: str) -> dict[str, object]:
             f"gh api failed while looking up {repo} release {tag}: {error}"
         ) from error
     if not isinstance(release, dict):
-        raise DataReleaseError(
-            f"gh api returned non-object for releases/tags/{tag}: {type(release).__name__}"
+        raise ConfigError(
+            f"gh api returned non-object for releases/tags/{tag}: "
+            f"{type(release).__name__}; cannot determine the invariant"
         )
     return release
 
@@ -132,6 +141,13 @@ def _load_manifest_fingerprints(
             _github._github_asset_url(repo, tag, "MANIFEST.json"),
             workdir / "MANIFEST.json",
         )
+    except TransientDownloadError as error:
+        # HTTP 5xx / network error: the API is transiently down. Promote
+        # to ConfigError so the CLI exits 2 (undetermined) rather than 1
+        # (violated) — the invariant is unknown, not broken (fix-round-2 S5).
+        raise ConfigError(
+            f"Could not download MANIFEST.json for {repo} {tag}: {error}"
+        ) from error
     except DataReleaseError as error:
         return (
             manifest_names,

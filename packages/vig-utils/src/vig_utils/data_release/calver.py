@@ -85,13 +85,17 @@ def _parse_tag(
     tombstone list, where the operator typed the names and a silent drop
     hides a typo). ``strict=False`` silently skips (stdin may carry
     adjacent code tags whose spelling we don't police).
+
+    A strict-mode failure is a :class:`ConfigError` (fix-round-2 S6): the
+    operator hand-edited the tombstone list and a malformed line is a
+    usage/config error (exit 2), not an invariant violation (exit 1).
     """
     tag = tag.strip()
     if not tag:
         return None
     if not tag.startswith(tag_prefix):
         if strict:
-            raise DataReleaseError(
+            raise ConfigError(
                 f"Tombstone line {tag!r} does not start with configured "
                 f"prefix {tag_prefix!r}"
             )
@@ -99,7 +103,13 @@ def _parse_tag(
     body = tag[len(tag_prefix) :]
     if not _CALVER_RE.match(body):
         if strict:
-            parse_calver(body)  # raises with the canonical spelling suggestion
+            # ``parse_calver`` raises DataReleaseError with the canonical
+            # spelling suggestion; in strict mode we restate it as a
+            # ConfigError so the CLI exits 2.
+            try:
+                parse_calver(body)
+            except DataReleaseError as error:
+                raise ConfigError(f"Tombstone line {tag!r}: {error}") from error
         return None
     return parse_calver(body)
 

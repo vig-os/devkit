@@ -57,9 +57,10 @@ from .config import (
     resolve_tag_prefix,
 )
 from .errors import ConfigError, DataReleaseError, IncompleteError
+from .github import gh_download
 from .hashing import _sha256_bytes, _sha256_file
 from .json_pointer import read_json_pointer, write_json_pointer
-from .minisign import sign_manifest
+from .minisign import sign_manifest, verify_signature
 from .package import ARCHIVE_SIZE_CEILING, build_package, format_set_diff
 from .preflight import PreflightResult, preflight
 from .reconcile import ReconcileResult, reconcile
@@ -86,6 +87,7 @@ __all__ = [
     "build_package",
     "check_tag",
     "format_set_diff",
+    "gh_download",
     "load_manifest",
     "main",
     "next_version",
@@ -99,5 +101,6 @@ __all__ = [
     "resolve_tag_prefix",
     "sign_manifest",
     "verify_release",
+    "verify_signature",
     "write_json_pointer",
 ]

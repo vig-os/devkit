@@ -315,22 +315,11 @@ def _add_preflight_parser(subparsers: argparse._SubParsersAction) -> None:
         default=None,
         help="owner/name; when set, the workflow's 'state' is checked too",
     )
-    p.add_argument(
-        "--source",
-        default=None,
-        help=(
-            "'<repo-relative path>#<RFC 6901 JSON pointer>' (overrides "
-            f"${SOURCE_ENV} and .vig-os)"
-        ),
-    )
-    p.add_argument(
-        "--pubkey",
-        default=None,
-        help=(
-            "Public key to check (overrides "
-            f"${PUBKEY_ENV}; default: {DEFAULT_PUBKEY_PATH})"
-        ),
-    )
+    # Reuse the shared ``--source`` and ``--pubkey`` declarations so a help
+    # text / validation change to the helpers reaches preflight too
+    # (fix-round-2 S7: C7 leftover was a hand-declared duplicate pair).
+    _add_source(p)
+    _add_pubkey(p)
     # Presence-only secret gating (#1279): the preflight step is scoped to
     # 'are the secrets wired?', not 'what are they?'. Workflows pass each
     # secret's presence as NAME=true|false (built from `secrets.X != ''`)
@@ -644,12 +633,18 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         assert sig_path is not None
         assert archive_dir is not None
         target_path = Path(args.target)
+        # Honour ``--repo`` for a local target (fix-round-2 S3): the tag
+        # path already enforces ``expected_repo`` via resolve_repo; a
+        # directory / archive target has no implicit source of ``repo``,
+        # so we pass the flag through verbatim when set.
+        expected_repo = args.repo if getattr(args, "repo", None) else None
         result = verify_release(
             manifest_path=manifest_path,
             sig_path=sig_path,
             archive_dir=archive_dir,
             pubkey=pubkey_path,
             expected_tag=None,
+            expected_repo=expected_repo,
             extracted=Path(args.extracted) if args.extracted else None,
             partial=args.partial,
             archive_target=target_path if target_path.is_file() else None,

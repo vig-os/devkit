@@ -287,7 +287,12 @@ def test_reconcile_manifest_download_5xx_is_undetermined(
     def fake_download(
         url: str, target: Path, *, chunk: int = 0, max_bytes: int | None = None
     ) -> None:
-        raise dr.DataReleaseError(f"Download failed for {url}: HTTP 502 Bad Gateway")
+        # The real ``_download`` raises TransientDownloadError on HTTP 5xx
+        # and network errors (fix-round-2 S5); reconcile treats that as
+        # undetermined so the invariant is reported as unknown, not broken.
+        from vig_utils.data_release.errors import TransientDownloadError
+
+        raise TransientDownloadError(f"Download failed for {url}: HTTP 502 Bad Gateway")
 
     monkeypatch.setattr(dr.github, "_run_gh_api", fake_run)
     monkeypatch.setattr(dr.github, "_download", fake_download)

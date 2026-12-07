@@ -72,6 +72,15 @@ def _check_path_safety(relpath: str, abs_path: Path) -> None:
         raise DataReleaseError(
             f"Path {relpath!r}: must have no empty, '.' or '..' components"
         )
+    # NFC gate (fix-round-2 S1): refuse a non-NFC name at packaging time so
+    # the author gets the error alongside their build, not at a consumer
+    # whose ``verify`` already enforces NFC on the manifest.
+    normalised = unicodedata.normalize("NFC", relpath)
+    if relpath != normalised:
+        raise DataReleaseError(
+            f"Path {relpath!r}: name is not NFC-normalised "
+            f"(expected {normalised!r}); rename the file on disk"
+        )
     try:
         info = abs_path.lstat()
     except OSError as error:
@@ -300,7 +309,10 @@ def _write_and_gate_archive(
     return arch_sha, arch_size
 
 
-_COMMIT_SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
+# A git commit sha: either sha1 (40-hex) or sha256 (64-hex, the new object
+# format). ``--commit`` must accept both so a repo whose git objects use the
+# sha256 format records a bit-stable identity (fix-round-2 S4).
+_COMMIT_SHA_RE = re.compile(r"\A(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
 
 def _check_tag_identity(tag: str, version: str, tag_prefix: str | None = None) -> None:
@@ -315,11 +327,28 @@ def _check_tag_identity(tag: str, version: str, tag_prefix: str | None = None) -
             f"Invalid data tag {tag!r}: contains leading/trailing "
             "whitespace or is empty (tag shape is '<prefix><YYYY>.<M>.<MICRO>')"
         )
-    if tag_prefix is not None and not tag.startswith(tag_prefix):
-        raise ConfigError(
-            f"Invalid data tag {tag!r}: does not start with configured "
-            f"prefix {tag_prefix!r}"
-        )
+    if tag_prefix is not None:
+        # Exact ``prefix + version`` equality (fix-round-2 S2): the previous
+        # ``rsplit('-', 1)[-1]`` accepted ``data-evil-2026.12.0`` because it
+        # read the body as whatever followed the LAST dash. Now a configured
+        # prefix must match literally, and the remainder must equal the
+        # version with nothing in between.
+        if not tag.startswith(tag_prefix):
+            raise ConfigError(
+                f"Invalid data tag {tag!r}: does not start with configured "
+                f"prefix {tag_prefix!r}"
+            )
+        if tag[len(tag_prefix) :] != version:
+            raise ConfigError(
+                f"Tag {tag!r} is not {tag_prefix!r} + {version!r}: refuse to "
+                "sign an identity mismatch (<prefix><version> is the tag "
+                "shape — anything between the prefix and the version is a "
+                "masquerade)"
+            )
+        return
+    # Fallback for callers that cannot pass the prefix: enforce only the
+    # version half. ``2026.12.0`` is the canonical shape; a dashed body like
+    # ``evil-2026.12.0`` still trips this check (body != version).
     body = tag.rsplit("-", 1)[-1] if "-" in tag else tag
     if body != version:
         raise ConfigError(
@@ -329,11 +358,19 @@ def _check_tag_identity(tag: str, version: str, tag_prefix: str | None = None) -
 
 
 def _check_commit_sha(commit: str | None) -> str | None:
-    """Return ``commit`` unchanged, or raise if its shape is wrong."""
+    """Return ``commit`` unchanged, or raise if its shape is wrong.
+
+    Accepts a 40-char sha1 (the traditional git object format) or a 64-char
+    sha256 (the newer object format, fix-round-2 S4). Lowercase only; git's
+    plumbing commands print lowercase hex.
+    """
     if commit is None:
         return None
     if not _COMMIT_SHA_RE.match(commit):
-        raise ConfigError(f"--commit {commit!r} is not a 40-char lowercase sha1")
+        raise ConfigError(
+            f"--commit {commit!r} is not a 40-char sha1 or 64-char sha256 "
+            "lowercase hex digest"
+        )
     return commit
 
 

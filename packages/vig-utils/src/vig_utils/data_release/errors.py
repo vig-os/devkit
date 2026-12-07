@@ -31,3 +31,15 @@ class IncompleteError(DataReleaseError):
 
     Mapped to exit code ``3`` by :func:`vig_utils.data_release.cli.main`.
     """
+
+
+class TransientDownloadError(DataReleaseError):
+    """A download failed with an HTTP 5xx or a network error.
+
+    Reserved for :func:`vig_utils.data_release.github.gh_download` so the
+    reconcile layer can distinguish "API transiently down" (undetermined,
+    exit 2) from "release is missing an asset" (violated, exit 1). A 404
+    is still a :class:`DataReleaseError` because an archive named in a
+    signed manifest but not served by the Release is the invariant-break
+    we want to flag red (fix-round-2 S5).
+    """

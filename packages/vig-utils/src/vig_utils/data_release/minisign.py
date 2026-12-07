@@ -201,8 +201,12 @@ def sign_manifest(
     return sig_path
 
 
-def _verify_signature(manifest_path: Path, sig_path: Path, pubkey: Path) -> None:
-    """Run ``minisign -V`` and raise on failure."""
+def verify_signature(manifest_path: Path, sig_path: Path, pubkey: Path) -> None:
+    """Run ``minisign -V`` and raise on failure.
+
+    Package-public name (fix-round-2 S7). ``_verify_signature`` is kept as
+    a legacy alias below so pre-fix callers keep working.
+    """
     binary = _which_minisign()
     if binary is None:
         raise ConfigError(
@@ -253,6 +257,10 @@ def _is_valid_minisign_pubkey(path: Path) -> bool:
     return bool(_MINISIGN_PUBKEY_RE.match(lines[0]))
 
 
+# Legacy underscored alias retained; prefer ``verify_signature``.
+_verify_signature = verify_signature
+
+
 __all__ = [
     "_is_valid_minisign_pubkey",
     "_parse_trusted_comment",
@@ -261,4 +269,5 @@ __all__ = [
     "_verify_signature",
     "_which_minisign",
     "sign_manifest",
+    "verify_signature",
 ]
