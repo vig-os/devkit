@@ -5,16 +5,20 @@ fires no ``release: published`` workflows. But a human can still
 ``workflow_dispatch`` ``publish-release-extension.yml`` with a data tag, and
 the seam only ever publishes CODE artefacts (crates.io, PyPI, container
 registries). This belt + brace makes that mistake impossible: the resolve
-step reads ``.vig-os``, and when the tag carries DEVKIT_DATA_TAG_PREFIX (and
-NOT DEVKIT_TAG_PREFIX) it emits ``skip=true`` and the publish job gates on
-it.
+step reads ``.vig-os``, and when ``DEVKIT_DATA_RELEASE=true`` AND the tag
+carries the (possibly defaulted) data prefix but NOT the code prefix, it
+emits ``skip=true`` and the publish job gates on it.
 
 Executes the resolve step's real bash against a fake ``gh`` CLI that serves
 a published release for any tag, verifying:
 
-- a code-prefix tag (``v1.2.3``) is not skipped
+- a code-prefix tag (``v1.2.3``) is not skipped (DATA_RELEASE on)
 - a data-prefix tag (``data-2026.12.0``) is skipped (green, notice)
 - the publish job's `if:` reads ``needs.resolve.outputs.skip``
+- opting into the lane WITHOUT setting DEVKIT_DATA_TAG_PREFIX still skips a
+  ``data-``-prefixed tag (the default prefix kicks in — W8)
+- a repo that has not opted into the lane (DATA_RELEASE empty) treats every
+  tag as code
 
 Refs: #1754
 """
@@ -124,15 +128,39 @@ def test_data_tag_is_skipped(tmp_path: Path, vig_os_data_lane: str) -> None:
     )
 
 
-def test_no_data_prefix_configured_does_not_skip_any_tag(tmp_path: Path) -> None:
-    """A repo that has not opted into the data lane still treats every tag."""
+def test_lane_opt_out_does_not_skip_any_tag(tmp_path: Path) -> None:
+    """A repo without DEVKIT_DATA_RELEASE=true treats every tag as code (W8).
+
+    The guard is keyed on the data-lane opt-in, not the presence of the
+    data prefix: a repo that has not opted in has no data tags to skip.
+    """
     rc, out, _ = _run(
         "data-2026.12.0",
-        "DEVKIT_TAG_PREFIX=v\n",  # no DEVKIT_DATA_TAG_PREFIX
+        "DEVKIT_TAG_PREFIX=v\n",  # no DEVKIT_DATA_RELEASE, no DATA_TAG_PREFIX
         tmp_path,
     )
     assert rc == 0
     assert out.get("skip") != "true"
+
+
+def test_data_release_on_default_prefix_skips_data_tag(tmp_path: Path) -> None:
+    """DEVKIT_DATA_RELEASE=true with NO DATA_TAG_PREFIX skips a `data-` tag (W8).
+
+    The W8 fix defaults DATA_PREFIX to ``data-`` once the lane is on, so a
+    consumer who omits DEVKIT_DATA_TAG_PREFIX (relying on the default) still
+    gets the belt + brace. Before the fix this tag slipped through the
+    code-publish seam silently.
+    """
+    rc, out, log = _run(
+        "data-2026.12.0",
+        "DEVKIT_TAG_PREFIX=v\nDEVKIT_DATA_RELEASE=true\n",  # no DATA_TAG_PREFIX
+        tmp_path,
+    )
+    assert rc == 0, log
+    assert out.get("skip") == "true", (
+        "DEVKIT_DATA_RELEASE=true with no explicit DEVKIT_DATA_TAG_PREFIX "
+        "must still skip a `data-`-prefixed tag (W8)"
+    )
 
 
 def test_publish_job_gates_on_resolve_skip_output() -> None:

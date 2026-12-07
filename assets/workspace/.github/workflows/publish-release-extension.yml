@@ -89,29 +89,43 @@ jobs:
           # Belt to the brace that the data lane's GITHUB_TOKEN undraft already
           # provides (ADR-data-release-lane §4): GITHUB_TOKEN publishes do not
           # fire release: published, but a workflow_dispatch retry on a data
-          # tag would still land here. Skip (green, notice) when the tag does
-          # not carry the code prefix (DEVKIT_TAG_PREFIX) but DOES carry the
-          # data prefix (DEVKIT_DATA_TAG_PREFIX) — the publish-release-extension
-          # seam only ever publishes code artefacts (#1754).
+          # tag would still land here. Skip (green, notice) when the repo has
+          # opted into the data lane (DEVKIT_DATA_RELEASE=true) AND the tag
+          # carries the (possibly defaulted) data prefix but NOT the code
+          # prefix — the publish-release-extension seam only ever publishes
+          # code artefacts (#1754).
+          #
+          # Keyed on DEVKIT_DATA_RELEASE=true with a defaulted data prefix,
+          # so a consumer who omits DEVKIT_DATA_TAG_PREFIX (relying on the
+          # `data-` default) still gets the guard. A repo that has NOT opted
+          # in treats every tag as code (W8 fix-round-1).
+          DATA_RELEASE=""
           CODE_PREFIX=""
           DATA_PREFIX=""
           if [ -f .devkit-manifest/.vig-os ]; then
             while IFS='=' read -r k v || [ -n "$k" ]; do
               case "$k" in
+                DEVKIT_DATA_RELEASE) DATA_RELEASE="${v//\"/}" ;;
                 DEVKIT_TAG_PREFIX) CODE_PREFIX="${v//\"/}" ;;
                 DEVKIT_DATA_TAG_PREFIX) DATA_PREFIX="${v//\"/}" ;;
               esac
             done < .devkit-manifest/.vig-os
           fi
-          if [ -n "$DATA_PREFIX" ] && [ "${TAG#"$DATA_PREFIX"}" != "$TAG" ]; then
-            if [ -z "$CODE_PREFIX" ] || [ "${TAG#"$CODE_PREFIX"}" = "$TAG" ]; then
-              echo "::notice::Tag $TAG carries DEVKIT_DATA_TAG_PREFIX ($DATA_PREFIX); publish-release-extension skipped (#1754)."
-              {
-                echo "skip=true"
-                echo "tag=$TAG"
-                echo "prerelease=false"
-              } >> "$GITHUB_OUTPUT"
-              exit 0
+          # Default data prefix mirrors the resolve-toolchain default
+          # (data-), kept in lockstep with assets/init-workspace.sh and
+          # .github/actions/resolve-toolchain/action.yml.
+          if [ "$DATA_RELEASE" = "true" ]; then
+            DATA_PREFIX="${DATA_PREFIX:-data-}"
+            if [ -n "$DATA_PREFIX" ] && [ "${TAG#"$DATA_PREFIX"}" != "$TAG" ]; then
+              if [ -z "$CODE_PREFIX" ] || [ "${TAG#"$CODE_PREFIX"}" = "$TAG" ]; then
+                echo "::notice::Tag $TAG carries DEVKIT_DATA_TAG_PREFIX ($DATA_PREFIX); publish-release-extension skipped (#1754)."
+                {
+                  echo "skip=true"
+                  echo "tag=$TAG"
+                  echo "prerelease=false"
+                } >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
             fi
           fi
           # `--` ends gh's flags: a dispatch input like `--repo=x/y` stays a tag name.
