@@ -93,3 +93,50 @@ def test_check_reads_a_git_ref(repo: Path, capsys):
     code, _, err = run(repo, capsys, "--ref", "nope")
     assert code == 1
     assert "cannot resolve git ref 'nope'" in err
+
+
+@pytest.mark.parametrize(
+    ("views", "expected"),
+    [
+        (
+            "{matrix: docs/ROADMAP.md}",
+            "tracking.views.roadmap and tracking.views.matrix are the same path "
+            "'docs/ROADMAP.md'",
+        ),
+        (
+            "{now: docs/tracking/briefs/now.md}",
+            "tracking.views.now 'docs/tracking/briefs/now.md' is inside "
+            "tracking.views.briefs",
+        ),
+        (
+            "{briefs: docs}",
+            "tracking.views.roadmap 'docs/ROADMAP.md' is inside tracking.views.briefs",
+        ),
+        (
+            "{now: docs/tracking/now.yaml}",
+            "tracking.views.now 'docs/tracking/now.yaml' is a harness config file",
+        ),
+        (
+            "{roadmap: docs/tracking/milestones.yaml}",
+            "tracking.views.roadmap 'docs/tracking/milestones.yaml' is a harness "
+            "config file",
+        ),
+        (
+            "{matrix: docs/process/MATRIX.md}",
+            "tracking.views.matrix 'docs/process/MATRIX.md' is under docs/process/",
+        ),
+        (
+            "{briefs: docs/process}",
+            "tracking.views.briefs 'docs/process' is under docs/process/",
+        ),
+    ],
+)
+def test_view_paths_are_distinct_and_never_config(tmp_path, capsys, views, expected):
+    """Kills: render overwriting another view, a config file or the process docs."""
+    write_repo(tmp_path, harness_extra=f"tracking: {{views: {views}}}\n")
+    code, _, err = run(tmp_path, capsys)
+    assert code == 1
+    assert f"harness check: docs/process/harness.yaml: {expected}" in err
+    code, _, err = main(["render", "--root", str(tmp_path)]), *capsys.readouterr()
+    assert code == 1
+    assert f"harness render: docs/process/harness.yaml: {expected}" in err
