@@ -7,8 +7,11 @@ Implemented invariants, run only once every config file is valid:
 - ownership never repeats an ADR scope: no glob in ``ownership.yaml``
   (``area_paths``, ``always_allowed``, ``shared``, ``surface``) equals a ``Scope``
   glob of any ADR, whatever its status. ``paired_tests`` holds path templates,
-  not globs, and is not compared.
-
+  not globs, and is not compared;
+- the ``tracking.views`` paths never collide (:func:`view_path_failures`): they
+  are pairwise distinct, no file view lies inside ``views.briefs``, and none is
+  a harness config file or under ``docs/process/``. ``harness render`` checks
+  the same rule before it writes anything;
 - every filed edge item passes triage (:func:`.tracking.triage_failures`).
 
 ``harness check`` also loads the tracking items, so an invalid item fails it as
@@ -21,8 +24,14 @@ import sys
 from typing import TYPE_CHECKING
 
 from vig_utils.harness.config import OWNERSHIP_PATH, Config, ConfigError, load_config
+from vig_utils.harness.contract import HARNESS_PATH
 from vig_utils.harness.source import GitRef, WorkTree
-from vig_utils.harness.tracking import Tracking, load_tracking, triage_failures
+from vig_utils.harness.tracking import (
+    Tracking,
+    is_under,
+    load_tracking,
+    triage_failures,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,9 +75,45 @@ def _scope_repeat_failures(config: Config) -> list[str]:
     ]
 
 
+VIEW_NAMES = ("roadmap", "matrix", "briefs", "now")
+PROCESS_DIR = "docs/process"
+
+
+def view_path_failures(config: Config) -> list[str]:
+    """Collisions between ``tracking.views`` paths, config files and process docs."""
+    tracking = config.harness["tracking"]
+    views = {name: tracking["views"][name] for name in VIEW_NAMES}
+    config_files = {
+        HARNESS_PATH,
+        OWNERSHIP_PATH,
+        f"{tracking['dir']}/milestones.yaml",
+        tracking["now_source"],
+    }
+    failures = [
+        f"tracking.views.{a} and tracking.views.{b} are the same path {views[a]!r}"
+        for n, a in enumerate(VIEW_NAMES)
+        for b in VIEW_NAMES[n + 1 :]
+        if views[a] == views[b]
+    ]
+    for name, path in views.items():
+        where = f"tracking.views.{name} {path!r}"
+        in_briefs = name != "briefs" and path != views["briefs"]
+        if in_briefs and is_under(path, [views["briefs"]]):
+            failures.append(f"{where} is inside tracking.views.briefs")
+        if path in config_files:
+            failures.append(f"{where} is a harness config file")
+        if is_under(path, [PROCESS_DIR]):
+            failures.append(f"{where} is under {PROCESS_DIR}/")
+    return [f"{HARNESS_PATH}: {failure}" for failure in failures]
+
+
 def conformance_failures(config: Config) -> list[str]:
     """Return one message per violated conformance invariant."""
-    return [*_adr_area_failures(config), *_scope_repeat_failures(config)]
+    return [
+        *_adr_area_failures(config),
+        *_scope_repeat_failures(config),
+        *view_path_failures(config),
+    ]
 
 
 def fail(messages: list[str], prog: str = PROG) -> int:

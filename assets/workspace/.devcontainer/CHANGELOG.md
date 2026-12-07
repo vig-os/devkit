@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `harness check` adds the invariant "every filed edge item passes triage": an edge item names a concern and is not filed below its `triage.floor`
   - Severities order by urgency, with `derived` between `backlog` and `next`; `triage.urgency` must keep the reserved urgencies in order
   - Config files read YAML 1.2 booleans, so the now source's `waiting: [{key: x, on: owner}]` reads `on` as a string
+- **harness: generated tracking views and `harness render`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `harness render [--root PATH] [--check]` writes the roadmap tables (spliced between generated-block markers), the verification matrix, one brief per open milestone and the NOW page; `--check` writes nothing and fails on drift
+  - Render never overwrites a matrix without its generated line, plans everything before writing, and reports unreadable views and write failures as errors
+  - `harness check` adds the rule that the `tracking.views` paths are distinct and never a harness config file or under `docs/process/`
 
 ### Changed
 

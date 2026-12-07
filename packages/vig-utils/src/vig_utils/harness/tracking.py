@@ -123,12 +123,15 @@ def _build(path: str, raw: dict[str, Any], vocabulary: Vocabulary) -> Item:
         **{key: raw.get(key) for key in ("concern", "found_in", "repro")},
         **{key: raw[key] for key in ("key", "title", "kind", "milestone")},
         **{key: raw[key] for key in ("status", "summary")},
+        # aliases and depends_on are optional; the schema's `default: []` fill
+        # (contract.validate_document) guarantees both keys are present here.
         **{key: tuple(raw[key]) for key in ("areas", "source", "aliases")},
         depends_on=tuple(raw["depends_on"]),
     )
 
 
-def _under(path: str, roots: list[str]) -> bool:
+def is_under(path: str, roots: list[str]) -> bool:
+    """Whether ``path`` is one of ``roots`` or inside one, by whole segment."""
     return any(path == root or path.startswith(f"{root}/") for root in roots)
 
 
@@ -169,7 +172,7 @@ def _item_errors(item: Item, config: Config, tracking: Tracking) -> list[str]:
     errors += [
         f"source {path!r} is not under a refcheck.source_roots root {roots}"
         for path in item.source
-        if not _under(path, roots)
+        if not is_under(path, roots)
     ]
     errors += [
         f"depends_on {name!r} is not an item"
