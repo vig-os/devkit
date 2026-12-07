@@ -8,8 +8,9 @@ release time. These tests pin the deliverable without executing the workflow:
 - the two runtime knobs (``DEVKIT_AUTO_UPGRADE`` gates the schedule path;
   ``DEVKIT_UPGRADE_EXCLUDE`` lists paths reset before the commit) are declared
   in ``.vig-os`` — pinned with every other knob in ``test_vig_os_manifest.py``;
-- the template carries the managed banner, both triggers, the public
-  ``releases/latest`` version check with prerelease-aware compare, the dedicated
+- the template carries the managed banner, both triggers, the public release
+  listing resolved by the in-major helper (#2131; behaviour in
+  ``tests/bats/devkit-upgrade-target.bats``), the dedicated
   GitHub App identity (a per-run installation token minted from
   ``DEVKIT_UPGRADE_APP_CLIENT_ID`` + ``DEVKIT_UPGRADE_APP_PRIVATE_KEY`` with no
   legacy fallback — #1366; fail-fast when absent; never the default
@@ -52,6 +53,8 @@ from tests.workflow_scaffold import (
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = WORKSPACE / ".github" / "workflows" / "devkit-upgrade.yml"
 REL = ".github/workflows/devkit-upgrade.yml"
+HELPER_REL = ".github/scripts/devkit-upgrade-target.sh"
+HELPER = WORKSPACE / HELPER_REL
 
 # The failure-report contract (#1530): a body marker is the de-duplication key
 # and the title carries no version, so a failure on a different target still
@@ -118,20 +121,52 @@ def test_triggers_are_weekly_cron_and_dispatch_version() -> None:
     assert "version" in on["workflow_dispatch"]["inputs"]
 
 
-def test_schedule_path_gated_on_auto_upgrade_and_queries_latest() -> None:
-    """Schedule path reads DEVKIT_AUTO_UPGRADE and queries the public latest."""
+def test_schedule_path_gated_on_auto_upgrade_and_lists_releases() -> None:
+    """Schedule path reads DEVKIT_AUTO_UPGRADE and lists every release (#2131).
+
+    ``releases/latest`` is the newest release of ANY major: on the day a new
+    major ships it would open a scheduled adoption PR in every consumer. The
+    schedule path lists the releases and lets the helper pick within the pin's
+    major instead.
+    """
     text = TEMPLATE.read_text(encoding="utf-8")
     assert "DEVKIT_AUTO_UPGRADE" in text
-    assert "repos/vig-os/devkit/releases/latest" in text
+    assert "releases/latest" not in text
+    run = str(step_by_id(_jobs(text)["upgrade"]["steps"], "resolve")["run"])
+    assert (
+        "gh api --paginate --slurp 'repos/vig-os/devkit/releases?per_page=100'" in run
+    )
 
 
-def test_version_compare_is_prerelease_aware() -> None:
-    """A semver compare exists and accounts for prerelease suffixes."""
+def test_resolve_delegates_the_version_decision_to_the_helper() -> None:
+    """Both triggers resolve through the tested helper, not inline shell (#2131).
+
+    The behaviour (in-major selection, prerelease-aware no-op, major-crossing
+    flag, fail-closed validation) is executed in
+    tests/bats/devkit-upgrade-target.bats.
+    """
     text = TEMPLATE.read_text(encoding="utf-8")
-    assert "version_ge" in text
-    # No-op when current or AHEAD: prerelease handling is load-bearing so a
-    # consumer on an rc of a newer train is never downgraded.
-    assert "prerelease" in text.lower()
+    run = str(step_by_id(_jobs(text)["upgrade"]["steps"], "resolve")["run"])
+    assert f'bash {HELPER_REL} schedule "$CURRENT"' in run
+    assert f'bash {HELPER_REL} dispatch "$CURRENT" "$DISPATCH_VERSION"' in run
+    # The decision logic lives in one place only.
+    assert "version_ge" not in text
+    assert "version_ge" in HELPER.read_text(encoding="utf-8")
+
+
+def test_adoption_pr_body_flags_a_major_crossing() -> None:
+    """A dispatched major crossing is called out in the PR body (#2131)."""
+    text = TEMPLATE.read_text(encoding="utf-8")
+    step = step_by_name(
+        _jobs(text)["upgrade"]["steps"], "Open or update the adoption PR"
+    )
+    assert (
+        step["env"]["MAJOR_CROSSING"] == "${{ steps.resolve.outputs.major-crossing }}"
+    )
+    assert step["env"]["CURRENT"] == "${{ steps.resolve.outputs.current }}"
+    run = str(step["run"])
+    assert 'if [ "$MAJOR_CROSSING" = "true" ]; then' in run
+    assert "Major version crossing" in run
 
 
 def test_requires_app_identity_and_never_uses_github_token_for_pr() -> None:
@@ -630,6 +665,8 @@ def test_disabling_feature_omits_the_workflow(tmp_path: Path) -> None:
     proc = scaffold(tmp_path, seed=seed, name="disabled")
     assert proc.returncode == 0, proc.stderr
     assert not (tmp_path / "disabled" / REL).exists()
+    # The resolve helper belongs to the same group (#2131).
+    assert not (tmp_path / "disabled" / HELPER_REL).exists()
     # A non-disabled workflow still ships.
     assert (tmp_path / "disabled" / ".github/workflows/ci.yml").exists()
 
@@ -638,6 +675,7 @@ def test_valid_feature_group_default_ships_the_workflow() -> None:
     """With no opt-out, the workflow is scaffolded."""
     tree = cached_tree(None)
     assert (tree / REL).is_file()
+    assert (tree / HELPER_REL).is_file()
 
 
 def test_direnv_upgrade_passes_no_container_runtime_flag() -> None:
