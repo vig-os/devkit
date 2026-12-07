@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **harness: event schemas** ([#2119](https://github.com/vig-os/devkit/issues/2119))
   - `vig_utils.harness` ships event schema 1 (`events.v1.schema.json`): one OTLP/JSON Lines log record per line, with a closed, typed attribute set for each of the nine event types (`harness.prcheck`, `harness.refcheck`, `harness.ci_local`, `harness.land`, `harness.deliver`, `harness.triage`, `harness.judge`, `harness.judge.verdict`, `context.prefix_changed`)
   - `vig_utils.harness.events.validate` decodes a line and rejects unknown attributes, `null`, repeated keys and any string without an enum or a bounded pattern; a schema walk test fails on any free string
+- **harness: tracking items and `harness validate`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `harness validate [--root PATH] [--ref REF]` loads the tracking items of `tracking.dir` and checks them against config contract 1: unique keys and aliases, vocabulary names, milestones, areas, source roots, `depends_on` cycles, edge-only fields and the now source's references
+  - `harness check` adds the invariant "every filed edge item passes triage": an edge item names a concern and is not filed below its `triage.floor`
+  - Severities order by urgency, with `derived` between `backlog` and `next`; `triage.urgency` must keep the reserved urgencies in order
+  - Config files read YAML 1.2 booleans, so the now source's `waiting: [{key: x, on: owner}]` reads `on` as a string
 
 ### Changed
 
@@ -28,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 ### Fixed
+
+- **harness: config sources read the working tree and a git ref alike** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - An unreadable config file is a config error instead of a traceback
+  - Git reads paths literally (`--literal-pathspecs`), so pathspec magic such as `:/x` is never interpreted at a ref
+  - A symlink, as the file or a directory on its path, is refused on disk and at a git ref alike
+  - An ADR header line with an empty value (`- Scope:`) no longer ends the header
 
 ### Security
 

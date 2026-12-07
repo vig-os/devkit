@@ -9,8 +9,10 @@ Implemented invariants, run only once every config file is valid:
   glob of any ADR, whatever its status. ``paired_tests`` holds path templates,
   not globs, and is not compared.
 
-"Every filed edge item passes triage" needs the tracking items and lands with
-them in #2121 part 2.
+- every filed edge item passes triage (:func:`.tracking.triage_failures`).
+
+``harness check`` also loads the tracking items, so an invalid item fails it as
+it fails ``harness validate``.
 """
 
 from __future__ import annotations
@@ -20,9 +22,12 @@ from typing import TYPE_CHECKING
 
 from vig_utils.harness.config import OWNERSHIP_PATH, Config, ConfigError, load_config
 from vig_utils.harness.source import GitRef, WorkTree
+from vig_utils.harness.tracking import Tracking, load_tracking, triage_failures
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from vig_utils.harness.config import Source
 
 PROG = "harness check"
 
@@ -66,25 +71,46 @@ def conformance_failures(config: Config) -> list[str]:
     return [*_adr_area_failures(config), *_scope_repeat_failures(config)]
 
 
-def _fail(messages: list[str]) -> int:
+def fail(messages: list[str], prog: str = PROG) -> int:
+    """Print each message and a FAILED summary to stderr; return exit code 1."""
     for message in messages:
-        print(f"{PROG}: {message}", file=sys.stderr)
+        print(f"{prog}: {message}", file=sys.stderr)
     count = len(messages)
-    print(f"{PROG}: FAILED ({count} error{'' if count == 1 else 's'})", file=sys.stderr)
+    print(f"{prog}: FAILED ({count} error{'' if count == 1 else 's'})", file=sys.stderr)
     return 1
+
+
+def load_all(root: Path, ref: str | None, prog: str) -> tuple[Source, Config, Tracking]:
+    """Load config and items from the working tree or ``ref``; print warnings."""
+    source = GitRef(root, ref) if ref else WorkTree(root)
+    config = load_config(source)
+    tracking = load_tracking(source, config)
+    for warning in config.warnings:
+        print(f"{prog}: warning: {warning}", file=sys.stderr)
+    return source, config, tracking
+
+
+def run_validate(root: Path, ref: str | None) -> int:
+    """``harness validate``: exit 0 when config and every item are valid, else 1."""
+    prog = "harness validate"
+    try:
+        _, _, tracking = load_all(root, ref, prog)
+    except ConfigError as error:
+        return fail(error.errors, prog)
+    count = len(tracking.items)
+    print(f"{prog}: OK ({count} item{'' if count == 1 else 's'})")
+    return 0
 
 
 def run_check(root: Path, ref: str | None) -> int:
     """Exit 0 when config and invariants hold (warnings allowed), 1 otherwise."""
     try:
-        config = load_config(GitRef(root, ref) if ref else WorkTree(root))
+        _, config, tracking = load_all(root, ref, PROG)
     except ConfigError as error:
-        return _fail(error.errors)
-    for warning in config.warnings:
-        print(f"{PROG}: warning: {warning}", file=sys.stderr)
-    failures = conformance_failures(config)
+        return fail(error.errors)
+    failures = conformance_failures(config) + triage_failures(config, tracking)
     if failures:
-        return _fail(failures)
+        return fail(failures)
     print(
         f"{PROG}: OK (contract {config.contract}, harness {config.version}, "
         f"{len(config.adrs)} ADRs)"

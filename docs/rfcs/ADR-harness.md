@@ -275,7 +275,9 @@ default set). Contract 1 ships these names, and a consumer extends an axis with
   `triage.urgency` or `derived`: `add: [{name: critical, urgency: blocking}]`.
   The field is required, so the floor rule (§5) never meets a severity without
   an urgency. Added severities order by their urgency, after the defaults with
-  the same urgency.
+  the same urgency. For ordering, `derived` sits between the two urgencies it
+  resolves to, lowest first: `backlog` < `derived` < `next` < `attached` <
+  `blocking` (ruling on [#2121](https://github.com/vig-os/devkit/issues/2121)).
 - Defaults cannot be removed or renamed in contract 1. A consumer that does not
   use a name simply never uses it; removing one would change the meaning of
   items already written against it.

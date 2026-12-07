@@ -187,6 +187,13 @@ def _harness_rules(settings: dict[str, Any]) -> list[str]:
         for name in vocabulary.RESERVED_URGENCIES
         if name not in triage["urgency"]
     ]
+    reserved = [u for u in triage["urgency"] if u in vocabulary.RESERVED_URGENCIES]
+    if reserved and reserved != [
+        u for u in vocabulary.RESERVED_URGENCIES if u in triage["urgency"]
+    ]:
+        errors.append(
+            "triage.urgency must list blocking, attached, next, backlog in that order"
+        )
     if vocabulary.DERIVED in triage["urgency"]:
         errors.append(
             f"triage.urgency: {vocabulary.DERIVED!r} is reserved for severities "

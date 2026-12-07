@@ -251,10 +251,48 @@ harness check [--root PATH] [--ref REF]
   severities and methods; an added severity must name its `urgency`
   (a `triage.urgency` member or `derived`). Defaults cannot be removed or
   renamed in contract 1.
-- Invariants: every ADR `Areas` name is in `ownership.yaml: areas`, and no
-  ownership glob repeats an ADR `Scope` glob.
+- YAML booleans are only `true` and `false` (YAML 1.2): `on`, `off`, `yes` and
+  `no` are strings, so `waiting: [{key: x, on: owner}]` reads as written.
+- Every source file is read literally: git pathspec magic is not interpreted,
+  and a symlink (the file or a directory on its path) is an error.
+- Invariants: every ADR `Areas` name is in `ownership.yaml: areas`, no
+  ownership glob repeats an ADR `Scope` glob, and every filed edge item passes
+  triage: it names a `concern`, and its urgency is not below that concern's
+  `triage.floor`. `harness check` also loads the tracking items, so an item
+  `harness validate` rejects fails it too.
 - Exit codes: `0` valid (deprecation warnings go to stderr), `1` any config
   error or invariant failure (every finding is printed), `2` usage error.
+
+### `harness validate`
+
+Validates the tracking items (ADR-harness §2) against the config.
+
+```bash
+harness validate [--root PATH] [--ref REF]
+```
+
+- Every `*.yaml` directly in `tracking.dir`, except `milestones.yaml` and the
+  now source, is a list of items checked against
+  `vig_utils/harness/schemas/items.v<major>.schema.json`.
+- Keys and aliases are unique together. `kind`, `status`, `severity` and each
+  verify `method` are in the merged vocabulary; `concern` is in
+  `triage.concerns`; `milestone` is a milestone id; every area is in
+  `ownership.yaml: areas`; every `source` path lies under a
+  `refcheck.source_roots` root (whether it exists is refcheck R3's check).
+- `depends_on` and a `[[key]]` `found_in` resolve to an item, and `depends_on`
+  has no cycle. The edge fields (`severity`, `concern`, `found_in`, `repro`)
+  appear only on kinds with the `edge` role; an edge item without a `severity`
+  has the default one.
+- The now source's `focus` and `waiting` keys resolve, and `waiting.on` is
+  `owner`, `external` or an item.
+- The remaining filing rules (`found_in` and `repro` required, the repro file
+  and its marker, the per-PR cap, the surface) belong to prcheck's
+  `edge_items` rule.
+- Severities order by urgency, least urgent first: `triage.urgency` reversed,
+  with `derived` directly below `next`, and an added severity after the
+  defaults of the same urgency. `triage.urgency` must keep `blocking`,
+  `attached`, `next` and `backlog` in that order.
+- Exit codes: `0` valid, `1` any config or item error, `2` usage error.
 
 ### Harness events (`vig_utils.harness.events`)
 

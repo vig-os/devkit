@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/vig-os/devkit/dev/packages/vig-utils/src/vig_utils/harness/schemas/items.v1.schema.json",
+  "title": "One tracking item file (every *.yaml in tracking.dir but milestones.yaml and the now source), config contract 1 (ADR-harness §2)",
+  "description": "A list of items. Vocabulary names, milestones, areas, source roots, key uniqueness, references and the edge-only fields are checked by the tracking loader. Read at the contract of harness.yaml.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["key", "title", "kind", "milestone", "areas", "status", "summary", "source", "verify"],
+    "properties": {
+      "key": {"$ref": "#/$defs/key"},
+      "title": {"type": "string", "pattern": "^[^\\r\\n]+$", "$comment": "One line: it is a table cell and a heading in the views."},
+      "kind": {"$ref": "#/$defs/name"},
+      "milestone": {"$ref": "#/$defs/key"},
+      "areas": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+      "status": {"$ref": "#/$defs/name"},
+      "summary": {"type": "string", "minLength": 1},
+      "source": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/path"}},
+      "verify": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["method", "ref"],
+        "properties": {"method": {"$ref": "#/$defs/name"}, "ref": {"type": "string", "pattern": "^[^\\r\\n]+$"}}}},
+      "aliases": {"type": "array", "uniqueItems": true, "default": [], "items": {"$ref": "#/$defs/key"}},
+      "depends_on": {"type": "array", "uniqueItems": true, "default": [], "items": {"$ref": "#/$defs/key"}},
+      "severity": {"$ref": "#/$defs/name"},
+      "concern": {"$ref": "#/$defs/name"},
+      "found_in": {"type": "string", "pattern": "^(#[1-9][0-9]*|\\[\\[[a-z0-9][a-z0-9-]*\\]\\])$"},
+      "repro": {"$ref": "#/$defs/path"}
+    }
+  },
+  "$defs": {
+    "key": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"},
+    "path": {"type": "string", "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$))[^\\r\\n]+$"}
+  }
+}
