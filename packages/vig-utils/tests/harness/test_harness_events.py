@@ -527,3 +527,73 @@ def test_duplicate_and_malformed_keys_are_rejected():
 
 def test_a_non_object_line_is_rejected():
     assert "$: [] is not of type 'object'" in rejected([])
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (
+            lambda r: r.update(attributes={"pr": i(1)}),
+            "attributes: not an OTLP KeyValue list",
+        ),
+        (
+            lambda r: r["attributes"].append(
+                {"key": "steps", "value": {"kvlistValue": {"values": {"a": i(1)}}}}
+            ),
+            "steps: kvlistValue is not {values: [...]}",
+        ),
+        (
+            lambda r: r["attributes"].append(
+                {"key": "steps", "value": {"kvlistValue": {"lint": {}}}}
+            ),
+            "steps: kvlistValue is not {values: [...]}",
+        ),
+        (
+            lambda r: r["attributes"].append(
+                {"key": "rules", "value": {"arrayValue": [s("R1")]}}
+            ),
+            "rules: arrayValue is not {values: [...]}",
+        ),
+    ],
+)
+def test_an_already_decoded_or_malformed_list_is_rejected(mutate, message: str):
+    doc = line(
+        "harness.ci_local",
+        {k: v for k, v in FIXTURES["harness.ci_local"].items() if k != "steps"},
+    )
+    mutate(record_of(doc))
+    assert message in rejected(doc)
+
+
+def test_validating_a_decoded_line_again_fails():
+    decoded = events.validate(line("harness.deliver"))
+    assert "not an OTLP KeyValue list" in rejected(decoded)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_doubles_are_rejected(value: float):
+    assert f"{ATTRS}.confidence: doubleValue must be finite" in rejected(
+        changed("harness.judge", confidence=d(value))
+    )
+
+
+def test_time_stamps_fit_in_an_unsigned_64_bit_integer():
+    doc = line("harness.land")
+    record_of(doc)["timeUnixNano"] = str(2**64)
+    assert "logRecords[0].timeUnixNano: outside the unsigned 64-bit range" in rejected(
+        doc
+    )
+    record_of(doc)["timeUnixNano"] = str(2**64 - 1)
+    events.validate(doc)
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        lambda: changed("harness.land", head_sha=s(SHA + "\n")),
+        lambda: changed("harness.deliver", report=kvl({"abc\n": i(1)})),
+        lambda: line("harness.land", resource={**RESOURCE, "lane": s("lane-a\n")}),
+    ],
+)
+def test_a_trailing_newline_does_not_satisfy_a_pattern(doc):
+    rejected(doc())

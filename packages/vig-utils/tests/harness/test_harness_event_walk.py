@@ -287,3 +287,48 @@ def test_the_walk_ignores_selectors_but_not_branches():
     assert free_strings(node) == [
         "$/then/properties/b: string without enum, const or pattern"
     ]
+
+
+@pytest.mark.parametrize(
+    ("node", "finding"),
+    [
+        ({"type": "string", "pattern": "^[a-z]|x$"}, "is not anchored"),
+        ({"type": "string", "pattern": "^(a)|(b)$"}, "is not anchored"),
+        (
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "patternProperties": {"^x$": {}},
+            },
+            "unsupported keyword 'patternProperties'",
+        ),
+        (
+            {"type": "array", "maxItems": 1, "items": False, "prefixItems": [{}]},
+            "unsupported keyword 'prefixItems'",
+        ),
+        (
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "dependentSchemas": {"a": {}},
+            },
+            "unsupported keyword",
+        ),
+        ({"anyOf": [{"type": "string"}]}, "unsupported keyword 'anyOf'"),
+        (
+            {
+                "type": "object",
+                "unevaluatedProperties": False,
+                "properties": {"a": {"const": 1}},
+                "allOf": [{"if": {"properties": {"body": {}}}, "then": {}}],
+            },
+            "if names 'body', which the closed object does not declare",
+        ),
+    ],
+)
+def test_the_walk_flags_holes_outside_the_plain_keywords(node: dict, finding: str):
+    assert any(finding in message for message in free_strings(node))
+
+
+def test_an_anchored_alternation_inside_a_group_is_fine():
+    assert free_strings({"type": "string", "pattern": "^(a|b)$"}) == []
