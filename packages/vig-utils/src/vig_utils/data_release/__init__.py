@@ -51,6 +51,8 @@ from .config import (
     SIGNING_KEY_PASSWORD_ENV,
     SOURCE_ENV,
     TAG_PREFIX_ENV,
+    resolve_pubkey,
+    resolve_repo,
     resolve_source,
     resolve_tag_prefix,
 )
@@ -58,10 +60,10 @@ from .errors import ConfigError, DataReleaseError, IncompleteError
 from .hashing import _sha256_bytes, _sha256_file
 from .json_pointer import read_json_pointer, write_json_pointer
 from .minisign import sign_manifest
-from .package import ARCHIVE_SIZE_CEILING, build_package
+from .package import ARCHIVE_SIZE_CEILING, build_package, format_set_diff
 from .preflight import PreflightResult, preflight
 from .reconcile import ReconcileResult, reconcile
-from .verify import VerifyResult, verify_release
+from .verify import VerifyResult, load_manifest, verify_release
 
 __all__ = [
     "ARCHIVE_SIZE_CEILING",
@@ -83,12 +85,16 @@ __all__ = [
     "_sha256_file",
     "build_package",
     "check_tag",
+    "format_set_diff",
+    "load_manifest",
     "main",
     "next_version",
     "parse_calver",
     "preflight",
     "read_json_pointer",
     "reconcile",
+    "resolve_pubkey",
+    "resolve_repo",
     "resolve_source",
     "resolve_tag_prefix",
     "sign_manifest",

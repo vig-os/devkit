@@ -81,17 +81,25 @@ def _parse_tag(
 ) -> tuple[int, int, int] | None:
     """Return the CalVer of ``tag`` or ``None`` if it is not a data tag.
 
-    ``strict=True`` raises on a well-shaped but malformed version (used for
-    the tombstone list, where the operator typed the names); ``False``
-    silently skips (stdin may carry adjacent code tags).
+    ``strict=True`` raises on a non-canonical line (used for the
+    tombstone list, where the operator typed the names and a silent drop
+    hides a typo). ``strict=False`` silently skips (stdin may carry
+    adjacent code tags whose spelling we don't police).
     """
     tag = tag.strip()
-    if not tag or not tag.startswith(tag_prefix):
+    if not tag:
+        return None
+    if not tag.startswith(tag_prefix):
+        if strict:
+            raise DataReleaseError(
+                f"Tombstone line {tag!r} does not start with configured "
+                f"prefix {tag_prefix!r}"
+            )
         return None
     body = tag[len(tag_prefix) :]
     if not _CALVER_RE.match(body):
         if strict:
-            parse_calver(body)  # raises with the suggestion
+            parse_calver(body)  # raises with the canonical spelling suggestion
         return None
     return parse_calver(body)
 

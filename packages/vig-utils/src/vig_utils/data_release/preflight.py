@@ -20,7 +20,7 @@ from .calver import parse_calver
 from .config import (
     SIGNING_KEY_ENV,
     SIGNING_KEY_PASSWORD_ENV,
-    _resolve_pubkey,
+    resolve_pubkey,
     resolve_source,
 )
 from .errors import DataReleaseError
@@ -66,7 +66,7 @@ def _check_version_source(
 def _check_pubkey(
     pubkey: str | None, pairs: list[tuple[str, str]], reasons: list[str]
 ) -> None:
-    pubkey_path = Path(pubkey) if pubkey else _resolve_pubkey(None)
+    pubkey_path = Path(pubkey) if pubkey else resolve_pubkey(None)
     if not pubkey_path.is_file():
         pairs.append(("pubkey", "missing"))
         reasons.append(f"Public key file missing: {pubkey_path}")

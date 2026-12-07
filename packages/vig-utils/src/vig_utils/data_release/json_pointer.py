@@ -37,17 +37,36 @@ def _parse_pointer(pointer: str) -> list[str]:
     return [_unescape_pointer_segment(s) for s in pointer[1:].split("/")]
 
 
+def _parse_array_index(segment: str, where: str) -> int:
+    """RFC 6901 array index: ``0`` or ``[1-9][0-9]*``. ``-`` and ``01`` are refused."""
+    # RFC 6901 §4: array indices are non-negative integers represented
+    # without leading zeros; ``-`` (append) is only meaningful in JSON
+    # Patch, never for a read/write pointer. The data lane never appends
+    # nor renumbers, so neither spelling is accepted.
+    if segment == "-":
+        raise DataReleaseError(
+            f"{where}: RFC 6901 '-' (append) is not a valid array index here"
+        )
+    if segment != "0" and (
+        not segment or not segment[0].isdigit() or segment[0] == "0"
+    ):
+        raise DataReleaseError(
+            f"{where}: array index {segment!r} has a leading zero (RFC 6901)"
+        )
+    try:
+        return int(segment)
+    except ValueError as error:
+        raise DataReleaseError(
+            f"{where}: segment {segment!r} is not a valid array index"
+        ) from error
+
+
 def _descend_container(
     cursor: object, segment: str, path: Path, pointer: str
 ) -> object:
     """Advance one pointer segment into ``cursor`` (list or dict)."""
     if isinstance(cursor, list):
-        try:
-            index = int(segment)
-        except ValueError as error:
-            raise DataReleaseError(
-                f"{path}#{pointer}: segment {segment!r} is not a valid array index"
-            ) from error
+        index = _parse_array_index(segment, f"{path}#{pointer}")
         if not 0 <= index < len(cursor):
             raise DataReleaseError(f"{path}#{pointer}: index {index} out of range")
         return cursor[index]
@@ -58,16 +77,54 @@ def _descend_container(
     raise DataReleaseError(f"{path}#{pointer}: cannot descend into non-container")
 
 
-def read_json_pointer(path: Path, pointer: str) -> str:
-    """Read the scalar string at ``pointer`` in the JSON file at ``path``."""
-    if not path.exists():
-        raise ConfigError(f"Source file does not exist: {path}")
+def _no_duplicate_keys(
+    pairs: list[tuple[str, object]],
+) -> dict[str, object]:
+    """``object_pairs_hook`` that refuses duplicate keys at any level."""
+    out: dict[str, object] = {}
+    for key, value in pairs:
+        if key in out:
+            raise DataReleaseError(f"duplicate JSON key {key!r} is not allowed")
+        out[key] = value
+    return out
+
+
+def _decode_source_text(path: Path) -> str:
+    """Read ``path`` as UTF-8 or raise a :class:`DataReleaseError`."""
     try:
-        obj = json.loads(path.read_text(encoding="utf-8"))
+        return path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise DataReleaseError(
+            f"{path}: not valid UTF-8 ({error.reason} at byte {error.start})"
+        ) from error
+
+
+def _parse_source_json(path: Path, raw: str) -> object:
+    """Parse ``raw`` as JSON, rejecting duplicate keys and trailing garbage."""
+    decoder = json.JSONDecoder(object_pairs_hook=_no_duplicate_keys)
+    try:
+        obj, end = decoder.raw_decode(raw)
     except json.JSONDecodeError as error:
         raise DataReleaseError(
             f"{path}: not valid JSON ({error.msg} at line {error.lineno})"
         ) from error
+    except DataReleaseError as error:
+        raise DataReleaseError(f"{path}: {error}") from error
+    # Trailing non-whitespace is a sign the file was hand-edited and we
+    # would silently accept truncated content otherwise.
+    trailing = raw[end:].strip()
+    if trailing:
+        raise DataReleaseError(
+            f"{path}: trailing non-whitespace content after JSON root ({trailing[:32]!r})"
+        )
+    return obj
+
+
+def read_json_pointer(path: Path, pointer: str) -> str:
+    """Read the scalar string at ``pointer`` in the JSON file at ``path``."""
+    if not path.exists():
+        raise ConfigError(f"Source file does not exist: {path}")
+    obj = _parse_source_json(path, _decode_source_text(path))
     cursor: object = obj
     for segment in _parse_pointer(pointer):
         cursor = _descend_container(cursor, segment, path, pointer)
@@ -120,12 +177,7 @@ def _find_array_value_start(
     decoder: json.JSONDecoder,
 ) -> int:
     """Given ``text[start] == '['``, return the start offset of index segment."""
-    try:
-        target = int(segment)
-    except ValueError as error:
-        raise DataReleaseError(
-            f"JSON pointer {pointer!r}: segment {segment!r} is not an array index"
-        ) from error
+    target = _parse_array_index(segment, f"JSON pointer {pointer!r}")
     i = _skip_ws(text, start + 1)
     for _ in range(target):
         if i >= len(text) or text[i] == "]":
@@ -198,8 +250,10 @@ def write_json_pointer(path: Path, pointer: str, new_value: str) -> None:
     # Read / write the raw bytes so that CRLF, trailing newlines and other
     # whitespace survive the rewrite byte-for-byte. ``Path.read_text``
     # with the default ``newline=None`` translates ``\r\n`` to ``\n``.
-    raw_bytes = path.read_bytes()
-    raw = raw_bytes.decode("utf-8")
+    raw = _decode_source_text(path)
+    # Run the parse validator (duplicate keys, trailing garbage) before
+    # touching the file so the on-disk bytes stay unchanged on any refusal.
+    _parse_source_json(path, raw)
     start, end = _locate_scalar(raw, pointer)
     # Must be a string scalar (quoted).
     if not (raw[start] == '"' and raw[end - 1] == '"'):

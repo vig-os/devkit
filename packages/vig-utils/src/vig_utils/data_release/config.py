@@ -100,7 +100,7 @@ def resolve_tag_prefix(flag: str | None, root: Path | None = None) -> str:
     return value or DEFAULT_TAG_PREFIX
 
 
-def _resolve_pubkey(flag: str | None, root: Path | None = None) -> Path:
+def resolve_pubkey(flag: str | None, root: Path | None = None) -> Path:
     """Resolve the committed public key path.
 
     Precedence: ``--pubkey`` > ``DEVKIT_DATA_PUBKEY`` >
@@ -113,7 +113,12 @@ def _resolve_pubkey(flag: str | None, root: Path | None = None) -> Path:
     return path
 
 
-def _resolve_repo(flag: str | None) -> str:
+# Legacy underscored alias retained so pre-#1754 consumers that reached into
+# the private name keep working; the preferred spelling is ``resolve_pubkey``.
+_resolve_pubkey = resolve_pubkey
+
+
+def resolve_repo(flag: str | None) -> str:
     """Resolve ``owner/name`` from ``--repo`` > ``GITHUB_REPOSITORY`` > git remote."""
     if flag:
         return flag
@@ -142,3 +147,7 @@ def _resolve_repo(flag: str | None) -> str:
             f"Could not parse owner/name from git remote {url!r}: pass --repo"
         )
     return match.group(1)
+
+
+# Legacy underscored alias retained for symmetry with ``resolve_pubkey``.
+_resolve_repo = resolve_repo

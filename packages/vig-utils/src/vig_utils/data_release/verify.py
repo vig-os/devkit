@@ -26,7 +26,7 @@ from pathlib import Path
 from .errors import DataReleaseError, IncompleteError
 from .hashing import _sha256_bytes, _sha256_file, _sha256_stream
 from .minisign import _parse_trusted_comment, _verify_signature
-from .package import _format_set_diff
+from .package import format_set_diff
 
 
 @dataclass(frozen=True)
@@ -51,18 +51,32 @@ class VerifyResult:
         return self.status == "ok"
 
 
-def _load_manifest(path: Path) -> tuple[dict[str, object], bytes]:
-    """Load ``MANIFEST.json`` and return ``(parsed, raw_bytes)``."""
+def load_manifest(path: Path) -> tuple[dict[str, object], bytes]:
+    """Load ``MANIFEST.json`` and return ``(parsed, raw_bytes)``.
+
+    Exposed as a package-public helper (no leading underscore) so
+    ``reconcile`` and ``github`` do not need to reach across a private
+    boundary.
+    """
     if not path.is_file():
         raise DataReleaseError(f"Manifest file not found: {path}")
     raw = path.read_bytes()
     try:
         parsed = json.loads(raw.decode("utf-8"))
+    except UnicodeDecodeError as error:
+        raise DataReleaseError(
+            f"{path}: not valid UTF-8 ({error.reason} at byte {error.start})"
+        ) from error
     except json.JSONDecodeError as error:
         raise DataReleaseError(f"{path}: not valid JSON ({error.msg})") from error
     if not isinstance(parsed, dict):
         raise DataReleaseError(f"{path}: top-level value must be an object")
     return parsed, raw
+
+
+# Legacy underscored alias retained for callers that reached into the
+# private name; prefer ``load_manifest``.
+_load_manifest = load_manifest
 
 
 def _check_identity(
@@ -172,7 +186,7 @@ def _check_archive_members(
             f"Archive members tampered: {', '.join(sorted(tampered))}"
         )
     if missing or (seen - expected):
-        raise DataReleaseError(_format_set_diff(seen, expected))
+        raise DataReleaseError(format_set_diff(seen, expected))
     return tuple(sorted(expected))
 
 

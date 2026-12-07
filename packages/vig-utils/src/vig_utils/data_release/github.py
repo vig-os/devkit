@@ -20,7 +20,7 @@ import urllib.request
 from typing import TYPE_CHECKING
 
 from .errors import ConfigError, DataReleaseError
-from .verify import VerifyResult, _load_manifest, verify_release
+from .verify import VerifyResult, load_manifest, verify_release
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -131,7 +131,7 @@ def verify_tag_via_download(
     sig_path = workdir / "MANIFEST.json.minisig"
     _download(manifest_url, manifest_path)
     _download(sig_url, sig_path)
-    manifest, _ = _load_manifest(manifest_path)
+    manifest, _ = load_manifest(manifest_path)
     _download_archives(repo, tag, manifest, workdir)
     return verify_release(
         manifest_path=manifest_path,

@@ -17,10 +17,11 @@ from pathlib import Path
 
 from . import github as _github
 from .calver import parse_calver
-from .config import _resolve_pubkey, resolve_source, resolve_tag_prefix
+from .config import resolve_pubkey, resolve_source, resolve_tag_prefix
 from .errors import ConfigError, DataReleaseError
 from .hashing import _sha256_file
 from .json_pointer import read_json_pointer
+from .verify import load_manifest
 
 
 @dataclass(frozen=True)
@@ -31,7 +32,7 @@ class ReconcileResult:
     warnings: tuple[str, ...] = ()
 
 
-def _render_reconcile_report(result: ReconcileResult) -> str:
+def render_reconcile_report(result: ReconcileResult) -> str:
     """Format the ``--report`` body consumed by the tracking issue."""
     lines = [
         f"# Data-release reconcile report for `{result.tag}`",
@@ -134,9 +135,7 @@ def _load_manifest_fingerprints(
             manifest_digests,
             f"Could not download MANIFEST.json: {error}",
         )
-    from .verify import _load_manifest
-
-    manifest, _raw = _load_manifest(workdir / "MANIFEST.json")
+    manifest, _raw = load_manifest(workdir / "MANIFEST.json")
     archives = manifest.get("archives", [])
     if isinstance(archives, list):
         for entry in archives:
@@ -190,20 +189,28 @@ def reconcile(
     source: str | None = None,
     tag_prefix: str | None = None,
     pubkey: str | None = None,
+    tag: str | None = None,
 ) -> ReconcileResult:
-    """Check the ADR §4 invariant for the version claimed on the default branch."""
-    path, pointer = resolve_source(source)
-    version = read_json_pointer(path, pointer)
-    parse_calver(version)
-    prefix = resolve_tag_prefix(tag_prefix)
-    tag = f"{prefix}{version}"
+    """Check the ADR §4 invariant for a given tag or the default branch.
+
+    With ``tag`` set, that exact tag is checked. The ``landed`` job uses
+    this to verify the tag it just pushed without racing the default
+    branch update. Without ``tag``, the version source on the default
+    branch is read.
+    """
+    if tag is None:
+        path, pointer = resolve_source(source)
+        version = read_json_pointer(path, pointer)
+        parse_calver(version)
+        prefix = resolve_tag_prefix(tag_prefix)
+        tag = f"{prefix}{version}"
     try:
         release = _fetch_release(repo, tag)
     except _github._GhNotFoundError:
         reason = f"Release {tag!r} not found on {repo} (HTTP 404)"
         return ReconcileResult(status="violated", tag=tag, reasons=(reason,))
 
-    pubkey_path = Path(pubkey) if pubkey else _resolve_pubkey(None)
+    pubkey_path = Path(pubkey) if pubkey else resolve_pubkey(None)
     workdir = Path(tempfile.mkdtemp(prefix="data-release-reconcile-"))
     try:
         reasons, warnings = _reconcile_bundle(repo, tag, release, pubkey_path, workdir)
@@ -218,3 +225,7 @@ def reconcile(
             warnings=tuple(warnings),
         )
     return ReconcileResult(status="ok", tag=tag, warnings=tuple(warnings))
+
+
+# Legacy underscored alias retained; prefer ``render_reconcile_report``.
+_render_reconcile_report = render_reconcile_report

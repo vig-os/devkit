@@ -196,8 +196,13 @@ def _read_archive_members(archive_path: Path) -> list[str]:
     return names
 
 
-def _format_set_diff(archive_members: set[str], manifest_keys: set[str]) -> str:
-    """Return a ``+/-`` listing that names both diff directions."""
+def format_set_diff(archive_members: set[str], manifest_keys: set[str]) -> str:
+    """Return a ``+/-`` listing that names both diff directions.
+
+    Package-public helper so verify can print the same diff without
+    reaching into a private attribute (``_format_set_diff`` kept below
+    as a legacy alias).
+    """
     missing = sorted(manifest_keys - archive_members)
     extra = sorted(archive_members - manifest_keys)
     lines = ["Archive members and manifest keys disagree:"]
@@ -208,6 +213,10 @@ def _format_set_diff(archive_members: set[str], manifest_keys: set[str]) -> str:
         lines.append("  in archive but not in manifest:")
         lines.extend(f"    + {name}" for name in extra)
     return "\n".join(lines)
+
+
+# Legacy underscored alias for the pre-fix-round-1 name.
+_format_set_diff = format_set_diff
 
 
 def _collect_payload_files(payload: Path, min_files: int) -> list[tuple[str, Path]]:
@@ -252,7 +261,7 @@ def _write_and_gate_archive(
     archive_members = set(_read_archive_members(archive_path))
     manifest_keys = set(files)
     if archive_members != manifest_keys:
-        raise DataReleaseError(_format_set_diff(archive_members, manifest_keys))
+        raise DataReleaseError(format_set_diff(archive_members, manifest_keys))
     return arch_sha, arch_size
 
 

@@ -19,7 +19,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .config import _resolve_pubkey
+from .config import resolve_pubkey
 from .errors import ConfigError, DataReleaseError
 from .hashing import _sha256_bytes
 
@@ -191,7 +191,7 @@ def sign_manifest(
         f"repo={identity['repo']} tag={identity['tag']} "
         f"version={identity['version']} manifest_sha256={identity['manifest_sha256']}"
     )
-    pubkey_path = _resolve_pubkey(pubkey)
+    pubkey_path = resolve_pubkey(pubkey)
     if not pubkey_path.is_file():
         raise ConfigError(f"Public key file not found: {pubkey_path}")
 

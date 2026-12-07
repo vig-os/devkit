@@ -14,7 +14,6 @@ import argparse
 import json
 import re
 import shutil
-import subprocess  # noqa: F401 -- retained for symmetry with legacy module
 import sys
 import tempfile
 from datetime import UTC, datetime
@@ -29,8 +28,8 @@ from .config import (
     SIGNING_KEY_PASSWORD_ENV,
     SOURCE_ENV,
     TAG_PREFIX_ENV,
-    _resolve_pubkey,
-    _resolve_repo,
+    resolve_pubkey,
+    resolve_repo,
     resolve_source,
     resolve_tag_prefix,
 )
@@ -41,14 +40,17 @@ from .json_pointer import read_json_pointer, write_json_pointer
 from .minisign import sign_manifest
 from .package import build_package
 from .preflight import preflight
-from .reconcile import ReconcileResult, _render_reconcile_report, reconcile
+from .reconcile import ReconcileResult, reconcile, render_reconcile_report
 from .verify import VerifyResult, verify_release
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-_TAG_RE = re.compile(r"\Adata-\d{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)\Z")
+# Shape-only tag regex (``<prefix><YYYY>.<M>.<MICRO>``). Prefix-independent so
+# ``verify <tag>`` and the resolver work with any configured prefix; strict
+# CalVer validation happens in :func:`_check_verify_target_prefix`.
+_TAG_SHAPE_RE = re.compile(r"\A[^/\s]+-\d{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)\Z")
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -93,6 +95,17 @@ def _add_tag_prefix(sp: argparse.ArgumentParser) -> None:
         "--tag-prefix",
         default=None,
         help=f"Data tag prefix (overrides ${TAG_PREFIX_ENV}; default 'data-')",
+    )
+
+
+def _add_pubkey(sp: argparse.ArgumentParser) -> None:
+    sp.add_argument(
+        "--pubkey",
+        default=None,
+        help=(
+            f"Public key to verify against (overrides ${PUBKEY_ENV}; "
+            f"default: {DEFAULT_PUBKEY_PATH})"
+        ),
     )
 
 
@@ -209,18 +222,12 @@ def _add_verify_parser(subparsers: argparse._SubParsersAction) -> None:
         "target",
         help=(
             "A directory holding the built assets, a path to an archive "
-            "(assets looked up beside it), or a data tag (e.g. "
-            "'data-2026.12.0') to resolve via GitHub"
+            "(the archive is compared to the manifest in its sibling), or "
+            "a data tag (e.g. 'data-2026.12.0') to resolve via GitHub"
         ),
     )
-    p.add_argument(
-        "--pubkey",
-        default=None,
-        help=(
-            "Public key to verify against (overrides "
-            f"${PUBKEY_ENV}; default: {DEFAULT_PUBKEY_PATH})"
-        ),
-    )
+    _add_pubkey(p)
+    _add_tag_prefix(p)
     p.add_argument(
         "--repo",
         default=None,
@@ -255,7 +262,7 @@ def _add_verify_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _add_reconcile_parser(subparsers: argparse._SubParsersAction) -> None:
-    """``data-release reconcile [--report FILE] [--repo R]``."""
+    """``data-release reconcile [--report FILE] [--tag TAG] [--repo R]``."""
     p = subparsers.add_parser(
         "reconcile",
         help=(
@@ -268,25 +275,16 @@ def _add_reconcile_parser(subparsers: argparse._SubParsersAction) -> None:
         default=None,
         help="owner/name (default: resolved from $GITHUB_REPOSITORY or git remote)",
     )
+    _add_source(p)
+    _add_tag_prefix(p)
+    _add_pubkey(p)
     p.add_argument(
-        "--source",
+        "--tag",
         default=None,
         help=(
-            "'<repo-relative path>#<RFC 6901 JSON pointer>' (overrides "
-            f"${SOURCE_ENV} and .vig-os)"
-        ),
-    )
-    p.add_argument(
-        "--tag-prefix",
-        default=None,
-        help=f"Data tag prefix (overrides ${TAG_PREFIX_ENV}; default 'data-')",
-    )
-    p.add_argument(
-        "--pubkey",
-        default=None,
-        help=(
-            "Public key to verify against (overrides "
-            f"${PUBKEY_ENV}; default: {DEFAULT_PUBKEY_PATH})"
+            "Check this exact tag instead of the version claimed on the "
+            "default branch (used by the ``landed`` workflow job right "
+            "after publish, where the file on main has not yet caught up)"
         ),
     )
     p.add_argument(
@@ -493,13 +491,16 @@ def _cmd_sign(args: argparse.Namespace) -> int:
 
 
 def _resolve_verify_target(
-    target: str, workdir: Path
-) -> tuple[Path, Path, Path, str | None]:
+    target: str, *, tag_prefix: str
+) -> tuple[Path | None, Path | None, Path | None, str | None]:
     """Turn ``target`` into ``(manifest, sig, archive_dir, expected_tag)``.
 
     A directory holds every asset; an archive path pairs with its
-    sibling ``MANIFEST.json`` / ``.minisig``; a ``data-…`` tag triggers
-    a download into ``workdir``.
+    sibling ``MANIFEST.json`` / ``.minisig``; a ``<prefix>…`` tag asks
+    the caller (``_verify_tag_target``) to download the bundle. Any
+    tag whose shape matches ``<prefix>YYYY.M.MICRO`` is accepted so
+    repos that reconfigured ``DEVKIT_DATA_TAG_PREFIX`` do not break.
+    The old hard-coded ``data-`` regex was cli.py C1.
     """
     path = Path(target)
     if path.is_dir():
@@ -517,10 +518,10 @@ def _resolve_verify_target(
             parent,
             None,
         )
-    if _TAG_RE.match(target):
-        return (Path(), Path(), workdir, target)
+    if target.startswith(tag_prefix) and _TAG_SHAPE_RE.match(target):
+        return (None, None, None, target)
     raise ConfigError(
-        f"verify target not found and is not a 'data-YYYY.M.MICRO' tag: {target}"
+        f"verify target not found and is not a '{tag_prefix}YYYY.M.MICRO' tag: {target}"
     )
 
 
@@ -559,7 +560,7 @@ def _verify_tag_target(
             f"--offline forbids a tag target ({expected_tag}); point "
             "verify at a directory or archive instead"
         )
-    repo = _resolve_repo(args.repo)
+    repo = resolve_repo(args.repo)
     workdir = Path(tempfile.mkdtemp(prefix="data-release-verify-"))
     try:
         return verify_tag_via_download(
@@ -569,14 +570,45 @@ def _verify_tag_target(
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+def _check_verify_flags(args: argparse.Namespace, is_tag_target: bool) -> None:
+    """Refuse incompatible ``verify`` flag combinations with exit 2.
+
+    Before the fix, ``verify <tag>`` silently swallowed ``--extracted`` /
+    ``--partial`` (there is no local tree yet), and ``--partial`` without
+    ``--extracted`` fell through to the archive walker which never emits
+    the ``incomplete`` status. Both are now usage errors.
+    """
+    if is_tag_target and args.extracted is not None:
+        raise ConfigError(
+            "--extracted is only meaningful for a directory or archive "
+            "target, not a tag target; download the bundle first"
+        )
+    if is_tag_target and args.partial:
+        raise ConfigError("--partial is only meaningful for an --extracted tree")
+    if args.partial and args.extracted is None:
+        raise ConfigError(
+            "--partial requires --extracted; a '--partial' result is "
+            "only emitted when hashing an on-disk tree"
+        )
+    if args.extracted is not None:
+        extracted = Path(args.extracted)
+        if not extracted.is_dir():
+            raise ConfigError(f"--extracted directory does not exist: {extracted}")
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
+    tag_prefix = resolve_tag_prefix(args.tag_prefix)
     manifest_path, sig_path, archive_dir, expected_tag = _resolve_verify_target(
-        args.target, Path(args.target).parent or Path.cwd()
+        args.target, tag_prefix=tag_prefix
     )
-    pubkey_path = Path(args.pubkey) if args.pubkey else _resolve_pubkey(None)
+    _check_verify_flags(args, is_tag_target=expected_tag is not None)
+    pubkey_path = Path(args.pubkey) if args.pubkey else resolve_pubkey(None)
     if expected_tag is not None:
         result = _verify_tag_target(expected_tag, pubkey_path, args)
     else:
+        assert manifest_path is not None  # for type narrowing
+        assert sig_path is not None
+        assert archive_dir is not None
         result = verify_release(
             manifest_path=manifest_path,
             sig_path=sig_path,
@@ -597,27 +629,30 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 def _write_reconcile_report(path_str: str | None, result: ReconcileResult) -> None:
     if path_str:
-        Path(path_str).write_text(_render_reconcile_report(result), encoding="utf-8")
+        Path(path_str).write_text(render_reconcile_report(result), encoding="utf-8")
 
 
 def _cmd_reconcile(args: argparse.Namespace) -> int:
-    repo = _resolve_repo(args.repo)
+    repo = resolve_repo(args.repo)
     try:
         result = reconcile(
             repo=repo,
             source=args.source,
             tag_prefix=args.tag_prefix,
             pubkey=args.pubkey,
+            tag=args.tag,
         )
     except DataReleaseError as error:
-        _write_reconcile_report(
-            args.report,
-            ReconcileResult(
-                status="undetermined",
-                tag="<unknown>",
-                reasons=(str(error),),
-            ),
+        placeholder = ReconcileResult(
+            status="undetermined",
+            tag=args.tag or "<unknown>",
+            reasons=(str(error),),
         )
+        _write_reconcile_report(args.report, placeholder)
+        # Always emit the machine ``status=`` line even in the exception
+        # path so a downstream workflow step can read it without special-
+        # casing "the job crashed" (fix-round-1 F7).
+        _emit_kv([("status", placeholder.status), ("tag", placeholder.tag)])
         raise
     _write_reconcile_report(args.report, result)
     for warning in result.warnings:
