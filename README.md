@@ -154,7 +154,7 @@ Available recipes:
     clean-test-containers                      # Clean up lingering test containers
 
     [data-release]
-    data-bump                                  # write` would reject the result as a bad CalVer.
+    data-bump                                  # Bump DEVKIT_DATA_VERSION_SOURCE to the next CalVer data version.
     data-release-status                        # Reconcile the lane: version claimed on the default branch is published, complete and verified.
 
     [docs]
