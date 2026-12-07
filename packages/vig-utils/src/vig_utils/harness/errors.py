@@ -1,4 +1,4 @@
-"""The error types of the harness: config and events."""
+"""The error types of the harness: config, events and the fast judge."""
 
 from __future__ import annotations
 
@@ -24,4 +24,12 @@ class EventError(HarnessError):
 
     Every message starts with the JSON path of the offending value, in the
     decoded form of :func:`vig_utils.harness.events.decode`.
+    """
+
+
+class JudgeError(HarnessError):
+    """A ``harness judge`` call refused for its input; ``errors`` lists every reason.
+
+    An unknown type, or an input that is missing, unknown, repeated, unreadable
+    or over its ``max_chars``. The CLI exits 2.
     """

@@ -288,7 +288,7 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[written:]
 
 
-def _open_directory(directory: Path) -> int:
+def open_directory(directory: Path) -> int:
     """Open ``.harness/`` without following a symlink; create it when missing."""
     directory.mkdir(exist_ok=True)
     if stat.S_ISLNK(os.lstat(directory).st_mode):
@@ -332,7 +332,7 @@ def _write_record(fd: int, line: bytes) -> None:
 def append(root: Path | str, line: bytes) -> None:
     """Append one line to the sink under the directory lock; raise OSError on failure."""
     directory = Path(root) / SINK_DIR
-    dir_fd = _open_directory(directory)
+    dir_fd = open_directory(directory)
     try:
         fcntl.flock(dir_fd, fcntl.LOCK_EX)
         fd = _open_sink(dir_fd)

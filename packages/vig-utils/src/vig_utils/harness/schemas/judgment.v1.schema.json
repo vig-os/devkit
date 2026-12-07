@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/vig-os/devkit/dev/packages/vig-utils/src/vig_utils/harness/schemas/judgment.v1.schema.json",
+  "title": "One fast-judge judgment type, vig_utils/harness/judgments/<type>.json (ADR-harness §4)",
+  "description": "The meta-schema of the built-in judgment types. vig_utils.harness.judge adds the rules a schema cannot state: labels or derive (never both), two labels for yes_no, stakes that name labels, and a prompt whose ${placeholders} are exactly the inputs plus ${labels}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "use_case", "kind", "inputs", "prompt", "owner_only"],
+  "properties": {
+    "type": {"type": "string", "maxLength": 64, "pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)*$"},
+    "use_case": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$", "$comment": "The stable tag passed to the provider (s1_decide's use_case), so provider accuracy compares across scenario evals."},
+    "kind": {"enum": ["yes_no", "choice", "score"]},
+    "inputs": {"type": "object", "minProperties": 1, "propertyNames": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
+      "additionalProperties": {"type": "integer", "minimum": 1}, "$comment": "input name -> max_chars; a longer input is refused, never truncated."},
+    "labels": {"type": "object", "minProperties": 2, "propertyNames": {"$ref": "#/$defs/label"},
+      "additionalProperties": {"type": "string", "minLength": 1}, "$comment": "label -> meaning, lowest first for score; for yes_no the first label is the yes answer."},
+    "derive": {"enum": ["triage"], "$comment": "triage: the labels are <concern>/<urgency> for every triage.concerns x triage.urgency pair, and high_stakes is every label whose concern has a triage.floor."},
+    "prompt": {"type": "string", "minLength": 1, "$comment": "A string.Template: ${<input>} for each input and ${labels} for the label list."},
+    "high_stakes": {"oneOf": [{"enum": ["always", "never"]}, {"$ref": "#/$defs/label_list"}]},
+    "owner_only": {"oneOf": [{"const": "never"}, {"$ref": "#/$defs/label_list"}]},
+    "min_confidence": {"type": "number", "minimum": 0, "maximum": 1}
+  },
+  "$defs": {
+    "label": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"},
+    "label_list": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/label"}}
+  }
+}

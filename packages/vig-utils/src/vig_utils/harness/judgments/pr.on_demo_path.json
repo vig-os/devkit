@@ -1,0 +1,16 @@
+{
+  "type": "pr.on_demo_path",
+  "use_case": "pr-on-demo-path",
+  "kind": "yes_no",
+  "inputs": {
+    "pr": 4000,
+    "demo_path": 2000
+  },
+  "labels": {
+    "on_path": "the change touches what the demo path exercises",
+    "off_path": "the change does not touch what the demo path exercises"
+  },
+  "prompt": "Does this pull request change anything the demo path exercises?\n\nPull request:\n${pr}\n\nDemo path:\n${demo_path}\n\nAnswer with exactly one label from this list, and nothing else:\n${labels}\n",
+  "high_stakes": "never",
+  "owner_only": "never"
+}
