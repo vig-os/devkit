@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Issue-workflow agent skills and the worktree pipeline retire in devkit 2.0.0** ([#2131](https://github.com/vig-os/devkit/issues/2131))
   - Replaced by the opt-in `harness` feature ([ADR](https://github.com/vig-os/devkit/blob/main/docs/rfcs/ADR-harness.md#6-skills-and-retirement-2123)); there is no legacy flag.
-  - Retiring: the 33 `.claude/skills` (`issue_*`, `pr_*`, `worktree_*`, `inception_*`, `code_*`, `ci_*`, `design_*`, `git_commit`, `solve-and-pr`, and the rule skills `branch-naming`, `tdd` and `subagent-delegation`), and the worktree pipeline: `just worktree-start` and every recipe in `.devcontainer/justfile.worktree`, `.claude/agent-models.toml` and `.claude/worktrees.json`.
+  - Retiring: the 33 `.claude/skills` (`issue_*`, `pr_*`, `worktree_*`, `inception_*`, `code_*`, `ci_*`, `design_*`, `git_commit`, `solve-and-pr`, and the rule skills `branch-naming`, `tdd` and `subagent-delegation`), and the worktree pipeline: `just worktree-start` and every recipe in `.devcontainer/justfile.worktree`, `.claude/agent-models.toml`, `.claude/worktrees.json`, and the managed root `justfile`'s `import? '.devcontainer/justfile.worktree'` line.
   - To keep them, pin the last 1.x devkit. Scheduled upgrades from this release on never cross into 2.0.0 on their own.
 
 ### Removed

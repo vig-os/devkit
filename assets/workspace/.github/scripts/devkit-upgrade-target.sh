@@ -23,7 +23,8 @@
 set -euo pipefail
 
 SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
-FINAL_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
+# Selectable releases: canonical SemVer finals, no leading zeros.
+FINAL_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 
 log() { printf '%s\n' "$*" >&2; }
 
@@ -78,7 +79,8 @@ newest_final() {
   tags="$(jq -r 'flatten | .[]
       | select((.draft | not) and (.prerelease | not))
       | .tag_name | ltrimstr("v")')" || die "Could not read the devkit release list."
-  printf '%s\n' "$tags" | grep -E "$FINAL_RE" \
+  # No final at all is a valid answer (an empty line), not a failure.
+  printf '%s\n' "$tags" | { grep -E "$FINAL_RE" || true; } \
     | awk -F. -v m="$major" 'm == "" || $1 + 0 == m + 0' \
     | sort -t. -k1,1n -k2,2n -k3,3n | tail -n1
 }
