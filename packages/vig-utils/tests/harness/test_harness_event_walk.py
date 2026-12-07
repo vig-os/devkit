@@ -181,11 +181,25 @@ def _without(path: tuple) -> dict:
     return mutated
 
 
+def _node(path: tuple) -> dict:
+    node = EVENTS
+    for key in path:
+        node = node[key]
+    return node
+
+
+def _guards_a_string(path: tuple) -> bool:
+    """A constraint on a node typed as non-string (an integer const) guards no text."""
+    types = _types(_node(path[:-1]))
+    return not types or "string" in types
+
+
 EVENTS = schema("events", 1)
 CONSTRAINTS = [
     location
     for keyword in ("pattern", "enum", "const")
     for location in _locations(EVENTS, keyword)
+    if _guards_a_string(location)
 ]
 
 

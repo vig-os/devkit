@@ -23,6 +23,9 @@ A ``doubleValue`` must be finite, and ``timeUnixNano`` and
 ``observedTimeUnixNano`` must fit in an unsigned 64-bit integer. Anything else
 is left as written, for the schema to reject.
 
+A JSON Schema ``integer`` is an int, never a float: ``severityNumber`` is
+written as a JSON number, and ``9.0`` would otherwise pass for ``9``.
+
 Every schema ``pattern`` must match the whole string, as ECMA-262's ``$`` does;
 Python's ``re.search`` would also let ``$`` match before a trailing newline. The module does no
 I/O; the emitter and the Collector round-trip build on it.
@@ -54,7 +57,16 @@ def _whole_match(validator: Any, pattern: str, instance: Any, _schema: Any):
         yield ValidationError(f"{instance!r} does not match {pattern!r}")
 
 
-_Validator = validators.extend(Draft202012Validator, {"pattern": _whole_match})
+def _strict_integer(_checker: Any, instance: Any) -> bool:
+    """An int, never a float: JSON Schema's ``integer`` would also take ``9.0``."""
+    return isinstance(instance, int) and not isinstance(instance, bool)
+
+
+_Validator = validators.extend(
+    Draft202012Validator,
+    {"pattern": _whole_match},
+    type_checker=Draft202012Validator.TYPE_CHECKER.redefine("integer", _strict_integer),
+)
 
 
 @cache
