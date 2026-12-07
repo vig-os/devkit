@@ -23,6 +23,20 @@ on:  # yamllint disable-line rule:truthy
         description: "Data tag to mirror (e.g. data-2026.12.0)"
         required: true
         type: string
+    # fix-round-2 B4: named optional secrets so the caller forwards
+    # tokens explicitly instead of relying on ``secrets: inherit``. Each
+    # recipe in docs/DATA_RELEASE.md uses one of these; a consumer may
+    # add more by extending this list in their own fork of the seam.
+    secrets:
+      HF_TOKEN:
+        description: "Hugging Face write token (for the HF recipe)"
+        required: false
+      OCI_PASSWORD:
+        description: "OCI registry password (for the ORAS recipe)"
+        required: false
+      ZENODO_TOKEN:
+        description: "Zenodo access token (for the Zenodo recipe)"
+        required: false
   workflow_dispatch:
     inputs:
       tag:

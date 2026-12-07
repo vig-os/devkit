@@ -484,6 +484,11 @@ publish a container that re-packages the archive — the mirror card should name
 the same bytes the GitHub Release serves, and a container is a second artefact
 nothing cross-checks.
 
+The job gate uses `vars.MIRROR_HF` (the `secrets` context is unavailable in
+`if:`; actionlint rejects it); token presence is checked inside the step
+with a shell test so a missing token fails loudly instead of silently
+skipping (the nucl-parquet #283 failure mode).
+
 ```yaml
 jobs:
   mirror-hf:
@@ -491,10 +496,13 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Fail fast on missing token
-        if: ${{ !secrets.HF_TOKEN }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          echo "::error::MIRROR_HF is enabled but HF_TOKEN is not set"
-          exit 1
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::MIRROR_HF is enabled but HF_TOKEN is not set"
+            exit 1
+          fi
 
       - uses: actions/checkout@v5
       - run: pip install "huggingface_hub>=0.25"
@@ -518,7 +526,8 @@ jobs:
 ### OCI (ORAS)
 
 Push the archive, manifest and signature as an OCI artefact. Any
-credentials-aware OCI registry works.
+credentials-aware OCI registry works. The job gate uses `vars.MIRROR_OCI`;
+token presence is a shell test inside the step.
 
 ```yaml
 jobs:
@@ -527,10 +536,13 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Fail fast on missing credentials
-        if: ${{ !secrets.OCI_PASSWORD }}
+        env:
+          OCI_PASSWORD: ${{ secrets.OCI_PASSWORD }}
         run: |
-          echo "::error::MIRROR_OCI is enabled but OCI_PASSWORD is not set"
-          exit 1
+          if [ -z "$OCI_PASSWORD" ]; then
+            echo "::error::MIRROR_OCI is enabled but OCI_PASSWORD is not set"
+            exit 1
+          fi
 
       - uses: actions/checkout@v5
       - uses: oras-project/setup-oras@v1
@@ -549,15 +561,18 @@ jobs:
           curl -sSLO "${BASE}/"*.tar.zst
           echo "${OCI_PASSWORD}" | oras login "${OCI_REGISTRY}" \
             --username "${OCI_USER}" --password-stdin
+          # ``./*.tar.zst`` avoids SC2035: a file name that starts with
+          # ``-`` would otherwise be interpreted as an oras flag.
           oras push "${OCI_REGISTRY}/<org>/<dataset>:${TAG}" \
-            *.tar.zst MANIFEST.json MANIFEST.json.minisig
+            ./*.tar.zst MANIFEST.json MANIFEST.json.minisig
 ```
 
 ### Zenodo
 
 Zenodo archives the **source tree** through its GitHub integration, not
 release assets. To publish the archive itself as a Zenodo record, use its REST
-API with a `ZENODO_TOKEN`:
+API with a `ZENODO_TOKEN`. The job gate uses `vars.MIRROR_ZENODO`; the token
+presence check is a shell test inside the step.
 
 ```yaml
 jobs:
@@ -566,10 +581,13 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Fail fast on missing token
-        if: ${{ !secrets.ZENODO_TOKEN }}
+        env:
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
         run: |
-          echo "::error::MIRROR_ZENODO is enabled but ZENODO_TOKEN is not set"
-          exit 1
+          if [ -z "$ZENODO_TOKEN" ]; then
+            echo "::error::MIRROR_ZENODO is enabled but ZENODO_TOKEN is not set"
+            exit 1
+          fi
 
       # Upload the archive and manifest via the Zenodo API. See
       # https://developers.zenodo.org/ for the deposition workflow.

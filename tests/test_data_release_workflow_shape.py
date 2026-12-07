@@ -82,9 +82,22 @@ def test_data_release_concurrency_group_is_distinct() -> None:
 
 
 def test_data_release_job_order_preflight_before_verify_before_package() -> None:
-    """Dependency chain: preflight -> resolve -> verify -> package -> publish -> landed."""
+    """Dependency chain: preflight -> resolve -> verify -> package -> sign -> publish -> landed.
+
+    fix-round-2 B2 inserted ``sign`` between ``package`` and ``publish`` so
+    the signing-secret job (environment-scoped) is separate from the pack
+    job (no secrets).
+    """
     js = jobs(_doc(DATA_RELEASE))
-    for name in ("preflight", "resolve", "verify", "package", "publish", "landed"):
+    for name in (
+        "preflight",
+        "resolve",
+        "verify",
+        "package",
+        "sign",
+        "publish",
+        "landed",
+    ):
         assert name in js, f"missing job: {name}"
     assert "preflight" in needs_of(js["resolve"])
     assert "resolve" in needs_of(js["verify"])
@@ -92,7 +105,8 @@ def test_data_release_job_order_preflight_before_verify_before_package() -> None
     assert "verify" in needs_of(js["package"]), (
         "no bytes may be published that CI has not passed (ADR §4 step 3-4)"
     )
-    assert "package" in needs_of(js["publish"])
+    assert "package" in needs_of(js["sign"])
+    assert "sign" in needs_of(js["publish"])
     assert "publish" in needs_of(js["landed"])
 
 
@@ -144,8 +158,13 @@ def test_publish_pushes_tag_with_release_app_token() -> None:
 
 
 def test_package_signs_with_shred_trap() -> None:
-    """Signing key lives in RUNNER_TEMP under umask 077 with a shred trap (ADR §3)."""
-    text = run_text_of_job(_doc(DATA_RELEASE)["jobs"]["package"])
+    """Signing key lives in RUNNER_TEMP under umask 077 with a shred trap (ADR §3).
+
+    fix-round-2 B2 moved the signing step into its own ``sign`` job so
+    the environment-scoped secret stays off the pack runner; the shred
+    trap and umask invariants moved with it.
+    """
+    text = run_text_of_job(_doc(DATA_RELEASE)["jobs"]["sign"])
     assert "umask 077" in text
     assert "RUNNER_TEMP" in text or "runner.temp" in text.lower()
     assert "shred" in text, "signing key material must be shredded on exit"
@@ -404,25 +423,39 @@ def test_tag_existence_probe_classifies_by_http_404() -> None:
     )
 
 
-def test_draft_release_lookup_uses_gh_release_view_404() -> None:
-    """Draft adoption uses ``gh release view`` with 404-specific handling.
+def test_draft_release_lookup_uses_paginated_releases_listing() -> None:
+    """Draft adoption lists ``/releases`` with ``gh api --paginate`` and
+    filters by ``tag_name``, not ``releases/tags/<tag>`` (fix-round-2 B3).
 
-    ``gh release list --limit 200`` misses a draft past page 1 and swallows
-    API errors via ``|| true``, minting a second draft (F W9).
+    ``/releases/tags/<tag>`` ONLY returns published releases — a draft
+    has no git tag ref yet. A pre-fix lookup against that endpoint 404s
+    for a leftover draft and the create step below mints a duplicate.
+    ``gh release list --limit N`` also misses drafts past page N (the
+    older regression F W9). The listed-with-paginate approach is
+    tolerant to both.
     """
     publish = _doc(DATA_RELEASE)["jobs"]["publish"]
     draft_step = next(
         s for s in publish["steps"] if "draft" in str(s.get("name", "")).lower()
     )
-    run = str(draft_step.get("run", ""))
-    assert "gh release view" in run, (
-        "draft adoption must use `gh release view` (not `gh release list`)"
+    # Strip comments so the assertion reads the real command, not a
+    # documentary comparison with an older spelling (fix-round-2 B3
+    # pointed out the pre-fix test matched the comment, not the code).
+    text = str(draft_step.get("run", ""))
+    code = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
     )
-    assert "gh release list" not in run, (
-        "`gh release list --limit 200` misses drafts past page 1 and swallows "
-        "errors (ADR §4 W9)"
+    assert "releases/tags" not in code, (
+        "draft adoption must not use `releases/tags/<tag>` (drafts 404 there); "
+        "list all releases and filter by tag_name instead (fix-round-2 B3)"
     )
-    assert "404" in run, "draft adoption must distinguish 404 from other errors"
+    assert "gh api" in code and "--paginate" in code and "/releases" in code, (
+        "draft adoption must call `gh api --paginate /releases` so a draft "
+        "past page 1 is still found (fix-round-2 B3)"
+    )
+    assert "gh release list" not in code, (
+        "`gh release list` misses drafts past its page limit (F W9)"
+    )
 
 
 def test_minisign_is_installed_via_setup_minisign_composite() -> None:

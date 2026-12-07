@@ -264,7 +264,10 @@ def test_mirror_recipe_snippets_pass_actionlint(tmp_path: Path) -> None:
         wf = envelope_head + snippet
         wf_path = tmp_path / f"snippet-{i}.yml"
         wf_path.write_text(wf, encoding="utf-8")
-        # Run actionlint via nix.
+        # Run actionlint via nix. ``-ignore`` filters the warning for
+        # runner labels actionlint does not know about (ubuntu-26.04,
+        # any consumer-side custom runner); the snippets are illustrative
+        # and their runner label is the consumer's business.
         env = {**os.environ}
         result = subprocess.run(
             [
@@ -273,6 +276,8 @@ def test_mirror_recipe_snippets_pass_actionlint(tmp_path: Path) -> None:
                 "nixpkgs#actionlint",
                 "-c",
                 "actionlint",
+                "-ignore",
+                r'label ".*" is unknown',
                 str(wf_path),
             ],
             capture_output=True,
@@ -293,25 +298,53 @@ def test_mirror_recipe_snippets_pass_actionlint(tmp_path: Path) -> None:
 def test_setup_minisign_action_has_no_naked_sudo() -> None:
     """S8: a sudo assumption breaks inside containers (no sudo installed).
 
-    The composite action must either run without sudo (containers typically
-    run as root) or guard the sudo call with a ``command -v sudo`` check.
+    The composite action must either run without sudo (containers
+    typically run as root) or guard the sudo call with a surrounding
+    ``if command -v sudo >/dev/null`` block. Both the guarded and the
+    bare branch are present so every runtime environment installs
+    minisign exactly once.
     """
     text = SETUP_MINISIGN.read_text(encoding="utf-8")
-    # Allow ``sudo`` only when preceded by a ``command -v sudo`` guard in
-    # the same script body (so `(command -v sudo >/dev/null && sudo) …` is
-    # acceptable, bare `sudo apt-get …` is not).
-    sudo_lines = [
-        line
-        for line in text.splitlines()
-        if "sudo " in line and not line.lstrip().startswith("#")
-    ]
-    guarded = [ln for ln in sudo_lines if "command -v sudo" in ln]
-    unguarded = [ln for ln in sudo_lines if "command -v sudo" not in ln]
-    assert not unguarded, (
-        f"S8: setup-minisign uses unguarded sudo (breaks in root containers): "
-        f"{unguarded}"
+    # The action must have both a `command -v sudo` check and an
+    # unguarded `apt-get install -y minisign` branch for root
+    # containers. Walking line by line, every `sudo <cmd>` line must
+    # appear inside an `if command -v sudo` guard block (not merely
+    # somewhere in the file, but inside one that encloses it).
+    lines = text.splitlines()
+    # Match actual ``sudo <cmd>`` invocations, not the string ``sudo`` that
+    # appears on a ``command -v sudo`` line or inside a docstring/comment.
+    sudo_invocation_re = re.compile(
+        r"(^|[\s;&|])sudo\s+(apt-get|apt|dnf|yum|pacman|brew)\b"
     )
-    _ = guarded
+    sudo_indices = [
+        i
+        for i, line in enumerate(lines)
+        if sudo_invocation_re.search(line) and not line.lstrip().startswith("#")
+    ]
+    offenders: list[str] = []
+    for idx in sudo_indices:
+        # Walk upwards until we hit either an `if command -v sudo` guard
+        # (OK) or an `else`/`fi` (not guarded).
+        enclosing_guard = False
+        for j in range(idx - 1, -1, -1):
+            stripped = lines[j].strip()
+            if stripped.startswith("if ") and "command -v sudo" in stripped:
+                enclosing_guard = True
+                break
+            if stripped.startswith(("else", "fi")):
+                break
+        if not enclosing_guard:
+            offenders.append(lines[idx])
+    assert not offenders, (
+        "S8: setup-minisign uses unguarded sudo (breaks in root containers "
+        f"and the devkit container which has no sudo): {offenders}"
+    )
+    # And at least one guarded sudo branch exists (so the sudo path is
+    # actually reachable on bare runners).
+    assert any("if " in line and "command -v sudo" in line for line in lines), (
+        "S8: setup-minisign must still try sudo on bare runners (inside a "
+        "`if command -v sudo >/dev/null` guard)"
+    )
 
 
 # ── S9: tag push avoids the token in argv ──────────────────────────────────
@@ -322,14 +355,32 @@ def test_tag_push_does_not_embed_token_in_remote_url() -> None:
     token in ``ps(1)`` and the shell's ``.bash_history``. The step must use
     ``http.extraheader`` (via ``git -c`` or ``GIT_CONFIG_COUNT/_KEY/_VALUE``)
     so the credential is carried in a header, not the URL.
+
+    The pattern ``x-access-token:<token>`` is still allowed in a printf
+    that pipes to base64 and lands in an environment variable (the
+    HTTP Basic-Auth header body for ``http.extraheader``); what we
+    refuse is that string appearing INSIDE a URL in argv, e.g.
+    ``https://x-access-token:$T@github.com/…`` as a ``git push``
+    argument.
     """
     publish = load_workflow(DATA_RELEASE)["jobs"]["publish"]
     push_step = next(
         s for s in publish["steps"] if "push" in str(s.get("name", "")).lower()
     )
-    run = str(push_step.get("run", ""))
-    assert "x-access-token:" not in run, (
-        "S9: the Release App token must not be embedded in the push URL"
+    # Strip comments so a documented anti-pattern in the run body's
+    # comments does not trip this gate.
+    run = _strip_shell_comments(str(push_step.get("run", "")))
+    # The anti-pattern: the token appears inside a URL as the password.
+    assert "x-access-token:$" not in run and "x-access-token:${" not in run.replace(
+        " ", ""
+    ), (
+        "S9: the Release App token must not be embedded in the push URL "
+        "(found a 'x-access-token:$VAR' URL credential — move the token "
+        "into http.extraheader instead)"
+    )
+    # Also refuse the common literal shape ``https://x-access-token:``.
+    assert "https://x-access-token:" not in run, (
+        "S9: the push URL must not use the x-access-token@ credential form"
     )
     # The accepted shape: http.extraheader via GIT_CONFIG_COUNT /
     # GIT_CONFIG_KEY_<i> / GIT_CONFIG_VALUE_<i>, or ``git -c

@@ -234,22 +234,41 @@ def test_at_least_one_call_per_subcommand_group_is_covered() -> None:
 # ── Secret and flag naming (ADR-locked) ──────────────────────────────────────
 
 
-def _package_step_run() -> str:
+def _sign_step_run() -> str:
+    """The run body of the step that actually calls ``data-release sign``.
+
+    fix-round-2 B2 split the pack / sign halves into two jobs; this
+    walks both so the pinning tests keep working whether a consumer is
+    on the pre-fix single-job shape or the post-fix split.
+    """
     doc = yaml.safe_load(DATA_RELEASE_WF.read_text(encoding="utf-8"))
-    for step in doc["jobs"]["package"]["steps"]:
-        run = step.get("run")
-        if isinstance(run, str) and "data-release sign" in run:
-            return run
-    raise AssertionError("No package step with `data-release sign` found")
+    for job_name in ("sign", "package"):
+        job = doc["jobs"].get(job_name)
+        if not job:
+            continue
+        for step in job["steps"]:
+            run = step.get("run")
+            if isinstance(run, str) and "data-release sign" in run:
+                return run
+    raise AssertionError("No job step with `data-release sign` found")
 
 
-def _package_step_env() -> dict[str, str]:
+def _sign_step_env() -> dict[str, str]:
     doc = yaml.safe_load(DATA_RELEASE_WF.read_text(encoding="utf-8"))
-    for step in doc["jobs"]["package"]["steps"]:
-        run = step.get("run")
-        if isinstance(run, str) and "data-release sign" in run:
-            return step.get("env") or {}
-    raise AssertionError("No package step with `data-release sign` found")
+    for job_name in ("sign", "package"):
+        job = doc["jobs"].get(job_name)
+        if not job:
+            continue
+        for step in job["steps"]:
+            run = step.get("run")
+            if isinstance(run, str) and "data-release sign" in run:
+                return step.get("env") or {}
+    raise AssertionError("No job step with `data-release sign` found")
+
+
+# Legacy aliases for pre-fix-round-2 call sites in this file.
+_package_step_run = _sign_step_run
+_package_step_env = _sign_step_env
 
 
 def test_sign_uses_secret_key_flag_not_key() -> None:

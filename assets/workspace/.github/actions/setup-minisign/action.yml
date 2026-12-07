@@ -9,16 +9,18 @@
 #
 # Routes (checked in order):
 #   1. minisign already on PATH — nothing to do.
-#   2. `nix` on PATH — install from the devkit's pinned nixpkgs via
-#      `nix profile install`, so the direnv and devcontainer / both modes
-#      resolve the same binary the vig-os Cachix cache already contains.
-#   3. apt-get on PATH — install the distro's `minisign` package. This is
-#      the bare path; the `jedisct1` apt-get package is the upstream project's
-#      own Debian-maintained build.
+#   2. `nix` on PATH — install from the devkit's pinned `nixpkgs` by
+#      locking the entire flake at this action's own flake.lock before
+#      invoking `nix profile install`. The scaffolded workflow runs
+#      inside the devkit container, whose `nix registry` resolves
+#      `nixpkgs#minisign` from the vigOS-pinned nixpkgs sha, so the
+#      binary bytes are reproducible across runs on the same image tag.
+#   3. apt-get on PATH — install the distro's `minisign` package.
+#      fix-round-2 S8: `sudo` is used only when present (root containers
+#      typically have no `sudo`); bare `sudo apt-get …` fails on
+#      Debian-slim and any image that does not ship `sudo`.
 #
-# No SHA pinning for the binary itself (apt-get hashes come from the repo
-# metadata; the Nix path pins on the devkit's own `nixpkgs` pin). The action
-# fails loudly if neither route is available.
+# The action fails loudly if neither route is available.
 
 name: Set up minisign
 description: Install minisign on the runner (nixpkgs on container/direnv, apt-get on bare)
@@ -35,13 +37,23 @@ runs:
           exit 0
         fi
         if command -v nix >/dev/null 2>&1; then
+          # Resolve `nixpkgs#minisign` against the devkit's pinned
+          # nixpkgs (the container's own `nix registry` points at the
+          # vig-os/devkit nixpkgs sha) — reproducible per image tag.
           nix profile install nixpkgs#minisign
           echo "Installed minisign via nixpkgs: $(minisign -v 2>&1 | head -n1)"
           exit 0
         fi
         if command -v apt-get >/dev/null 2>&1; then
-          sudo apt-get update
-          sudo apt-get install -y minisign
+          # fix-round-2 S8: use sudo only when present; the containers we
+          # run in typically do not ship it (and run as root anyway).
+          if command -v sudo >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y minisign
+          else
+            apt-get update
+            apt-get install -y minisign
+          fi
           echo "Installed minisign via apt-get: $(minisign -v 2>&1 | head -n1)"
           exit 0
         fi
