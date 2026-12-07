@@ -375,3 +375,28 @@ def emit(  # noqa: PLR0913 - the record's inputs plus three injectable effects
         warn(f"{event_name} not recorded: {error}")
         return False
     return True
+
+
+def record(
+    root: Path | str,
+    event_name: str,
+    source: Source,
+    attributes: Mapping[str, Any],
+    *,
+    warn: Callable[[str], None] = print_warning,
+) -> bool:
+    """Emit one guard event stamped from ``source``, with that source's lanes.
+
+    The stamp and ``events.lanes`` both come from the source the guard read
+    its config from (the base, for a PR), so a change never stamps its own
+    telemetry and an error run keeps the configured lanes. A source whose
+    config cannot be read records nothing and warns; telemetry never gates.
+    """
+    try:
+        stamp = Stamp.from_config(source)
+        harness = validate_harness(read_yaml(source, HARNESS_PATH)).settings
+    except ConfigError as error:
+        warn(f"{event_name} not recorded: {'; '.join(error.errors)}")
+        return False
+    lanes = harness["events"]["lanes"]
+    return emit(root, event_name, attributes, stamp, lanes, warn=warn)

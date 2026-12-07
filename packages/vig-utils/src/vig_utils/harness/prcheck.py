@@ -20,7 +20,8 @@ count. A ref, diff, body or item file that cannot be read fails closed.
   mints and closed items confer no scope. A key and its alias count once;
 - a changed path (both paths of a rename) must match ``always_allowed``,
   ``shared``, a glob an implemented item's area owns, a glob an escape
-  unlocks, or be a repro test of an edge item the PR files. An area owns the
+  unlocks, or be a repro test the PR files: a new file (absent at the merge
+  base) that a new edge item names as its repro. An area owns the
   ``Scope`` globs of the live ADRs naming it, plus its ``area_paths``;
 - **paired tests**: a ``Scope`` glob of the form ``<dir>/**`` (no wildcard in
   ``<dir>``) is a whole module, ``<dir>``'s last segment, and also owns every
@@ -58,7 +59,9 @@ edge item (by its kind on the base) touches no ``ownership.yaml: surface`` path.
 matching ``batch.uncounted``; the wholly generated views ``tracking.views.matrix``,
 ``tracking.views.now`` and ``<views.briefs>/<milestone id>.md`` (``harness render
 --check`` keeps them generated); in ``views.roadmap``, the lines between the
-generated-block markers. Binary files and pure renames count no lines.
+generated-block markers. Every file is counted as text, so a file git would
+call binary counts its lines too (list such paths in ``batch.uncounted`` to
+exempt them); a pure rename counts no lines.
 
 **open_pr_cap**: at most ``batch.open_prs_max`` open implementation PRs,
 including this one, from ``gh pr list`` on ``.vig-os`` ``DEVKIT_REPO`` (read at
@@ -99,7 +102,7 @@ from typing import TYPE_CHECKING
 
 from vig_utils.harness.check import fail
 from vig_utils.harness.config import load_config
-from vig_utils.harness.emit import Stamp, emit
+from vig_utils.harness.emit import record
 from vig_utils.harness.errors import ConfigError
 from vig_utils.harness.globs import match_any
 from vig_utils.harness.prbody import implements_like, parse_body
@@ -192,13 +195,20 @@ class Pr:
 
     @cached_property
     def filed_repros(self) -> set[str]:
-        """The repro tests of the edge items this PR files."""
+        """The repro tests the PR files: new files named by the new edge items.
+
+        A test that exists at the merge base is never a filed repro, so a new
+        edge item cannot claim another area's existing test to edit it.
+        """
         globs = self.config.harness["prcheck"]["repro_globs"]
         new = set(self.new_edge)
         return {
             i.repro
             for i in self.new.items
-            if i.key in new and i.repro and match_any(i.repro, globs)
+            if i.key in new
+            and i.repro
+            and match_any(i.repro, globs)
+            and self.fork.read(i.repro) is None
         }
 
     def planning_allowed(self, path: str) -> bool:
@@ -395,7 +405,7 @@ def counted_lines(pr: Pr) -> int:
         if stat.new == roadmap:
             total += _spliced_lines(pr, stat)
         else:
-            total += (stat.added or 0) + (stat.deleted or 0)
+            total += stat.added + stat.deleted
     return total
 
 
@@ -502,17 +512,6 @@ def _warn(message: str) -> None:
     print(f"{PROG}: warning: {message}", file=sys.stderr)
 
 
-def _record(root: Path, base: GitRef, config: Config | None, attributes: dict) -> None:
-    """Emit the ``harness.prcheck`` event, stamped from the base; never a verdict."""
-    try:
-        stamp = Stamp.from_config(base)
-        lanes = config.harness["events"]["lanes"] if config else []
-    except ConfigError as error:
-        _warn(f"{EVENT} not recorded: {'; '.join(error.errors)}")
-        return
-    emit(root, EVENT, attributes, stamp, lanes, warn=_warn)
-
-
 def _counts(pr: Pr) -> dict:
     """The event's counts; ``counted_lines`` is absent when a view cannot be read."""
     counts = {
@@ -555,10 +554,10 @@ def run_prcheck(
     """Run every listed rule; exit 0 when all pass, 1 on any failure or bad input."""
     started = time.monotonic()
 
-    def finish(refs: tuple[GitRef, GitRef], config: Config | None, attrs: dict) -> None:
+    def finish(refs: tuple[GitRef, GitRef], attrs: dict) -> None:
         attrs |= {"pr": number, "head_sha": refs[1].sha}
         attrs["duration_ms"] = int((time.monotonic() - started) * 1000)
-        _record(root, refs[0], config, attrs)
+        record(root, EVENT, refs[0], attrs, warn=_warn)
 
     try:
         refs = (GitRef(root, base), GitRef(root, head))
@@ -568,12 +567,12 @@ def run_prcheck(
     try:
         pr = load_pr(root, refs, _read_body(body_file), number)
     except ConfigError as error:
-        finish(refs, None, {"outcome": "error"})
+        finish(refs, {"outcome": "error"})
         return fail(error.errors, PROG)
     failures, counts, errored = _run_rules(pr)
     outcome = "error" if errored else "fail" if failures else "pass"
     attributes = {"outcome": outcome, "failures": counts if outcome == "fail" else None}
-    finish(refs, pr.config, attributes | _counts(pr))
+    finish(refs, attributes | _counts(pr))
     if failures:
         return fail(failures, PROG)
     print(

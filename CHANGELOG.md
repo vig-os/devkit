@@ -86,8 +86,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Every run appends one `harness.prcheck` event, stamped from the base; a bad ref, an unreadable diff, body or item file fails closed
 - **harness: prcheck rules `edge_items`, `size_cap` and `open_pr_cap`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
   - `edge_items`: every edge item names a concern, `found_in` and a repro test matching `prcheck.repro_globs` that, while the item is open, carries a `prcheck.repro_markers` marker citing `[[key]]` on one line; the triage floor holds; at most `batch.edge_items_max_per_pr` new edge items, counted by item (aliases and renames never count, reclassifying an item as an edge kind does); a PR implementing an edge item touches no `surface` path
-  - `size_cap` counts added and deleted lines outside `batch.uncounted`, the generated views and the roadmap's generated block, at most `batch.pr_max_changed_lines`; the `harness.prcheck` event records `counted_lines`
+  - `size_cap` counts added and deleted lines outside `batch.uncounted`, the generated views and the roadmap's generated block, at most `batch.pr_max_changed_lines`; a file git calls binary is counted from its text diff, never as zero lines; the `harness.prcheck` event records `counted_lines`
+  - A repro test the PR files is a new file: a new edge item cannot name an existing test of another area as its repro to edit it
   - `open_pr_cap` counts open implementation PRs through `gh` against `batch.open_prs_max` and fails closed without it; planning PRs and owner PRs (`prcheck.owners`, read at the base, never written to an event) are not held, and another PR's hidden Implements-like text counts it
+  - A `harness prcheck` or `harness refcheck` run that errors still records the base config's `events.lanes`, never lane `unknown` by default; malformed `git diff --numstat` output fails closed
 
 ### Changed
 

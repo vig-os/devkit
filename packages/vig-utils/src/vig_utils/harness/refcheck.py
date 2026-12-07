@@ -112,11 +112,9 @@ from vig_utils.harness.config import (
     HEADER_KEYS,
     load_config,
     parse_adr,
-    read_yaml,
     split_adr,
 )
-from vig_utils.harness.contract import HARNESS_PATH, validate_harness
-from vig_utils.harness.emit import Stamp, emit
+from vig_utils.harness.emit import record
 from vig_utils.harness.errors import ConfigError
 from vig_utils.harness.globs import match, match_any
 from vig_utils.harness.source import GitRef, WorkTree
@@ -735,27 +733,12 @@ def _run_rule(rule: str, ctx: Context) -> tuple[list[str], bool]:
         return error.errors, True
 
 
-def _record(
-    root: Path, source: Source | None, config: Config | None, attributes: dict
-) -> None:
-    """Emit the ``harness.refcheck`` event; a failure is a warning, never a verdict.
-
-    The stamp and lanes come from the same source as the config (the base, with
-    ``--base``), so a change never stamps its own telemetry.
-    """
-    try:
-        if source is None:
-            raise ConfigError(["the base cannot be read"])
-        stamp = Stamp.from_config(source)
-        harness = config.harness if config else _harness(source)
-    except ConfigError as error:
-        _warn(f"{EVENT} not recorded: {'; '.join(error.errors)}")
+def _record(root: Path, source: Source | None, attributes: dict) -> None:
+    """Emit the ``harness.refcheck`` event from the config's source (:func:`.emit.record`)."""
+    if source is None:
+        _warn(f"{EVENT} not recorded: the base cannot be read")
         return
-    emit(root, EVENT, attributes, stamp, harness["events"]["lanes"], warn=_warn)
-
-
-def _harness(source: Source) -> dict:
-    return validate_harness(read_yaml(source, HARNESS_PATH)).settings
+    record(root, EVENT, source, attributes, warn=_warn)
 
 
 def run_refcheck(root: Path, base: str | None) -> int:
@@ -776,7 +759,7 @@ def run_refcheck(root: Path, base: str | None) -> int:
     except ConfigError as error:
         source = ref if base else WorkTree(root)
         attributes = {"outcome": "error", "rules_enabled": [], "duration_ms": elapsed()}
-        _record(root, source, None, attributes)
+        _record(root, source, attributes)
         return fail(error.errors, PROG)
     listed, failures, counts, errored = ctx.refcheck["rules"], [], {}, False
     for rule in RULE_IDS:
@@ -795,7 +778,7 @@ def run_refcheck(root: Path, base: str | None) -> int:
         "files_checked": len(ctx.markdown_files()),
         "duration_ms": elapsed(),
     }
-    _record(root, ref or ctx.source, ctx.config, attributes)
+    _record(root, ref or ctx.source, attributes)
     if failures:
         return fail(failures, PROG)
     print(
