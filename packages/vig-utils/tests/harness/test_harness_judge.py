@@ -7,11 +7,13 @@ so the CLI wiring is covered with the decision core. The oracles are the ADR's
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import itertools
 import json
 import os
 import re
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
@@ -861,3 +863,101 @@ def test_a_repeated_input_name_is_an_error_naming_it():
     with pytest.raises(judge.JudgeError) as error:
         judge.parse_inputs(["finding=a", "candidate=b", "finding=c"])
     assert error.value.errors == ["input 'finding' given twice"]
+
+
+def test_verdict_reads_its_own_call(capsys, root):
+    """Guards verdict against reading another call's state: each call keeps its own."""
+    first = prepare(capsys, root)
+    record(capsys, root, first, "--provider", "self", "--label", "distinct")
+    second = prepare(capsys, root, "gate_log.failed", log="l")
+    record(capsys, root, second, "--provider", "self", "--label", "inconclusive")
+    for call_id, kind, label in (
+        (second, "gate_log.failed", "inconclusive"),
+        (first, "findings.dedupe", "distinct"),
+    ):
+        code, out, _ = run(capsys, "verdict", call_id, "wrong", "--root", str(root))
+        assert code == 0
+        assert (out["call_id"], out["type"], out["label"]) == (call_id, kind, label)
+        name, attrs = emitted(root)[-1]
+        assert name == "harness.judge.verdict"
+        assert attrs["call_id"] == {"stringValue": call_id}
+
+
+def _state(root: Path, call_id: str, stage: str) -> Path:
+    return root / ".harness/judge" / f"{call_id}.{stage}.json"
+
+
+WRONG_SHAPES = {
+    "prepared": [
+        "{}",
+        "[]",
+        '"text"',
+        '{"type": "no.such_type", "prepared_ns": 1}',
+        '{"type": "findings.dedupe"}',
+        '{"type": "findings.dedupe", "prepared_ns": "1"}',
+        '{"type": "findings.dedupe", "prepared_ns": true}',
+        '{"type": "findings.dedupe", "prepared_ns": 1, "extra": 1}',
+    ],
+    "recorded": [
+        "{}",
+        "[]",
+        '{"type": "no.such_type", "label": "duplicate"}',
+        '{"type": "findings.dedupe"}',
+        '{"type": "findings.dedupe", "label": 3}',
+    ],
+}
+
+
+@pytest.mark.parametrize("content", WRONG_SHAPES["prepared"])
+def test_record_fails_closed_on_a_wrong_shaped_prepared_state(capsys, root, content):
+    """Guards record: valid JSON of the wrong shape is an error (exit 1), never a crash."""
+    call_id = prepare(capsys, root)
+    _state(root, call_id, "prepared").write_text(content)
+    code, out, err = record(
+        capsys, root, call_id, "--provider", "self", "--label", "duplicate"
+    )
+    assert (code, out) == (1, None)
+    assert f"{call_id}.prepared.json" in err
+    assert emitted(root) == []
+
+
+@pytest.mark.parametrize("content", WRONG_SHAPES["recorded"])
+def test_verdict_fails_closed_on_a_wrong_shaped_recorded_state(capsys, root, content):
+    """Guards verdict: valid JSON of the wrong shape is an error (exit 1), never a crash."""
+    call_id = prepare(capsys, root)
+    record(capsys, root, call_id, "--provider", "self", "--label", "duplicate")
+    _state(root, call_id, "recorded").write_text(content)
+    code, out, err = run(capsys, "verdict", call_id, "right", "--root", str(root))
+    assert (code, out) == (1, None)
+    assert f"{call_id}.recorded.json" in err
+    assert [name for name, _ in emitted(root)] == ["harness.judge"]
+
+
+def test_a_fifo_call_state_is_refused_without_blocking(capsys, root):
+    """Guards _read_state's O_NONBLOCK and regular-file check: a FIFO never hangs record.
+
+    A helper thread opens the FIFO for writing while the test runs, so code that
+    blocks in open() is released and fails the assertion instead of hanging.
+    """
+    call_id = prepare(capsys, root)
+    state = _state(root, call_id, "prepared")
+    state.unlink()
+    os.mkfifo(state)
+    done = threading.Event()
+
+    def release_a_blocked_reader() -> None:
+        while not done.wait(0.2):
+            with contextlib.suppress(OSError):  # no reader yet: ENXIO
+                os.close(os.open(state, os.O_WRONLY | os.O_NONBLOCK))
+
+    helper = threading.Thread(target=release_a_blocked_reader, daemon=True)
+    helper.start()
+    try:
+        code, out, err = record(
+            capsys, root, call_id, "--provider", "self", "--label", "duplicate"
+        )
+    finally:
+        done.set()
+        helper.join()
+    assert (code, out) == (1, None)
+    assert "not a regular file" in err
