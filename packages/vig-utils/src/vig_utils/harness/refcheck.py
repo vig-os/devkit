@@ -83,9 +83,9 @@ does not own are checked in devkit, where they are source. Without that list,
 as in devkit's own repo or a consumer not yet re-scaffolded, every Markdown
 file is checked and the run says so once. The list is read from the working
 tree like the files it names; a symlinked or unreadable list fails closed.
-:mod:`.markdown` says what counts as a reference or a link. A code fence or HTML block that is never closed fails R1
-and R2 for its file, because everything after it would otherwise go
-unchecked. A symlinked Markdown file is not read; its target is checked under
+:mod:`.markdown` says what counts as a reference or a link. A code fence or
+HTML block that is never closed fails R1 and R2 for its file, because
+everything after it would otherwise go unchecked. A symlinked Markdown file is not read; its target is checked under
 its own path.
 
 **Base-ref invariant.** With ``--base <ref>``, the config (which rules run and

@@ -402,3 +402,26 @@ def test_a_preview_writes_no_list(tmp_path: Path) -> None:
     proc = _run(tmp_path, "preview", ENABLED, preview=True)
     assert proc.returncode == 0, proc.stderr
     assert not (tmp_path / "preview" / MANAGED_LIST).exists()
+
+
+def test_a_re_run_writes_the_same_list(tmp_path: Path) -> None:
+    """Scaffold Drift re-scaffolds and diffs: an idempotent run must not drift."""
+    first = _tree(tmp_path, "first", ENABLED)
+    _rescaffold(tmp_path, first, "second")
+    assert (tmp_path / "second" / MANAGED_LIST).read_bytes() == (
+        first / MANAGED_LIST
+    ).read_bytes()
+
+
+def test_trunk_lists_no_gitflow_only_workflow(tmp_path: Path) -> None:
+    """Copy-excluded paths are not managed, and an upgrade to trunk drops them."""
+    gitflow = _tree(tmp_path, "gitflow", PLAIN)
+    assert ".github/workflows/sync-main-to-dev.yml" in _listed(gitflow)
+    proc = scaffold(tmp_path, seed=gitflow, name="trunk", workflow="trunk", check=False)
+    assert proc.returncode == 0, proc.stderr
+    listed = _listed(tmp_path / "trunk")
+    for rel in (
+        ".github/workflows/sync-main-to-dev.yml",
+        ".github/workflows/prepare-hotfix.yml",
+    ):
+        assert rel not in listed, rel
