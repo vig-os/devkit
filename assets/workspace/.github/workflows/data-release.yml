@@ -336,7 +336,11 @@ jobs:
           # errors on duplicate recipes imported from justfile.gh and
           # justfile.project — the stub blocked the consumer override.
           if ! just --summary 2>/dev/null | tr ' ' '\n' | grep -qx 'data-pack'; then
-            echo "::error::`just data-pack` is not defined in this consumer's justfile.project."
+            # Single-quoted so the backticks around `just data-pack` stay
+            # literal in the ::error:: annotation; double quotes would make
+            # bash try to run `just data-pack` as a command substitution
+            # and bury the real message (J1 / J2 lesson).
+            echo '::error::`just data-pack` is not defined in this consumer''s justfile.project.'
             echo "Define it so the workflow can stage the dataset tree at <outdir>/payload/ for version ${VERSION}. See ADR-data-release-lane §3 and docs/DATA_RELEASE.md."
             exit 1
           fi
