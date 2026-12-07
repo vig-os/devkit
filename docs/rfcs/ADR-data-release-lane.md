@@ -148,11 +148,11 @@ and `DATA_SIGNING_KEY_PASSWORD`. Key material is written to `RUNNER_TEMP` under
 `data-release.yml` jobs, in order:
 
 1. **`preflight`** — `data-release preflight`. Checks that the version source is
-   readable and valid, the public key is committed, and the signing secret and
-   App secrets are present. Each secret's **presence only** reaches the
-   preflight shell (compared to `''` in a workflow expression and passed as
-   `--secret-present NAME=true|false`, fix-round-1 #1279) so the preflight
-   step never has the secret value in-scope. Runs before any ref moves.
+   readable and valid and the public key is committed. Runs before any ref
+   moves. It does not check secrets: the signing key and the Release App
+   credentials are `data-release` environment secrets, which a job outside
+   the environment reads as empty. `sign` and `publish` each check the
+   secrets they use before using them.
 2. **`resolve`** — reads the claimed version and the `(tag × release)` state.
    Exits green with no outputs when there is nothing to do.
 
@@ -217,11 +217,12 @@ and `DATA_SIGNING_KEY_PASSWORD`. Key material is written to `RUNNER_TEMP` under
      an embedded `x-access-token:$TOKEN@github.com/…` URL lands in
      `ps(1)` and the shell audit log every time the step runs). The
      token is also never persisted to `.git/config` (fix-round-1 W7).
-   - Creates or adopts a draft release by listing `/releases` with
-     `gh api --paginate` and filtering by `tag_name` (fix-round-2 B3;
-     the `/releases/tags/<tag>` endpoint only returns published
-     releases — a draft from an interrupted previous run would 404
-     there and the create step below would mint a duplicate).
+   - Creates or adopts a draft release by listing every page of
+     `/releases` and filtering by `tag_name` (the `/releases/tags/<tag>`
+     endpoint only returns published releases, so a draft from an
+     interrupted run would be invisible there). Only a draft is adopted;
+     a published release for the tag, or any API error, fails the step
+     rather than creating a duplicate draft.
      Uploads only the signed manifest, its `.minisig` and the archives
      declared in `MANIFEST.json` (fix-round-1 W2), then attests the
      archive with `actions/attest-build-provenance`.

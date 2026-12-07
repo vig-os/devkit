@@ -130,25 +130,16 @@ jobs:
           devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
           cachix-cache: ${{ vars.CACHIX_CACHE }}
 
-      - name: Preflight — version source, pubkey, secret presence
+      - name: Preflight — version source and pubkey
         env:
           DEVKIT_DATA_VERSION_SOURCE: ${{ needs.resolve-toolchain.outputs.data-version-source }}
           DEVKIT_DATA_PUBKEY: ${{ needs.resolve-toolchain.outputs.data-pubkey }}
-          # Presence-only (no value exposure, #1279): compare each secret to the
-          # empty string in the workflow expression, pass the resulting boolean
-          # to the CLI via --secret-present. The preflight shell never sees the
-          # secret values, just whether each one is wired.
-          DATA_SIGNING_KEY_PRESENT: ${{ secrets.DATA_SIGNING_KEY != '' }}
-          DATA_SIGNING_KEY_PASSWORD_PRESENT: ${{ secrets.DATA_SIGNING_KEY_PASSWORD != '' }}
-          RELEASE_APP_CLIENT_ID_PRESENT: ${{ secrets.RELEASE_APP_CLIENT_ID != '' }}
-          RELEASE_APP_PRIVATE_KEY_PRESENT: ${{ secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+        # The signing key and Release App credentials are secrets of the
+        # `data-release` environment. This job is not bound to it, so they
+        # read as empty here; the `sign` and `publish` jobs check them.
         run: |
           set -euo pipefail
-          data-release preflight \
-            --secret-present "DATA_SIGNING_KEY=${DATA_SIGNING_KEY_PRESENT}" \
-            --secret-present "DATA_SIGNING_KEY_PASSWORD=${DATA_SIGNING_KEY_PASSWORD_PRESENT}" \
-            --secret-present "RELEASE_APP_CLIENT_ID=${RELEASE_APP_CLIENT_ID_PRESENT}" \
-            --secret-present "RELEASE_APP_PRIVATE_KEY=${RELEASE_APP_PRIVATE_KEY_PRESENT}"
+          data-release preflight
 
   resolve:
     name: Resolve data version state
@@ -515,6 +506,17 @@ jobs:
     outputs:
       release_url: ${{ steps.undraft.outputs.release_url }}
     steps:
+      - name: Check Release App secrets
+        env:
+          RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_APP_CLIENT_ID:-}" ] || [ -z "${RELEASE_APP_PRIVATE_KEY:-}" ]; then
+            echo "::error::RELEASE_APP_CLIENT_ID and RELEASE_APP_PRIVATE_KEY must be set on the data-release environment (see docs/DATA_RELEASE.md)."
+            exit 1
+          fi
+
       - name: Generate release app token
         id: release_app_token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3
@@ -584,28 +586,28 @@ jobs:
           GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}" \
             git push "https://github.com/${GH_REPO}.git" "refs/tags/${TAG}"
 
-      - name: Create or adopt draft release and upload assets
+      - name: Find or create draft release
         id: draft
         env:
           GH_TOKEN: ${{ steps.release_app_token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.resolve.outputs.tag }}
           VERSION: ${{ needs.resolve.outputs.version }}
-          OUTDIR: ${{ runner.temp }}/data-release-out
         run: |
           set -euo pipefail
-          # fix-round-2 B3: ``releases/tags/<tag>`` ONLY returns
-          # published releases (a draft has no git tag ref yet), so a
-          # leftover draft from a failed previous run would 404 here and
-          # the create step below would mint a second draft. List
-          # ``/releases`` with --paginate and filter by tag_name locally
-          # so a draft past page 1 is still found.
-          EXISTING_ID=$(gh api --paginate \
-            "repos/${GH_REPO}/releases" \
-            --jq ".[] | select(.tag_name==\"${TAG}\") | .id" \
-            | head -n1 || true)
-          if [ -n "$EXISTING_ID" ]; then
-            echo "Release for ${TAG} already exists (id=${EXISTING_ID}); adopting."
+          # `releases/tags/<tag>` only returns published releases, so a
+          # draft left by a failed run is found by listing every page of
+          # /releases. An API error fails the step: reading it as "no
+          # draft" would create a duplicate.
+          MATCHES=$(gh api --paginate "repos/${GH_REPO}/releases" \
+            | jq -c --arg tag "$TAG" '.[] | select(.tag_name == $tag) | {id, draft}')
+          if printf '%s\n' "$MATCHES" | jq -e 'select(.draft == false)' >/dev/null; then
+            echo "::error::A published release already exists for ${TAG}; the resolve job should have made this run a no-op."
+            exit 1
+          fi
+          RELEASE_ID=$(printf '%s\n' "$MATCHES" | jq -r 'select(.draft == true) | .id' | head -n1)
+          if [ -n "$RELEASE_ID" ]; then
+            echo "Adopting draft release ${RELEASE_ID} for ${TAG}."
           else
             gh release create "$TAG" \
               --title "$TAG" \
@@ -613,7 +615,16 @@ jobs:
               --target "$GITHUB_SHA" \
               --draft
           fi
+          echo "release_id=${RELEASE_ID}" >> "$GITHUB_OUTPUT"
 
+      - name: Upload signed assets
+        env:
+          GH_TOKEN: ${{ steps.release_app_token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          OUTDIR: ${{ runner.temp }}/data-release-out
+        run: |
+          set -euo pipefail
           # Upload ONLY the signed manifest, its minisig, and the archives
           # MANIFEST.json declares (ADR §3 W2). A `"$OUTDIR"/*` catch-all
           # would publish the raw payload/ tree (unsigned bytes).

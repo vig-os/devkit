@@ -258,10 +258,11 @@ Jobs, in order:
    appears in `ps(1)` or the shell audit log; the push URL is a plain
    `https://github.com/<owner>/<repo>.git` and the token is not persisted
    to `.git/config`. Then: creates or adopts a **draft** release — the
-   adoption step lists `/releases` with `gh api --paginate` and filters by
-   `tag_name` (the `releases/tags/<tag>` endpoint ONLY returns published
-   releases, so a leftover draft from an interrupted previous run would
-   be invisible there and a second draft would be minted on retry) —,
+   adoption step lists every page of `/releases` and filters by `tag_name`
+   (the `releases/tags/<tag>` endpoint only returns published releases, so
+   a leftover draft from an interrupted run would be invisible there). It
+   adopts only a draft; a published release for the tag or an API error
+   fails the step instead of creating a duplicate draft —,
    uploads only the signed manifest, its `.minisig` and the archives
    named in `MANIFEST.json`, attests the archive with
    `actions/attest-build-provenance`, then undrafts with `GITHUB_TOKEN`
