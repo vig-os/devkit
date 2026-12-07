@@ -154,8 +154,7 @@ Available recipes:
     clean-test-containers                      # Clean up lingering test containers
 
     [data-release]
-    data-bump                                  # Thin forward to `data-release version write $(data-release version next ...)`.
-    data-pack version outdir                   # empty tree.
+    data-bump                                  # write` would reject the result as a bad CalVer.
     data-release-status                        # Reconcile the lane: version claimed on the default branch is published, complete and verified.
 
     [docs]

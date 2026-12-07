@@ -51,7 +51,7 @@ Set these in the repository's `.vig-os`
 | Key | Default | Meaning |
 |---|---|---|
 | `DEVKIT_DATA_RELEASE` | `false` | `true` scaffolds the three data-release workflows and the `devkit:data-release` recipe block in `justfile.gh`. |
-| `DEVKIT_DATA_TAG_PREFIX` | `data-` | Data tag namespace. Must be non-empty and cannot equal `DEVKIT_TAG_PREFIX` (scaffold-time check). |
+| `DEVKIT_DATA_TAG_PREFIX` | `data-` | Data tag namespace. Must be non-empty, must not equal `DEVKIT_TAG_PREFIX`, and neither prefix may be a string prefix of the other (so a code prefix `v` and a data prefix `v2` are refused — scaffold-time checks). An explicit `DEVKIT_DATA_TAG_PREFIX=` empty assignment is refused; delete the key to pick up the `data-` default. |
 | `DEVKIT_DATA_VERSION_SOURCE` | — (required) | `<repo-relative path>#<RFC 6901 JSON pointer>`, e.g. `data/catalog.json#/data_version`. |
 | `DEVKIT_DATA_PUBKEY` | `docs/security/data-signing-key.pub` | Committed minisign public key the lane verifies every release against before upload. |
 
@@ -77,9 +77,32 @@ against a key they can audit in-tree).
 
 ### 3. Repository secrets and the Release App
 
-Set the following as repository (or org) Actions secrets. The names are the ones
-read by `vig-utils` and the ones the scaffolded workflow expects. The data-lane
-package step fails loudly if any is missing or empty.
+The data-release lane stores every signing / Release-App secret as
+**environment secrets** on a GitHub deployment environment named
+`data-release`, and the scaffolded `publish` job binds to that environment so
+the secrets are only readable from a ref the environment's deployment branch
+policy admits. This mirrors the [`DEVKIT_COMMIT_APP_ENVIRONMENT`](WORKFLOW_SECURITY.md#where-the-credentials-live-devkit_commit_app_environment)
+pattern that gates the code train's Commit-App token mint.
+
+**Setup order matters — do it before the first release.** The workflow
+already carries `environment: data-release`, and a bound job whose environment
+does not exist **auto-creates an unprotected one**, which silently defeats
+the whole point. So:
+
+1. **Create the `data-release` environment** (Settings → Environments → New
+   environment).
+2. **Add its deployment branch policy** (*Selected branches and tags*), with
+   `main` as the only admitted ref. The data lane only ever signs and
+   publishes from `main` — both the `package` and `publish` jobs carry
+   `if: github.ref == 'refs/heads/main'`, so a `workflow_dispatch` from a
+   topic branch cannot mint the token or sign a bundle even if the
+   environment were open.
+3. **No required reviewers.** The data lane's human gate is the PR that
+   changes `DEVKIT_DATA_VERSION_SOURCE`; a reviewer gate on this environment
+   would inject a second approval into every run and stall it on a
+   deployment review.
+4. **Add the secrets below as environment secrets** on the `data-release`
+   environment (not as repository or organization secrets).
 
 | Secret | Purpose |
 |---|---|
@@ -87,6 +110,12 @@ package step fails loudly if any is missing or empty.
 | `DATA_SIGNING_KEY_PASSWORD` | Password for the secret key. Leave unset if the key has none. |
 | `RELEASE_APP_CLIENT_ID` | The Release App's client id. Used for the tag push (the tag-ruleset bypass actor; see [`docs/RELEASE_CYCLE.md`](RELEASE_CYCLE.md)). |
 | `RELEASE_APP_PRIVATE_KEY` | The Release App's private key, PEM form. |
+
+The `preflight` job reads the secrets' **presence only** (each secret is
+compared to `''` in a workflow expression and the resulting boolean is passed
+to `data-release preflight --secret-present NAME=…`) so a preflight shell
+never sees the values; it refuses the lane before any ref moves when
+`DATA_SIGNING_KEY` or either Release-App secret is missing.
 
 The **Release App** is the same App the code train uses to push tags past tag
 rulesets. Provision it with the `gh-app-provision` tool documented in
@@ -96,9 +125,11 @@ reuses it; a data-only repo provisions one the same way.
 
 ### 4. Implement `just data-pack <version> <outdir>`
 
-The payload builder is **repo-owned**. `justfile.gh` scaffolds a stub that fails
-loudly so the lane cannot package an empty tree; override it in
-`justfile.project` (imported after `justfile.gh`, so the project copy shadows):
+The payload builder is **repo-owned**. The devkit does *not* ship a
+`data-pack` stub: `just` errors on duplicate recipes imported from
+`justfile.gh` and `justfile.project`, so a stub would permanently shadow the
+consumer's own implementation. Define `data-pack` in your `justfile.project`
+instead (imported after `justfile.gh`):
 
 ```make
 # justfile.project
@@ -112,7 +143,9 @@ data-pack version outdir:
     # tar.zst from it.
 ```
 
-The devkit's `data-release package` step then reads `<outdir>/payload/` and
+The data-release workflow probes `just --summary` before packaging and fails
+with an actionable `::error::` annotation if `data-pack` is not defined. The
+devkit's `data-release package` step then reads `<outdir>/payload/` and
 produces the archive, `MANIFEST.json` and `.minisig` in `<outdir>/`.
 
 ### 5. Preflight
@@ -163,7 +196,8 @@ every push to `main` and the `resolve` job compares versions.
 Jobs, in order:
 
 1. **`preflight`** — `data-release preflight`. The version source is readable
-   and valid CalVer, the public key is committed, the signing env is wired.
+   and valid CalVer, the public key is committed, the signing env is wired
+   (presence only — the preflight shell never sees the secret values).
 2. **`resolve`** — reads the claimed version and computes the
    `(tag × release)` state. Exits green with no outputs when there is nothing
    to do.
@@ -175,31 +209,59 @@ Jobs, in order:
    | yes | no | `resume` (re-upload, re-publish) |
    | no | no | `release` (new version) |
 
-   "Is there a release?" is decided by HTTP 404 specifically; any other
-   non-200 response fails the job rather than being classified as absence.
+   "Is there a release?" is decided by HTTP 404 specifically on the status
+   line returned by `gh api -i`; any other non-200 response fails the job
+   rather than being classified as absence.
 3. **`verify`** — `uses: ./.github/workflows/ci.yml`. No bytes are published
    that CI has not passed. `ci.yml` gains a `workflow_call` trigger for this.
-4. **`package`** — installs `minisign` (via Nix when available, `apt` on bare
-   runners), then runs `just data-pack`, `data-release package`,
-   `data-release sign` and `data-release verify --offline`. The signing key is
-   written to `$RUNNER_TEMP/minisign.key` under `umask 077` with a `shred` trap.
-5. **`publish`** — pushes the data tag with the Release App token (the
-   tag-ruleset bypass actor), creates a **draft** release, uploads the assets,
-   attests the archive with `actions/attest-build-provenance`, then undrafts
-   with `GITHUB_TOKEN` and `--latest=false`. `GITHUB_TOKEN` fires **no**
-   `release: published` workflows, so the code train's publish hooks never run
-   on a data tag; `--latest=false` keeps `/releases/latest` pointing at the
-   newest code release.
-6. **`landed`** — `data-release verify <tag>` against the just-published
-   release, unauthenticated where the repository is public.
+   The caller declares a permissions set equal to the union of every called
+   `ci.yml` job's job-level permissions — GitHub refuses the call otherwise.
+4. **`package`** — (gated on `github.ref == 'refs/heads/main'`) installs
+   `minisign` via the shared `setup-minisign` composite action (nixpkgs when
+   `nix` is on `PATH`, otherwise `apt-get`), probes that the consumer has
+   defined `just data-pack`, runs `just data-pack` and `data-release package
+   --commit $(git rev-parse HEAD)` **with no signing env in scope**, then a
+   separate sign step writes `$DATA_SIGNING_KEY` to `$RUNNER_TEMP/minisign.key`
+   under `umask 077` with a `shred` trap and runs `data-release sign` and
+   `data-release verify --offline`. On a `resume`, checkout targets the
+   existing tag's commit (not `github.sha`) so the archive is bit-identical
+   to the first attempt. Only `MANIFEST.json`, `MANIFEST.json.minisig` and
+   the archives the manifest declares are uploaded as a run artefact; the
+   raw `payload/` tree never leaves the packaging job.
+5. **`publish`** — (gated on `github.ref == 'refs/heads/main'`, bound to the
+   `data-release` deployment environment) pushes the data tag with the
+   Release App token via `git push` (the tag-ruleset bypass actor, with the
+   token supplied only to that one call — never persisted to `.git/config`),
+   creates or adopts a **draft** release, uploads only the signed manifest,
+   its `.minisig` and the archives named in `MANIFEST.json` (derived from
+   the manifest, so a stray file in the output directory can never publish
+   unsigned), attests the archive with `actions/attest-build-provenance`,
+   then undrafts with `GITHUB_TOKEN` and `--latest=false`. `GITHUB_TOKEN`
+   fires **no** `release: published` workflows, so the code train's publish
+   hooks never run on a data tag; `--latest=false` keeps `/releases/latest`
+   pointing at the newest code release. The existing-release lookup goes
+   through `gh api -i repos/.../releases/tags/<tag>` with 404-specific
+   handling, so a transient 403/5xx cannot mint a duplicate draft.
+6. **`landed`** — runs `data-release verify <tag>` against the
+   just-published release and `data-release reconcile --tag <tag>`, so the
+   asset `state=uploaded` and `.digest == manifest` checks are applied to
+   the tag the run just created without racing the default-branch version
+   file. Downloads carry an `Authorization: token $GH_TOKEN` header, so a
+   private repo verifies the same way a public one does.
+7. **`mirror`** — calls the consumer-seeded `data-release-mirror.yml`
+   `workflow_call` seam with the published tag as `tag` input. The shipped
+   default is a no-op; a consumer that wires a real publisher must gate it
+   on a repository variable and fail fast on a missing token (see
+   [Mirrors](#mirrors)).
 
 ### Recovery
 
 When a run is interrupted after the tag has been pushed, re-dispatch
 `data-release.yml` (`gh workflow run data-release.yml`). The `resolve` job sees
-`(tag=yes, release=no)` and takes the **resume** path: it reuses the existing
-tag, adopts any pre-existing draft release, re-uploads the assets with
-`--clobber` and undrafts.
+`(tag=yes, release=no)` and takes the **resume** path: it checks out the
+**existing tag's commit** (not `main`'s HEAD, so the archive is byte-identical
+to the first attempt), reuses the existing tag, adopts any pre-existing draft
+release, re-uploads the assets with `--clobber` and undrafts.
 
 The `(tag=no, release=yes)` state is a **refusal**, not a recovery path: the
 workflow stops with an error. Published releases are immutable org-wide (code
@@ -213,8 +275,8 @@ attestation:
 
 | Asset | Content |
 |---|---|
-| `<name>-data-<version>.tar.zst` | Deterministic ustar of `payload/` (members POSIX-sorted, `mtime=0`, uid/gid `0`, no owner names, mode `0644`/`0755`), compressed with zstd level 19. `<name>` is the repo name after `/`. |
-| `MANIFEST.json` | `{"schema": 1, "repo", "tag", "version", "file_count", "files": {relpath: {"sha256", "size"}}, "archives": [{"name", "sha256", "size"}]}`. Canonical JSON: sorted keys, 2-space indent, UTF-8, `\n`-terminated. |
+| `<name>-data-<version>.tar.zst` | Deterministic PAX tar of `payload/` (members POSIX-sorted, `mtime=0`, uid/gid `0`, no owner names, mode `0644`/`0755` — the exec bit is preserved when set, otherwise `0644`), compressed with zstd level 19. PAX (not USTAR) so a payload name beyond 100 bytes stays deterministic. `<name>` is the repo name after `/`. |
+| `MANIFEST.json` | `{"schema": 1, "repo", "tag", "version", "file_count", "files": {relpath: {"sha256", "size"}}, "archives": [{"name", "sha256", "size"}], "commit": "<40-hex>"?}`. Canonical JSON: sorted keys, 2-space indent, UTF-8, `\n`-terminated. The optional `commit` field is the source git sha the archive was built from (`git rev-parse HEAD` in the package step); on a `resume` it ties the signed bytes back to the first attempt's tree. Archive names are plain basenames matching `^[A-Za-z0-9._-]+$`; file keys are NFC-normalised and may not be absolute or contain `..`. |
 | `MANIFEST.json.minisig` | minisign signature over `MANIFEST.json` bytes. Trusted comment: `repo=<r> tag=<t> version=<v> manifest_sha256=<hex>`. |
 
 A [sigstore build attestation](https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds)
@@ -227,7 +289,11 @@ claim.
 - **Set equality.** The archive's members must equal the manifest's keys; a
   mismatch prints both directions.
 - **Path safety.** No absolute paths, no `..`, no symlinks leaving the payload,
-  no case-insensitive collisions, no control characters in names.
+  no case-insensitive collisions (Unicode NFC + casefold), no control
+  characters in names, non-regular files refused.
+- **Tag identity.** The `--tag` body must equal `<prefix><version>` and carry
+  no leading/trailing whitespace; a mismatch fails as a config error before
+  anything is written.
 - **Size ceiling.** The archive must be at most **2 GiB** (GitHub's per-asset
   release-upload limit). Sharding is a follow-up.
 - **Signature required.** A signature that fails to verify against the
@@ -260,13 +326,34 @@ data-release verify data-2026.12.0 \
 
 The verifier runs, in order:
 
-1. minisign signature on `MANIFEST.json` against the pinned public key;
-2. trusted-comment identity — `manifest_sha256` matches the manifest's bytes,
-   and `repo`/`tag`/`version` equal the manifest's fields (and the requested
-   tag, when one was named);
-3. each archive's sha256 and size equal the manifest's `archives[]` entry;
-4. each **member**'s sha256 — walked directly out of the archive by default,
-   or re-hashed on disk when `--extracted <DIR>` names a tree.
+1. minisign signature on `MANIFEST.json` against the pinned public key.
+   For a `verify <tag>` target, the signature is checked **before any
+   manifest-named archive is downloaded** — a tampered manifest otherwise
+   names (and writes) archives under names that could escape the workdir.
+2. manifest structural gates — `schema in {1}`, `file_count == len(files)`,
+   file keys non-empty and NFC-normalised with no absolute path or `..`
+   components, archive `name` matches `^[A-Za-z0-9._-]+$` with no
+   duplicates, and every entry carries `sha256`/`size`.
+3. trusted-comment identity — `manifest_sha256` matches the manifest's
+   bytes, `repo`/`tag`/`version` equal the manifest's fields, the trusted
+   comment's `tag` equals the requested tag (when one was named — catches
+   a replay of an older release), and the signed `repo` equals the
+   caller's (when one is known from `--repo`, `$GITHUB_REPOSITORY`, the
+   git remote or the tag target) — a bundle signed for `vig-os/sample`
+   never passes as a release of `evil-org/stolen`.
+4. for an archive target (`verify ./.../<name>.tar.zst`), the named file's
+   basename must be a declared archive — a random file next to a
+   MANIFEST.json cannot pass as the real archive.
+5. each archive's sha256 and size equal the manifest's `archives[]` entry.
+6. each **member**'s sha256 — walked directly out of the archive by default,
+   or re-hashed on disk when `--extracted <DIR>` names a tree. Rogue files
+   in the extracted tree that the manifest does not name are rejected as
+   tampered.
+
+For a `verify <tag>` target against a private repository, downloads add
+`Authorization: token $GH_TOKEN` (or `$GITHUB_TOKEN`) when set; the GitHub
+release-download host strips the header before redirecting to the asset
+CDN, so the token never leaks downstream. Unauthenticated otherwise.
 
 Exit codes:
 
@@ -274,8 +361,8 @@ Exit codes:
 |---|---|
 | `0` | Verified. |
 | `1` | Invariant failure or tampering. |
-| `2` | Usage or configuration error (bad flag, missing pubkey, unresolved repo). |
-| `3` | `--extracted` + `--partial` only: files are missing but nothing is tampered. Without `--partial`, missing files are `1`. |
+| `2` | Usage or configuration error (bad flag, missing pubkey, unresolved repo, an incompatible flag combination — `--extracted` or `--partial` on a tag target, `--partial` without `--extracted`, a non-directory `--extracted`). |
+| `3` | `--extracted` + `--partial` only: files are missing but nothing is tampered. The result prints `status=incomplete` plus the verified count and a `missing: a, b, c` line on stderr. Without `--partial`, missing files are `1`. |
 
 ### Finding the latest release
 
@@ -355,28 +442,38 @@ uv run data-release reconcile
 default branch is **published**, **complete** (every manifest member is
 reachable) and **verifies** against the committed public key. It never trusts
 the latest release; it reads the version file, computes the expected tag and
-checks that one.
+checks that one. `reconcile --tag <tag>` lets the `landed` workflow job
+check the tag it just pushed without racing the default-branch version file.
 
 The weekly job runs on `GITHUB_TOKEN` with `issues: write`. On a failed run it
 opens or updates a tracking issue labelled `data-release-reconcile` under
 `if: always()`, attaches the `--report` output, and then fails the job. On a
-passing run it closes any open tracker. Status values returned by `reconcile`:
+passing run it closes any open tracker. The `--report` body is always
+written — including on an exception path — so the issue carries context
+when `reconcile` crashed rather than returned. Status values returned by
+`reconcile`:
 
 | Status | Exit | Meaning |
 |---|---|---|
 | `ok` | 0 | Everything checks out. |
-| `violated` | 1 | The invariant is broken (unpublished, incomplete or tampered). |
-| `undetermined` | 1 | A precondition failed (no GitHub token, bad config, unreachable API). |
+| `violated` | 1 | The invariant is broken: the tag is not published (HTTP 404), the release is a draft, assets are missing / not `uploaded`, a release asset's `.digest` disagrees with the manifest, the published `MANIFEST.json` is invalid, or an archive member is tampered. |
+| `undetermined` | 2 | A precondition failed (no GitHub token, bad config, or the `gh api` call returned something that was neither 200 nor 404 — the 404 vs. non-200 split is read from the `gh api -i` status line, not a stderr substring, so an uninformative error cannot be misclassified). |
 
 ## Mirrors
 
 `data-release-mirror.yml` is a **seeded, consumer-owned** `workflow_call` seam.
 The shipped default is a no-op: it exists so an upgrade never overwrites a
-consumer's real mirror and so the trigger surface is already in place. Enable a
-mirror by **declared state**: a repository variable enables the mirror, and a
-missing token for an enabled mirror **fails** the job rather than silently
-skipping it (the nucl-parquet #283 failure mode — mirrors that stayed green
-while pushing nothing).
+consumer's real mirror and so the trigger surface is already in place. The
+scaffolded `data-release.yml` already calls this seam from its `mirror` job
+after `landed` with `tag: <data-tag>` as input — a consumer that wires a
+real publisher cannot forget to flip a gate, and the lane carries no
+blanket `secrets: inherit` on the call (least privilege: declare the
+secrets the called workflow needs on the called workflow itself).
+
+Enable a mirror by **declared state**: a repository variable enables the
+mirror, and a missing token for an enabled mirror **fails** the job rather
+than silently skipping it (the nucl-parquet #283 failure mode — mirrors that
+stayed green while pushing nothing).
 
 Copy the recipe you want into the seeded file and replace the default job.
 
