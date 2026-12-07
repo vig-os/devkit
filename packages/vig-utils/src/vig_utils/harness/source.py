@@ -10,7 +10,9 @@ Both sources read the same files the same way:
 - a symlink, as the file itself or as a directory on its path, is listed but
   never followed: reading through one is a :class:`ConfigError`, because a link
   is the link text in git and its target on disk;
-- an unreadable file is a :class:`ConfigError`, never a traceback.
+- an unreadable file is a :class:`ConfigError`, never a traceback;
+- :meth:`walk` lists a whole subtree and never descends into ``.git``, which
+  git does not track, so a checkout and its commit list the same files.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from pathlib import Path
 from vig_utils.harness.errors import ConfigError
 
 _SYMLINK_MODE = "120000"
+_GIT_DIR = ".git"
 
 
 def _decode(path: str, data: bytes) -> str:
@@ -77,6 +80,28 @@ class WorkTree:
                 [f"{directory}: cannot list: {error.strerror}"]
             ) from error
 
+    def walk(self, directory: str = "") -> list[str]:
+        """Return every file and symlink below ``directory`` (``""``: the root), sorted.
+
+        A symlink, to a file or a directory, is listed and never descended into.
+        """
+        if directory:
+            self._refuse_symlinks(directory)
+        top = self.root / directory
+        if not top.is_dir():
+            return []
+
+        def refuse(error: OSError) -> None:
+            raise ConfigError([f"{directory or '.'}: cannot list: {error.strerror}"])
+
+        found = []
+        for folder, dirs, files in top.walk(on_error=refuse):
+            dirs[:] = [name for name in dirs if name != _GIT_DIR]
+            relative = folder.relative_to(self.root).as_posix()
+            prefix = "" if relative == "." else f"{relative}/"
+            found += [prefix + name for name in files if name != _GIT_DIR]
+        return sorted(found)
+
 
 class GitRef:
     """Read files from one commit; the ref is resolved once, at construction."""
@@ -98,9 +123,12 @@ class GitRef:
         except OSError as error:
             raise ConfigError([f"cannot run git: {error}"]) from error
 
-    def _tree(self, *pathspecs: str) -> list[tuple[str, str, str, str]]:
+    def _tree(
+        self, *pathspecs: str, recursive: bool = False
+    ) -> list[tuple[str, str, str, str]]:
         """List (mode, type, object, path) entries of ``ls-tree`` for pathspecs."""
-        result = self._git("ls-tree", "-z", "--full-tree", self.sha, "--", *pathspecs)
+        flags = ("-z", "--full-tree", *(("-r",) if recursive else ()))
+        result = self._git("ls-tree", *flags, self.sha, "--", *pathspecs)
         if result.returncode:
             message = result.stderr.decode(errors="replace").strip()
             spelled = " ".join(pathspecs)
@@ -140,4 +168,15 @@ class GitRef:
         self._refuse_symlinks(entries, directory)
         return sorted(
             path for _, kind, _, path in self._tree(f"{directory}/") if kind == "blob"
+        )
+
+    def walk(self, directory: str = "") -> list[str]:
+        """Return every file and symlink below ``directory`` (``""``: the root), sorted."""
+        if directory:
+            self._refuse_symlinks(self._tree(*_prefixes(directory)), directory)
+        spec = (f"{directory}/",) if directory else ()
+        return sorted(
+            path
+            for _, kind, _, path in self._tree(*spec, recursive=True)
+            if kind == "blob"
         )
