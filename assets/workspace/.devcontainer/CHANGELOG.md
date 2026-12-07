@@ -69,6 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - R8: every inline code span `<refcheck.settings.ref_prefix><dotted.key>` resolves to a key of the TOML settings file, and a shown default ``(default `VALUE`)`` right after it (a line break before it reads as one space) equals the file's value, type included; an unparsable or malformed default, or other text starting `(default`, fails. The bodies of accepted ADRs are skipped, their header lines are not
   - `refcheck.settings.file` must be a `.toml` file
   - Every `harness refcheck` run appends one `harness.refcheck` event (outcome, failures per rule, enabled rules, files checked, duration) to `.harness/events.jsonl`, stamped from the same source as the config; `outcome` is `error` when the config or a rule's inputs cannot be read. A failed record is a warning and never changes the verdict
+- **harness: the `harness prcheck` PR body parser** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `vig_utils.harness.prbody` cleans a PR body of HTML comments, fenced code and quoted lines (keeping line numbers; an unclosed comment or fence hides the rest), then parses `Implements:` lines (optionally indented and bulleted, only `[[key]]` references separated by commas or whitespace; any other text or no key is an error; lines merge and a key counts once) and `Cross-scope: [[key]] <reason>` / `Cross-scope: <adr.ref_prefix>NNNN <reason>` escapes
+  - Implements-like text anywhere in the raw body (`implements\W{0,4}:`, any case, hidden forms included) is reported separately, so it can revoke the planning-PR exemption
 
 ### Changed
 
