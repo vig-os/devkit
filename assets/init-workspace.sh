@@ -4443,6 +4443,12 @@ render_license
 # Replace placeholders in files (scoped to the files devkit ships, #1693)
 echo "Replacing placeholders in files..."
 
+# {{SCAFFOLD_DATE}} (#2122): the UTC date of this run, for a seed that records
+# when it was written (the harness now source's `updated`, ADR-harness §2). A
+# seed is written only when absent, so the stamp is the date it was seeded; a
+# consumer's edited copy no longer carries the token and is left as it is.
+SCAFFOLD_DATE="$(date -u +%F)"
+
 # Escape special characters in variables for sed (especially slashes in ORG_NAME, GITHUB_REPOSITORY)
 SHORT_NAME_ESCAPED=$(printf '%s\n' "$SHORT_NAME" | sed 's/[&/\]/\\&/g')
 ORG_NAME_ESCAPED=$(printf '%s\n' "$ORG_NAME" | sed 's/[&/\]/\\&/g')
@@ -4469,12 +4475,6 @@ GITHUB_REPOSITORY_ESCAPED=$(printf '%s\n' "$GITHUB_REPOSITORY" | sed 's/[&/\]/\\
 # function keeps only its own destination filter. Failures are swallowed as the old
 # `2>/dev/null` + `|| true` did, so neither exit 1 (nothing matched) nor exit 2
 # (unreadable file) trips `set -o pipefail`.
-# {{SCAFFOLD_DATE}} (#2122): the UTC date of this run, for a seed that records
-# when it was written (the harness now source's `updated`, ADR-harness §2). A
-# seed is written only when absent, so the stamp is the date it was seeded; a
-# consumer's edited copy no longer carries the token and is left as it is.
-SCAFFOLD_DATE="$(date -u +%F)"
-
 emit_substitution_candidates() {
     local dest
     while IFS= read -r -d '' dest; do
