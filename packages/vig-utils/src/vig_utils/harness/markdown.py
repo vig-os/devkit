@@ -10,7 +10,9 @@ Only rendered prose counts:
 - nothing is read from inline code, indented or fenced code blocks, or raw HTML
   (blocks, inline tags and comments).
 
-Line numbers are the 1-based line each reference or link is on.
+Line numbers are the 1-based line each reference or link is on. A line ends
+where the parser ends one: at ``\\r\\n``, ``\\r`` or ``\\n`` only, never at a form
+feed, vertical tab or Unicode line separator.
 
 A fence that is never closed runs to the end of the file, as CommonMark says.
 :func:`unterminated_block` reports where it opened, so refcheck fails on it
@@ -66,6 +68,12 @@ _HTML_BLOCK_ENDS = tuple(
         "markdown_it.rules_block.html_block"
     ).HTML_SEQUENCES[:5]
 )
+# The line breaks markdown-it splits on (its NEWLINES_RE). str.splitlines() also
+# splits on \v, \f, \x1c-\x1e, \x85, U+2028 and U+2029, which would count more
+# lines than the token maps and hide a block that runs to the end.
+# The canonical opener reported for each of those types; None: the matched tag.
+_HTML_BLOCK_OPENERS = (None, "<!--", "<?", "<!", "<![CDATA[")
+_LINE_BREAK = re.compile(r"\r\n?|\n")
 _REFERENCE = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _HTML_ID = re.compile(r"<[a-zA-Z][^>]*?\s(?:id|name)\s*=\s*[\"']([^\"']+)[\"']")
 _BREAKS = ("softbreak", "hardbreak")
@@ -153,6 +161,14 @@ def links(text: str) -> list[Link]:
     return found
 
 
+def _lines(text: str) -> list[str]:
+    """The lines of ``text`` as the parser counts them, so they index its maps."""
+    lines = _LINE_BREAK.split(text)
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def _unclosed_fence(token: Token, lines: list[str]) -> bool:
     start, end = token.map
     marker = re.escape(token.markup[0]) + f"{{{len(token.markup)},}}"
@@ -161,11 +177,20 @@ def _unclosed_fence(token: Token, lines: list[str]) -> bool:
 
 
 def _unclosed_html(token: Token) -> str | None:
-    """The opener of an HTML block of types 1-5 that lacks its end, else None."""
+    """The canonical opener of a type 1-5 HTML block that lacks its end, or None.
+
+    Type 1 names its tag (``<pre``, ``<script``, …); the others are ``<!--``,
+    ``<?``, ``<!`` (a declaration) and ``<![CDATA[``.
+    """
     content = token.content.lstrip(" ")
-    for opener, ending in _HTML_BLOCK_ENDS:
-        if opener.search(content):
-            return None if ending.search(content) else content.split()[0]
+    for (opener, ending), canonical in zip(
+        _HTML_BLOCK_ENDS, _HTML_BLOCK_OPENERS, strict=True
+    ):
+        found = opener.search(content)
+        if found:
+            if ending.search(content):
+                return None
+            return canonical or f"<{found[1].lower()}"
     return None
 
 
@@ -177,7 +202,7 @@ def unterminated_block(text: str) -> tuple[int, str] | None:
     item) ends early hides nothing after it, so only one running to the end of
     the file counts.
     """
-    lines = text.replace("\r\n", "\n").splitlines()
+    lines = _lines(text)
     for token in _tokens(text):
         if token.map is None or token.map[1] < len(lines):
             continue
