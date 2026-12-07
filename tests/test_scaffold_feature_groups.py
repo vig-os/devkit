@@ -19,11 +19,12 @@ Refs: #2122
 from __future__ import annotations
 
 import filecmp
+import re
 from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.workflow_scaffold import scaffold
+from tests.workflow_scaffold import INIT_WORKSPACE, scaffold
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -196,3 +197,33 @@ def test_group_in_both_keys_aborts(tmp_path: Path, group: str) -> None:
     assert proc.returncode != 0
     assert f"'{group}' in DEVKIT_FEATURES_" in proc.stderr
     assert not (tmp_path / f"both-{group}" / ".github").exists()
+
+
+def _registry() -> dict[str, str]:
+    init = INIT_WORKSPACE.read_text(encoding="utf-8")
+    line = re.search(r"^FEATURE_GROUPS=\((.*)\)$", init, re.MULTILINE)
+    assert line, "init-workspace.sh must carry one FEATURE_GROUPS=(...) line"
+    return dict(entry.split(":") for entry in line.group(1).split())
+
+
+def test_registry_defaults() -> None:
+    """The nine existing groups are default-on; ``harness`` is default-off."""
+    assert _registry() == {**dict.fromkeys(DEFAULT_ON, "on"), "harness": "off"}
+
+
+def test_every_hook_row_group_is_registered() -> None:
+    """A typo in an ``inserted_hook_blocks`` group would never be active.
+
+    ``insert_missing_hook_blocks`` skips a row whose group is not active, and an
+    unregistered name is never active, so a misspelt group would silently stop
+    the hook from ever being inserted.
+    """
+    init = INIT_WORKSPACE.read_text(encoding="utf-8")
+    body = init.split("inserted_hook_blocks() {", 1)[1].split("\n}\n", 1)[0]
+    rows = re.findall(r"^\s*printf '%s\\n' '([^']*)'", body, re.MULTILINE)
+    assert rows, "no inserted_hook_blocks rows found"
+    groups = [row.split()[2] for row in rows if len(row.split()) == 3]
+    assert groups, "expected at least one grouped hook row"
+    registry = _registry()
+    for group in groups:
+        assert group in registry, f"hook row names unregistered group {group!r}"
