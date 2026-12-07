@@ -44,7 +44,7 @@ __all__ = ["Adr", "Config", "ConfigError", "Contract", "Milestone", "Ownership"]
 
 OWNERSHIP_PATH = "docs/process/ownership.yaml"
 LIVE_STATUSES = ("proposed", "accepted")
-_BULLET = re.compile(r"- ([A-Za-z][A-Za-z ]*): (.*)")
+_BULLET = re.compile(r"- ([A-Za-z][A-Za-z ]*):\s*(.*)")
 _NONE = "—"
 
 
