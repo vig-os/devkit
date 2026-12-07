@@ -123,6 +123,8 @@ def _build(path: str, raw: dict[str, Any], vocabulary: Vocabulary) -> Item:
         **{key: raw.get(key) for key in ("concern", "found_in", "repro")},
         **{key: raw[key] for key in ("key", "title", "kind", "milestone")},
         **{key: raw[key] for key in ("status", "summary")},
+        # aliases and depends_on are optional; the schema's `default: []` fill
+        # (contract.validate_document) guarantees both keys are present here.
         **{key: tuple(raw[key]) for key in ("areas", "source", "aliases")},
         depends_on=tuple(raw["depends_on"]),
     )
