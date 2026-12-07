@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-04-29T14:40:41Z
-updated: 2026-11-18T00:27:25Z
+updated: 2026-12-07T01:19:09Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/devkit/issues/529
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-18T01:22:36.931Z
+synced: 2026-12-07T11:17:38.944Z
 ---
 
 # [Issue 529]: [Dependency Dashboard](https://github.com/vig-os/devkit/issues/529)
@@ -25,11 +25,14 @@ This issue lists Renovate updates and detected dependencies. Read the [Dependenc
 The following updates have all been created. To force a retry/rebase of any, click on a checkbox below.
 
  - [ ] <!-- rebase-branch=renovate/pypi-certifi-vulnerability -->[build(pip): update dependency certifi to v2026.10.18 [security]](../pull/2068)
- - [ ] <!-- rebase-branch=renovate/actions-create-github-app-token-digest -->[chore(deps): update actions/create-github-app-token digest to 64ab729](../pull/1903)
- - [ ] <!-- rebase-branch=renovate/github-codeql-action-digest -->[chore(deps): update github/codeql-action digest to 33d7b85](../pull/1867)
- - [ ] <!-- rebase-branch=renovate/github-actions-(minor-and-patch) -->[ci(actions): update github-actions (minor and patch)](../pull/1868) (`actions/dependency-review-action`, `actions/download-artifact`, `actions/setup-node`, `actions/upload-artifact`, `aquasecurity/trivy`, `astral-sh/setup-uv`, `cachix/install-nix-action`, `docker/login-action`, `ossf/scorecard-action`, `sigstore/cosign-installer`)
- - [ ] <!-- rebase-branch=renovate/npm-(minor-and-patch) -->[build(npm): update dependency @devcontainers/cli to v0.90.0](../pull/1981)
- - [ ] <!-- rebase-branch=renovate/python-(minor-and-patch) -->[build(pip): update python (minor and patch)](../pull/1904) (`github-backup`, `pytest`, `pytest-docker`)
+ - [ ] <!-- rebase-branch=renovate/actions-create-github-app-token-digest -->[chore(deps): update actions/create-github-app-token digest to f418cff](../pull/1903)
+ - [ ] <!-- rebase-branch=renovate/github-codeql-action-digest -->[chore(deps): update github/codeql-action digest to 915412f](../pull/1867)
+ - [ ] <!-- rebase-branch=renovate/github-actions-(minor-and-patch) -->[ci(actions): update github-actions (minor and patch)](../pull/1868) (`actions/dependency-review-action`, `actions/download-artifact`, `actions/setup-node`, `actions/upload-artifact`, `anchore/sbom-action`, `aquasecurity/trivy`, `astral-sh/setup-uv`, `cachix/install-nix-action`, `dataaxiom/ghcr-cleanup-action`, `docker/login-action`, `ossf/scorecard-action`, `sigstore/cosign-installer`)
+ - [ ] <!-- rebase-branch=renovate/npm-(minor-and-patch) -->[build(npm): update dependency @devcontainers/cli to v0.92.0](../pull/1981)
+ - [ ] <!-- rebase-branch=renovate/python-(minor-and-patch) -->[build(pip): update python (minor and patch)](../pull/1904) (`bcrypt`, `github-backup`, `pytest`, `pytest-docker`, `pyyaml`)
+ - [ ] <!-- rebase-branch=renovate/pip-licenses-6.x -->[build(nix): update dependency pip-licenses to v6](../pull/2127)
+ - [ ] <!-- rebase-branch=renovate/cachix-cachix-action-18.x -->[ci(actions): update cachix/cachix-action action to v18](../pull/2128)
+ - [ ] <!-- rebase-branch=renovate/cachix-install-nix-action-32.x -->[ci(actions): update cachix/install-nix-action action to v32](../pull/2091)
  - [ ] <!-- rebase-branch=renovate/node-26.x -->[ci(actions): update dependency node to v26](../pull/1982)
  - [ ] <!-- rebase-branch=renovate/lock-file-maintenance -->[build(pip): lock file maintenance](../pull/1872)
  - [ ] <!-- rebase-all-open-prs -->**Click on this checkbox to rebase all open PRs at once**
@@ -41,9 +44,9 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>.github/actions/setup-env/action.yml (3)</summary>
 
- - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
- - `actions/setup-node v7.0.0@820762786026740c76f36085b0efc47a31fe5020` → [Updates: `v7.1.0`]
+ - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
+ - `actions/setup-node v7.0.0@820762786026740c76f36085b0efc47a31fe5020` → [Updates: `v7.2.0`]
 
 </details>
 
@@ -115,8 +118,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `ubuntu 26.04`
  - `ubuntu 26.04`
  - `ubuntu 26.04`
- - `aquasecurity/trivy v0.75.0` → [Updates: `v0.76.2`]
- - `aquasecurity/trivy v0.75.0` → [Updates: `v0.76.2`]
+ - `aquasecurity/trivy v0.75.0` → [Updates: `v0.77.0`]
+ - `aquasecurity/trivy v0.75.0` → [Updates: `v0.77.0`]
  - `ubuntu 26.04`
  - `ubuntu 26.04`
 
@@ -133,7 +136,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>.github/workflows/ghcr-cleanup.yml (2)</summary>
 
- - `dataaxiom/ghcr-cleanup-action v1.2.2@d52806a0dc70b430571a37da1fde39733ffd640f`
+ - `dataaxiom/ghcr-cleanup-action v1.2.2@d52806a0dc70b430571a37da1fde39733ffd640f` → [Updates: `v1.3.0`]
  - `ubuntu 26.04`
 
 </details>
@@ -141,11 +144,11 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>.github/workflows/home-matrix.yml (7)</summary>
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
+ - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
+ - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
  - `ubuntu 26.04-arm`
 
 </details>
@@ -153,8 +156,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>.github/workflows/nix-cachix.yml (4)</summary>
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
+ - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
  - `ubuntu 26.04`
 
 </details>
@@ -162,8 +165,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>.github/workflows/nix-image.yml (6)</summary>
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
+ - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
  - `docker/login-action v4.6.0@dbcb813823bdd20940b903addbd779551569679f` → [Updates: `v4.8.0`]
  - `docker/login-action v4.6.0@dbcb813823bdd20940b903addbd779551569679f` → [Updates: `v4.8.0`]
  - `ubuntu 26.04`
@@ -219,7 +222,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `docker/login-action v4.6.0@dbcb813823bdd20940b903addbd779551569679f` → [Updates: `v4.8.0`]
- - `sigstore/cosign-installer v4.1.2@6f9f17788090df1f26f669e9d70d6ae9567deba6` → [Updates: `v4.1.3`]
+ - `sigstore/cosign-installer v4.1.2@6f9f17788090df1f26f669e9d70d6ae9567deba6` → [Updates: `v4.1.4`]
  - `actions/create-github-app-token v3@bcd2ba49218906704ab6c1aa796996da409d3eb1` → [Updates: `v3`]
  - `actions/create-github-app-token v3@bcd2ba49218906704ab6c1aa796996da409d3eb1` → [Updates: `v3`]
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
@@ -264,11 +267,11 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `actions/create-github-app-token v3@bcd2ba49218906704ab6c1aa796996da409d3eb1` → [Updates: `v3`]
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `sigstore/cosign-installer v4.1.2@6f9f17788090df1f26f669e9d70d6ae9567deba6` → [Updates: `v4.1.3`]
+ - `sigstore/cosign-installer v4.1.2@6f9f17788090df1f26f669e9d70d6ae9567deba6` → [Updates: `v4.1.4`]
  - `docker/login-action v4.6.0@dbcb813823bdd20940b903addbd779551569679f` → [Updates: `v4.8.0`]
  - `actions/download-artifact v8.0.1@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c` → [Updates: `v8.0.2`]
- - `anchore/sbom-action v0.24.3@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c`
- - `anchore/sbom-action v0.24.3@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c`
+ - `anchore/sbom-action v0.24.3@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c` → [Updates: `v0.24.4`]
+ - `anchore/sbom-action v0.24.3@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c` → [Updates: `v0.24.4`]
  - `actions/upload-artifact v7.0.1@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` → [Updates: `v7.0.2`]
  - `actions/attest-build-provenance v4.2.2@4d101475d8b20a2381f78447822ac1eab6504dd8`
  - `actions/attest-build-provenance v4.2.2@4d101475d8b20a2381f78447822ac1eab6504dd8`
@@ -283,7 +286,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `actions/github-script v9.0.0@3a2844b7e9c422d3c10d287c895573f7108da1b3`
  - `ubuntu 26.04`
  - `ubuntu 26.04`
- - `aquasecurity/trivy v0.75.0` → [Updates: `v0.76.2`]
+ - `aquasecurity/trivy v0.75.0` → [Updates: `v0.77.0`]
  - `ubuntu 26.04`
  - `ubuntu 26.04`
  - `ubuntu 26.04`
@@ -294,7 +297,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>.github/workflows/renovate-validate.yml (4)</summary>
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `actions/setup-node v7.0.0@820762786026740c76f36085b0efc47a31fe5020` → [Updates: `v7.1.0`]
+ - `actions/setup-node v7.0.0@820762786026740c76f36085b0efc47a31fe5020` → [Updates: `v7.2.0`]
  - `ubuntu 26.04`
  - `node 24` → [Updates: `26`]
 
@@ -303,7 +306,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>.github/workflows/scorecard.yml (4)</summary>
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `ossf/scorecard-action v2.4.4@2d1146689b8cda280b9bc96326124645441f03bc` → [Updates: `v2.5.0`]
+ - `ossf/scorecard-action v2.4.4@2d1146689b8cda280b9bc96326124645441f03bc` → [Updates: `v2.6.0`]
  - `github/codeql-action v4@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2` → [Updates: `v4`]
  - `ubuntu 26.04`
 
@@ -317,8 +320,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `aquasecurity/trivy-action v0.36.0@ed142fd0673e97e23eac54620cfb913e5ce36c25`
  - `actions/upload-artifact v7.0.1@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` → [Updates: `v7.0.2`]
  - `ubuntu 26.04`
- - `aquasecurity/trivy v0.75.0` → [Updates: `v0.76.2`]
- - `aquasecurity/trivy v0.75.0` → [Updates: `v0.76.2`]
+ - `aquasecurity/trivy v0.75.0` → [Updates: `v0.77.0`]
+ - `aquasecurity/trivy v0.75.0` → [Updates: `v0.77.0`]
 
 </details>
 
@@ -350,7 +353,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `actions/create-github-app-token v3@bcd2ba49218906704ab6c1aa796996da409d3eb1` → [Updates: `v3`]
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`]
+ - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
  - `vig-os/commit-action v0.3.3@7ba7e1ae17547813e708d4cc6a771a09f978f724`
  - `actions/create-github-app-token v3@bcd2ba49218906704ab6c1aa796996da409d3eb1` → [Updates: `v3`]
  - `ubuntu 26.04`
@@ -361,7 +364,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
  - `actions/create-github-app-token v3@bcd2ba49218906704ab6c1aa796996da409d3eb1` → [Updates: `v3`]
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`]
+ - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
  - `vig-os/commit-action v0.3.3@7ba7e1ae17547813e708d4cc6a771a09f978f724`
  - `actions/create-github-app-token v3@bcd2ba49218906704ab6c1aa796996da409d3eb1` → [Updates: `v3`]
  - `ubuntu 26.04`
@@ -371,7 +374,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>assets/smoke-test/.github/workflows/direnv-smoke.yml (5)</summary>
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`]
+ - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
  - `ubuntu 26.04`
  - `ubuntu 26.04`
  - `ubuntu 26.04`
@@ -407,9 +410,9 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>assets/workspace/.github/actions/setup-devkit-toolchain/action.yml (3)</summary>
 
- - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`]
- - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866`
- - `astral-sh/setup-uv v10.2.0@c18668ad3cf93ea998bef934396af7bb5c839dc7` → [Updates: `v10.3.3`]
+ - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
+ - `cachix/cachix-action v17@38b082610b782e7e93e209c35fd730d399dee866` → [Updates: `v18`]
+ - `astral-sh/setup-uv v10.2.0@c18668ad3cf93ea998bef934396af7bb5c839dc7` → [Updates: `v10.4.2`]
 
 </details>
 
@@ -450,7 +453,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `actions/create-github-app-token v3@bcd2ba49218906704ab6c1aa796996da409d3eb1` → [Updates: `v3`]
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`]
+ - `cachix/install-nix-action v31.11.1@13d8dd58da0234aa297dedd986986ccb8e7f3e24` → [Updates: `v31.11.5`, `v32.1.0`]
  - `actions/create-github-app-token v3@bcd2ba49218906704ab6c1aa796996da409d3eb1` → [Updates: `v3`]
 
 </details>
@@ -531,7 +534,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 <details><summary>assets/workspace/.github/workflows/scorecard.yml (4)</summary>
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
- - `ossf/scorecard-action v2.4.4@2d1146689b8cda280b9bc96326124645441f03bc` → [Updates: `v2.5.0`]
+ - `ossf/scorecard-action v2.4.4@2d1146689b8cda280b9bc96326124645441f03bc` → [Updates: `v2.6.0`]
  - `github/codeql-action v4@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2` → [Updates: `v4`]
  - `ubuntu 26.04`
 
@@ -568,7 +571,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>package.json (1)</summary>
 
- - `@devcontainers/cli 0.89.0` → [Updates: `0.90.0`]
+ - `@devcontainers/cli 0.89.0` → [Updates: `0.92.0`]
 
 </details>
 
@@ -580,16 +583,16 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>pyproject.toml (19)</summary>
 
- - `github-backup ==0.65.1` → [Updates: `==0.68.0`]
+ - `github-backup ==0.65.1` → [Updates: `==0.69.1`]
  - `jinja2 ==3.1.6`
  - `pexpect ==4.9.0`
  - `pytest ==9.1.1` → [Updates: `==9.2.0`]
- - `pyyaml ==6.0.3`
+ - `pyyaml ==6.0.3` → [Updates: `==6.0.4`]
  - `testinfra ==6.0.0`
  - `rich ==15.0.0`
- - `pip-licenses ==5.5.5`
+ - `pip-licenses ==5.5.5` → [Updates: `==6.0.1`]
  - `bandit ==1.9.4`
- - `pip-licenses ==5.5.5`
+ - `pip-licenses ==5.5.5` → [Updates: `==6.0.1`]
  - `bandit ==1.9.4`
  - `pytest ==9.1.1` → [Updates: `==9.2.0`]
  - `pytest-cov ==7.1.0`
@@ -597,7 +600,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `pytest-docker ==3.2.5` → [Updates: `==3.2.6`]
  - `pexpect ==4.9.0`
  - `testcontainers ==4.15.0`
- - `bcrypt ==5.0.0`
+ - `bcrypt ==5.0.0` → [Updates: `==5.1.0`]
  - `certifi lock file @ 2026.7.22` → [Updates: `lock file @ 2026.10.18`]
 
 </details>
@@ -617,7 +620,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>flake.nix (1)</summary>
 
- - `pip-licenses 5.5.5`
+ - `pip-licenses 5.5.5` → [Updates: `6.0.1`]
 
 </details>
 

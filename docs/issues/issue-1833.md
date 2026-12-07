@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-10-05T18:36:28Z
-updated: 2026-10-05T21:36:42Z
+updated: 2026-12-01T17:36:44Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/1833
-comments: 3
+comments: 4
 labels: feature, priority:medium, area:workspace, effort:large
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: 1496, 1831, 1810, 1826, 1832
-synced: 2026-10-06T08:50:56.655Z
+synced: 2026-12-01T19:00:41.425Z
 ---
 
 # [Issue 1833]: [Tracking: cold adoption of devkit by a Rust project](https://github.com/vig-os/devkit/issues/1833)
@@ -101,4 +101,22 @@ The whole stack (#1835–#1840) is merged into `dev` after final review, all gre
 `prepare-release` cut `release/1.19.0`. Release PR #1841 to `main` has c-vigo as reviewer. `1.19.0-rc1` gets published once #1841's CI is fully green.
 
 The Rust-adoption items here close when 1.19.0 lands on `main`. #1748 and #1783 stay open ("Release (later)", blocked on #1778/#1786).
+
+---
+
+# [Comment #4]() by [gerchowl]()
+
+_Posted on December 1, 2026 at 05:36 PM_
+
+Another cold Rust adoption (devkit 1.19.2, 2026-12-01): a private multi-crate workspace with its own large justfile, pre-commit hooks and CI. Findings, filed or +1'd:
+
+- #2101: no feature-powerset or MSRV check, and the seeded `rust-version = 1.95` can't be built from fleet nixpkgs.
+- #2102: no mutation-testing gate for validators.
+- #2103: the `unwrap_used`/`expect_used` lint levels aren't seeded, and the test-helper exemption isn't documented.
+- #2104: the installer ignores an exported `DEVKIT_FEATURES_DISABLED`, overwrites an existing `justfile`, and has no merge path for an existing pre-commit config.
+- #2095 (+1): test fixtures are dropped from the source; worked around with `extraSrcFiles`.
+- #1887 (+1): there's no shipped nextest config.
+
+What worked well: `deny.toml`, `clippy.toml`, `rustfmt.toml`, `mkRustProject`'s check suite once the fixtures are included, and `.vig-os` profile keys once seeded.
+
 

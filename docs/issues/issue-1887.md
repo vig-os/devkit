@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-10-14T19:40:20Z
-updated: 2026-10-14T19:40:20Z
+updated: 2026-12-01T17:36:43Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/1887
-comments: 0
+comments: 1
 labels: feature, area:ci, effort:medium, area:testing
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-10-15T07:15:46.370Z
+synced: 2026-12-01T19:00:40.830Z
 ---
 
 # [Issue 1887]: [[FEATURE] Rust: ship a nextest config (ci profile, timeouts, JUnit), one test entrypoint with doctests, configurable partitions](https://github.com/vig-os/devkit/issues/1887)
@@ -54,4 +54,15 @@ Downstream Rust repos; managed files change, so it's a minor bump.
 ### Changelog Category
 
 Added
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 1, 2026 at 05:36 PM_
+
+Data point from a second Rust adopter (devkit 1.19.2, 2026-12-01). The adopter added `just rust-test` = `cargo nextest run --workspace --all-features`, followed by `cargo test --doc` because nextest can't run doctests, plus a CI job for it. A shipped nextest config, with a ci profile, timeouts and JUnit output, plus one test entrypoint that includes doctests, would replace that hand-rolled pair.
+
+Related gates the same adoption needed, filed separately: #2101 (feature powerset + MSRV) and #2102 (cargo-mutants, which also runs with `--test-tool nextest`).
+
 

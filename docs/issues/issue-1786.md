@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-09-29T15:53:01Z
-updated: 2026-09-29T15:53:01Z
+updated: 2026-12-07T15:21:36Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/1786
-comments: 0
+comments: 1
 labels: feature, area:workspace, area:workflow, semver:minor
 assignees: none
 milestone: none
 projects: none
 parent: 1770
 children: none
-synced: 2026-09-30T08:17:35.633Z
+synced: 2026-12-07T17:55:58.789Z
 ---
 
 # [Issue 1786]: [[FEATURE] Release asset builder: managed tag-push build + upload + attest into the train draft](https://github.com/vig-os/devkit/issues/1786)
@@ -54,4 +54,16 @@ A single owner of "what is on the Release". It unblocks PyPI byte identity and g
 Added
 
 Refs: #1769, #1770
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 03:21 PM_
+
+**Scope additions from the #1754 data-lane spike:**
+
+- [ ] **Extract upload + attest as a composite**, `.github/actions/release-asset-upload` (`gh release upload --clobber` into the draft, then `attest-build-provenance`). `release-assets.yml` and the data lane (#1754) both call it.
+- [ ] **Tag-glob collision:** with an empty `DEVKIT_TAG_PREFIX` the natural trigger glob is `*`, which also matches data tags (`data-2026.12.0`) and would run `dist-*` into a data release draft. Use `<prefix>[0-9]*` **plus** an in-job semver assertion. Test: a `data-*` tag push does not run the builder.
+
 

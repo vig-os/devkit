@@ -2,8 +2,9 @@
 # Customize in justfile.project. Bugs / missing tools: https://github.com/vig-os/devkit/issues
 
 # Self-polling devkit upgrade (#1296). Weekly (and on explicit dispatch) this
-# checks for a newer devkit release and, when found, runs the full-fidelity
-# `install.sh --force` upgrade — the .vig-os pin, the flake.lock `vigos` node and
+# checks for a newer devkit release — within the pinned MAJOR on the schedule;
+# only an explicit dispatch crosses a major (#2131) — and, when found, runs the
+# full-fidelity `install.sh --force` upgrade — the .vig-os pin, the flake.lock `vigos` node and
 # the full scaffold regeneration move together, with the commit made inside the
 # project shell so consumer hooks run — then opens the adoption PR. Renovate-style
 # pull: no devkit-side action at release time, no consumer registry, and no
@@ -31,11 +32,12 @@ on:  # yamllint disable-line rule:truthy
   # targets the right base itself.
   schedule:
     - cron: '0 6 * * 1'
-  # Explicit version (final or rc) — the release-train / lane-re-bump path.
+  # Explicit version (final or rc) — the release-train / lane-re-bump path, and
+  # the only way to cross a devkit major (#2131).
   workflow_dispatch:
     inputs:
       version:
-        description: 'Devkit version to adopt (final or rc, e.g. 1.5.0 or 1.5.0-rc1)'
+        description: 'Devkit version to adopt (final or rc, e.g. 1.5.0 or 1.5.0-rc1); the only way to cross a major'
         required: true
         type: string
 
@@ -97,7 +99,7 @@ jobs:
     permissions:
       # The branch and PR are created with the minted App token (a dedicated
       # identity, so the PR triggers CI); the default token stays read-only
-      # for the public releases/latest query.
+      # for the public release-list query.
       contents: read
     outputs:
       # Consumed by the `report` job (#1530) so a failure alert can name the
@@ -152,33 +154,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Prerelease-aware semver compare: returns 0 (true) when $1 >= $2,
-          # treating a prerelease (X.Y.Z-rc1) as LOWER than its release (X.Y.Z).
-          # Load-bearing for the "current or ahead" no-op: a consumer on an rc of
-          # a newer train must never be downgraded to the older final.
-          version_ge() {
-            local a="$1" b="$2"
-            local acore="${a%%-*}" bcore="${b%%-*}"
-            local apre="" bpre=""
-            [ "$a" != "$acore" ] && apre="${a#*-}"
-            [ "$b" != "$bcore" ] && bpre="${b#*-}"
-            local i ai bi
-            local -a av bv
-            IFS='.' read -ra av <<< "$acore"
-            IFS='.' read -ra bv <<< "$bcore"
-            for i in 0 1 2; do
-              ai="${av[$i]:-0}"; bi="${bv[$i]:-0}"
-              if [ "$ai" -gt "$bi" ]; then return 0; fi
-              if [ "$ai" -lt "$bi" ]; then return 1; fi
-            done
-            # Equal cores: release > prerelease; prerelease compared lexically.
-            if [ -z "$apre" ] && [ -z "$bpre" ]; then return 0; fi
-            if [ -z "$apre" ]; then return 0; fi
-            if [ -z "$bpre" ]; then return 1; fi
-            [ "$apre" = "$bpre" ] && return 0
-            [ "$(printf '%s\n%s\n' "$apre" "$bpre" | LC_ALL=C sort | head -n1)" = "$bpre" ]
-          }
-
           CURRENT="$(sed -n 's/^DEVKIT_VERSION=//p' .vig-os | head -n1)"
           if [ -z "$CURRENT" ]; then
             echo "::error::.vig-os has no DEVKIT_VERSION pin."
@@ -188,6 +163,9 @@ jobs:
           # names the pin the repo is stuck on (#1530).
           echo "current=${CURRENT}" >> "$GITHUB_OUTPUT"
 
+          # The version decision lives in the managed helper (#2131): it emits
+          # proceed / target / train / branch-suffix / major-crossing, logs to
+          # stderr, and fails closed on any malformed version.
           if [ "$EVENT_NAME" = "schedule" ]; then
             # Opt-out knob: gates the schedule path only. Empty (default) or any
             # value other than the literal `false` keeps auto-upgrade enabled.
@@ -197,37 +175,20 @@ jobs:
               echo "proceed=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            # releases/latest excludes prereleases and drafts by construction, so
-            # cron never proposes an rc.
-            TARGET="$(gh api repos/vig-os/devkit/releases/latest --jq .tag_name | sed 's/^v//')"
+            # Every release, not the `latest` endpoint: that is the newest of
+            # ANY major, and a new major must never arrive as a scheduled PR.
+            # The helper keeps the newest non-draft, non-prerelease release
+            # within the pin's major, so cron never proposes an rc either.
+            gh api --paginate --slurp 'repos/vig-os/devkit/releases?per_page=100' \
+              > "$RUNNER_TEMP/devkit-releases.json"
+            bash .github/scripts/devkit-upgrade-target.sh schedule "$CURRENT" \
+              < "$RUNNER_TEMP/devkit-releases.json" >> "$GITHUB_OUTPUT"
           else
-            TARGET="${DISPATCH_VERSION#v}"
+            # An explicit version is adopted as given; it is the only way to
+            # cross a major, and the helper flags that crossing.
+            bash .github/scripts/devkit-upgrade-target.sh dispatch "$CURRENT" "$DISPATCH_VERSION" \
+              >> "$GITHUB_OUTPUT"
           fi
-
-          # Validate the resolved version (defence-in-depth: TARGET flows into
-          # later shell / gh / git commands). A strict semver shape also rejects
-          # any hostile dispatch input before it can reach those sinks.
-          if ! printf '%s' "$TARGET" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::Refusing to act on malformed target version: '${TARGET}'."
-            exit 1
-          fi
-
-          if [ "$EVENT_NAME" = "schedule" ] && version_ge "$CURRENT" "$TARGET"; then
-            echo "Current pin ${CURRENT} is at or ahead of latest ${TARGET}; no-op."
-            echo "proceed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # The adoption branch keys on the TRAIN (prerelease stripped) so
-          # rc1 -> rc2 -> final within a train reuse the same branch/PR; the
-          # commit + PR title carry the exact installed version.
-          TRAIN="${TARGET%%-*}"
-          {
-            echo "proceed=true"
-            echo "target=${TARGET}"
-            echo "train=${TRAIN}"
-            echo "branch-suffix=$(echo "${TRAIN}" | tr '.' '-')"
-          } >> "$GITHUB_OUTPUT"
 
       - name: Create the upgrade branch
         id: branch
@@ -493,6 +454,8 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TARGET: ${{ steps.resolve.outputs.target }}
           BRANCH: ${{ steps.branch.outputs.name }}
+          CURRENT: ${{ steps.resolve.outputs.current }}
+          MAJOR_CROSSING: ${{ steps.resolve.outputs.major-crossing }}
           FLAKE_BUMP: ${{ steps.upgrade.outputs.flake-bump }}
           HOOK_DRIFT: ${{ steps.upgrade.outputs.hook-drift }}
           HOOK_RECONCILE: ${{ steps.upgrade.outputs.hook-reconcile }}
@@ -506,6 +469,11 @@ jobs:
           # stranded-issue cleanup this replaced was #1347).
           TITLE="chore: adopt devkit ${TARGET}"
           BODY="$(printf 'Automated devkit upgrade to %s via install.sh --force.\n\nReview the scaffold + flake.lock diff and merge. Release notes: https://github.com/vig-os/devkit/releases/tag/%s\n' "$TARGET" "$TARGET")"
+          # A dispatched major crossing (#2131): breaking changes ride along, so
+          # the reviewer is told before the scaffold diff.
+          if [ "$MAJOR_CROSSING" = "true" ]; then
+            BODY="$(printf '%s\n**Major version crossing** — this adoption moves devkit from %s to %s (explicit dispatch; scheduled runs stay within the current major). Read the release notes and MIGRATION.md for the breaking changes before merging.\n' "$BODY" "$CURRENT" "$TARGET")"
+          fi
           # The flake-input outcome (#1497): a skipped advance is a decision
           # the consumer makes, not a silent no-op — put it where they review.
           if [ -n "$FLAKE_BUMP" ]; then

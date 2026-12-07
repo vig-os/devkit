@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-09-29T15:45:33Z
-updated: 2026-10-14T19:40:25Z
+updated: 2026-12-06T00:04:55Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/1784
-comments: 2
+comments: 3
 labels: feature, area:workspace, area:workflow, semver:minor
 assignees: none
 milestone: none
 projects: none
 parent: 1776
 children: none
-synced: 2026-10-15T07:15:48.794Z
+synced: 2026-12-06T10:09:47.484Z
 ---
 
 # [Issue 1784]: [[FEATURE] Nix: seeded CI cache + opt-in trusted release-cache push](https://github.com/vig-os/devkit/issues/1784)
@@ -69,5 +69,19 @@ Two points for this design, from running crane-based Rust repos with self-hosted
 
 1. **Push the crane intermediates, not just the dev shell.** The expensive, reusable paths are `cargoArtifacts` (the `buildDepsOnly` output) and the check derivations. If only the dev-shell closure reaches the cache, every runner still rebuilds the dependency graph. Pushing `buildDepsOnly` outputs from trusted branches (main/dev) gives PR builds a warm start without ever giving them a token, which fits #1881.
 2. **Leave room for a self-hosted backend.** Teams with their own build hosts often run Attic, with server-side signing and LRU GC. If the push step is written against a small interface (substituter URL + public key + a push command from secrets), a non-Cachix backend becomes configuration rather than a fork. One operational note on Attic: with the default SQLite backend, highly parallel pushes contend on the write lock. Push with low parallelism (`-j 2`) or use Postgres.
+
+
+---
+
+# [Comment #3]() by [gerchowl]()
+
+_Posted on December 6, 2026 at 12:04 AM_
+
+Scope note from epic #2115. Two adjustments would let this issue serve any cache, not only Cachix:
+
+- **Pusher-agnostic.** The trusted push step should call a pusher the consumer configures (a `cachix push`, an `attic push` or any other command), with the token supplied by the consumer's secrets. devkit should not hard-code Cachix or describe attic as the alternative to avoid. Self-hosted consumers already run attic.
+- **What to push = `ci.publish`** (#2108): the dependency derivation, dev shell and toolchain, not just the release closure. Those are what make CI and fresh worktrees warm.
+
+The release-cache vs CI-cache split in this issue stays exactly as proposed. Same-repo PRs must never write to the cache that releases and other consumers trust.
 
 
