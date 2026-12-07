@@ -6,10 +6,12 @@ docstring names the bypass it kills.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import yaml
-from harness_fixtures import git, write_repo
+from harness_fixtures import consumer, git, write_repo
+from vig_utils.harness import events
 from vig_utils.harness.cli import main
 
 if TYPE_CHECKING:
@@ -64,8 +66,10 @@ def run(root: Path, capsys: pytest.CaptureFixture[str], *args: str):
 
 
 def failures(root: Path, capsys: pytest.CaptureFixture[str], *args: str) -> list[str]:
+    """The failure lines of a run; warnings (telemetry, deprecations) are dropped."""
     code, _, err = run(root, capsys, *args)
     lines = [line.removeprefix("harness refcheck: ") for line in err.splitlines()]
+    lines = [line for line in lines if not line.startswith("warning: ")]
     assert (code == 0) is (lines == [])
     return [line for line in lines if not line.startswith("FAILED")]
 
@@ -76,8 +80,8 @@ def failures(root: Path, capsys: pytest.CaptureFixture[str], *args: str) -> list
 def test_listed_rules_report_ok_and_unlisted_ones_disabled(tmp_path, capsys):
     """Kills: an unlisted rule running anyway, or a run that prints nothing."""
     make(tmp_path, "R1, R3", **{"docs/a.md": "[gone](missing.md) [[alpha]]\n"})
-    code, out, err = run(tmp_path, capsys)
-    assert (code, err) == (0, "")
+    code, out, _ = run(tmp_path, capsys)
+    assert (code, failures(tmp_path, capsys)) == (0, [])
     lines = out.splitlines()
     assert lines[:3] == ["R1: ok", "R2: disabled", "R3: ok"]
     assert lines[3:10] == [f"R{n}: disabled" for n in range(4, 11)]
@@ -423,3 +427,120 @@ def test_r5_passes_when_the_index_matches_and_fails_without_one(tmp_path, capsys
     assert failures(tmp_path, capsys) == []
     (tmp_path / "docs/probes.md").unlink()
     assert failures(tmp_path, capsys) == ["R5: docs/probes.md: index not found"]
+
+
+# --- the harness.refcheck event (ADR-harness §3) ------------------------------
+
+LANES = "events: {lanes: [lane-a]}\n"
+ENV = ("OTEL_RESOURCE_ATTRIBUTES", "role=ci,lane=lane-a")
+
+
+def plain(value):
+    """An OTLP AnyValue (decoded by events.validate) as a plain Python value."""
+    if isinstance(value, dict) and len(value) == 1:
+        ((kind, inner),) = value.items()
+        if kind == "kvlistValue":
+            return {key: plain(item) for key, item in inner.items()}
+        if kind == "arrayValue":
+            return [plain(item) for item in inner]
+        return inner
+    return value
+
+
+def events_of(root: Path) -> list[dict]:
+    """Every recorded event as {"name", "resource", "attributes"}, validated."""
+    sink = root / ".harness/events.jsonl"
+    found = []
+    for line in sink.read_text().splitlines() if sink.exists() else []:
+        doc = events.validate(json.loads(line))
+        (resource_logs,) = doc["resourceLogs"]
+        (record,) = resource_logs["scopeLogs"][0]["logRecords"]
+        found.append(
+            {
+                "name": record["eventName"],
+                "resource": plain(
+                    {"kvlistValue": resource_logs["resource"]["attributes"]}
+                ),
+                "attributes": plain({"kvlistValue": record["attributes"]}),
+            }
+        )
+    return found
+
+
+def consumer_repo(root: Path, rules: str, **files: str) -> Path:
+    """A git repo with the manifest and AGENTS.md the event stamp needs."""
+    files = {ITEMS: yaml.safe_dump([item("alpha")]), "src/core/a.py": "", **files}
+    files |= {"tests/core/test_a.py": ""}
+    consumer(root, f"refcheck: {{rules: [{rules}]}}\n" + LANES, **files)
+    git(root, "init", "-q", "-b", "main")
+    return root
+
+
+def test_a_run_records_one_refcheck_event(tmp_path, capsys, monkeypatch):
+    """Kills: a run recording nothing, or an event that miscounts its rules."""
+    monkeypatch.setenv(*ENV)
+    consumer_repo(tmp_path, "R1, R2", **{"docs/a.md": "[[gone]] [[alpha]]\n"})
+    assert failures(tmp_path, capsys) == [
+        "R1: docs/a.md:1: [[gone]] resolves to no key or alias"
+    ]
+    (event,) = events_of(tmp_path)
+    attributes = event["attributes"]
+    duration = attributes.pop("duration_ms")
+    assert event["name"] == "harness.refcheck"
+    assert attributes == {
+        "outcome": "fail",
+        "failures": {"R1": 1},
+        "rules_enabled": ["R1", "R2"],
+        "files_checked": 4,
+    }
+    assert duration >= 0
+    assert (event["resource"]["role"], event["resource"]["lane"]) == ("ci", "lane-a")
+    (tmp_path / "docs/a.md").write_text("[[alpha]]\n")
+    assert failures(tmp_path, capsys) == []
+    assert events_of(tmp_path)[1]["attributes"]["outcome"] == "pass"
+    assert "failures" not in events_of(tmp_path)[1]["attributes"]
+
+
+def test_a_rule_that_cannot_read_its_inputs_records_error(
+    tmp_path, capsys, monkeypatch
+):
+    """Kills: an R6 run without a base recorded as an ordinary failure or a pass."""
+    monkeypatch.setenv(*ENV)
+    consumer_repo(tmp_path, "R1, R6")
+    assert failures(tmp_path, capsys) == [
+        "R6: compares against the base; run harness refcheck with --base <ref>"
+    ]
+    (event,) = events_of(tmp_path)
+    assert event["attributes"]["outcome"] == "error"
+    assert "failures" not in event["attributes"]
+
+
+def test_the_event_is_stamped_from_the_base(tmp_path, capsys, monkeypatch):
+    """Kills: a PR bumping its own harness version onto its own telemetry."""
+    monkeypatch.setenv(*ENV)
+    consumer_repo(tmp_path, "R1")
+    commit(tmp_path)
+    harness = tmp_path / "docs/process/harness.yaml"
+    harness.write_text(harness.read_text().replace("1.0.0", "1.1.0"))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
+    assert failures(tmp_path, capsys) == []
+    versions = [e["resource"]["harness.version"] for e in events_of(tmp_path)]
+    assert versions == ["1.0.0", "1.1.0"]
+
+
+def test_telemetry_never_gates(tmp_path, capsys, monkeypatch):
+    """Kills: an unwritable sink or a missing manifest changing the verdict."""
+    monkeypatch.setenv(*ENV)
+    consumer_repo(tmp_path, "R1")
+    (tmp_path / ".harness").write_text("not a directory\n")
+    code, _, err = run(tmp_path, capsys)
+    assert code == 0
+    assert "harness refcheck: warning: harness.refcheck not recorded: " in err
+    (tmp_path / ".harness").unlink()
+    (tmp_path / ".vig-os").unlink()
+    code, _, err = run(tmp_path, capsys)
+    assert code == 0
+    assert err == (
+        "harness refcheck: warning: harness.refcheck not recorded: .vig-os: not found\n"
+    )
+    assert events_of(tmp_path) == []
