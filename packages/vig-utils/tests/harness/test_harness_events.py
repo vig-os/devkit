@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import re
 
 import pytest
@@ -241,7 +242,7 @@ def test_the_envelope_is_closed_at_every_level():
     assert "scope: Additional properties are not allowed ('attributes'" in rejected(doc)
 
     doc = line("harness.land")
-    doc["resourceLogs"].append(doc["resourceLogs"][0])
+    doc["resourceLogs"].append(copy.deepcopy(doc["resourceLogs"][0]))
     assert "$.resourceLogs: [" in rejected(doc)
 
     doc = line("harness.land")
