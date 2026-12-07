@@ -477,11 +477,16 @@ def consumer_repo(root: Path, rules: str, **files: str) -> Path:
 
 
 def test_a_run_records_one_refcheck_event(tmp_path, capsys, monkeypatch):
-    """Kills: a run recording nothing, or an event that miscounts its rules."""
+    """Kills: a run recording nothing, or an event that miscounts its rules
+    (one failure per rule instead of the rule's failure count)."""
     monkeypatch.setenv(*ENV)
-    consumer_repo(tmp_path, "R1, R2", **{"docs/a.md": "[[gone]] [[alpha]]\n"})
+    adr = "docs/adr/0002-no-scope.md"
+    files = {"docs/a.md": "[[gone]] [[alpha]] [[lost]]\n", adr: "# N\n- Areas: —\n"}
+    consumer_repo(tmp_path, "R1, R2, R9", **files)
     assert failures(tmp_path, capsys) == [
-        "R1: docs/a.md:1: [[gone]] resolves to no key or alias"
+        "R1: docs/a.md:1: [[gone]] resolves to no key or alias",
+        "R1: docs/a.md:1: [[lost]] resolves to no key or alias",
+        f"R9: {adr}: header has no Scope line",
     ]
     (event,) = events_of(tmp_path)
     attributes = event["attributes"]
@@ -489,16 +494,35 @@ def test_a_run_records_one_refcheck_event(tmp_path, capsys, monkeypatch):
     assert event["name"] == "harness.refcheck"
     assert attributes == {
         "outcome": "fail",
-        "failures": {"R1": 1},
-        "rules_enabled": ["R1", "R2"],
-        "files_checked": 4,
+        "failures": {"R1": 2, "R9": 1},
+        "rules_enabled": ["R1", "R2", "R9"],
+        "files_checked": 5,
     }
     assert duration >= 0
     assert (event["resource"]["role"], event["resource"]["lane"]) == ("ci", "lane-a")
     (tmp_path / "docs/a.md").write_text("[[alpha]]\n")
+    (tmp_path / adr).write_text("# N\n- Scope: —\n- Areas: —\n")
     assert failures(tmp_path, capsys) == []
     assert events_of(tmp_path)[1]["attributes"]["outcome"] == "pass"
     assert "failures" not in events_of(tmp_path)[1]["attributes"]
+
+
+def test_config_that_cannot_load_records_error(tmp_path, capsys, monkeypatch):
+    """Kills: a broken config recording no event, so the failure is invisible.
+
+    harness.yaml stays schema-valid (the stamp reads it) but points tracking at a
+    directory without milestones.yaml, so loading the config fails.
+    """
+    monkeypatch.setenv(*ENV)
+    consumer_repo(tmp_path, "R1")
+    harness = tmp_path / "docs/process/harness.yaml"
+    harness.write_text(harness.read_text() + "tracking: {dir: docs/nowhere}\n")
+    code, _, _ = run(tmp_path, capsys)
+    assert code == 1
+    (event,) = events_of(tmp_path)
+    attributes = event["attributes"]
+    attributes.pop("duration_ms")
+    assert attributes == {"outcome": "error", "rules_enabled": []}
 
 
 def test_a_rule_that_cannot_read_its_inputs_records_error(

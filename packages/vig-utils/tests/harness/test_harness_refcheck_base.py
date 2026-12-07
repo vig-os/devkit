@@ -346,3 +346,13 @@ def test_r10_trailing_whitespace_on_an_existing_note_is_no_change(tmp_path, caps
     make(tmp_path, "R10", **{ADR1: noted + BODY})
     edit(tmp_path, ADR1, noted.replace("ADR-0002  ", "ADR-0002") + BODY)
     assert failures(tmp_path, capsys, "--base", "HEAD") == []
+
+
+def test_r10_an_adr_cannot_be_superseded_by_itself(tmp_path, capsys):
+    """Kills: 'superseded by <own number>' unfreezing an ADR that names itself."""
+    make(tmp_path, "R10")
+    own = HEAD.replace("accepted", "superseded by 0001")
+    edit(tmp_path, ADR1, own.replace("\n", "\n> Superseded by ADR-0001\n", 1) + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:3: an ADR cannot be superseded by itself (0001)"
+    ]

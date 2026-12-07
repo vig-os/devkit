@@ -159,3 +159,28 @@ def test_r8_an_unclosed_fence_fails_instead_of_hiding_the_rest(tmp_path, capsys)
         "R8: docs/a.md:3: code fence is never closed; the rest of the file is not "
         "checked"
     ]
+
+
+def test_r8_a_line_break_before_the_default_is_the_single_space(tmp_path, capsys):
+    """Kills: a soft or hard line break hiding a stale default from the check."""
+    text = (
+        "`setting:batch.size`\n(default `300`)\n\n"
+        "`setting:batch.ratio`\\\n(default `0.25`)\n\n"
+        '`setting:batch.name`\n(default `"x"`)\n'
+    )
+    with_settings(tmp_path, text)
+    assert failures(tmp_path, capsys) == [
+        f"R8: docs/a.md:1: setting:batch.size shows default 300, but {SETTINGS} "
+        "has 400",
+        f"R8: docs/a.md:4: setting:batch.ratio shows default 0.25, but {SETTINGS} "
+        "has 0.5",
+    ]
+
+
+def test_r8_prose_after_a_reference_starting_with_default_fails(tmp_path, capsys):
+    """Kills: '(default behaviour applies)' read as no default and passing silently."""
+    with_settings(tmp_path, "`setting:batch.size` (default behaviour applies)\n")
+    assert failures(tmp_path, capsys) == [
+        "R8: docs/a.md:1: setting:batch.size: write a shown default as "
+        "(default `VALUE`)"
+    ]
