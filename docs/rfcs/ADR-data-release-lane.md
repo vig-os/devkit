@@ -73,7 +73,7 @@ up the cycle's single approval.
 | Key | Default | Meaning |
 |---|---|---|
 | `DEVKIT_DATA_RELEASE` | `false` | `true` scaffolds the lane's workflows and recipes. |
-| `DEVKIT_DATA_TAG_PREFIX` | `data-` | Data tag namespace. Must be non-empty and must never match the code tag regex; validated at scaffold time. |
+| `DEVKIT_DATA_TAG_PREFIX` | `data-` | Data tag namespace. Must be non-empty, must not equal `DEVKIT_TAG_PREFIX`, and neither prefix may be a string prefix of the other (so a code prefix `v` and a data prefix `v2` are refused — a `v2026.12.0` tag would otherwise satisfy both lanes' tag classifiers). An explicit empty assignment is rejected loudly (delete the key to pick up the default). Validated at scaffold time (fix-round-1 J3). |
 | `DEVKIT_DATA_VERSION_SOURCE` | — (required when enabled) | `<repo-relative path>#<RFC 6901 JSON pointer>`. The file shape stays consumer-owned. |
 
 The keys are registered in the `resolve-toolchain` allowlist. The lane is its
@@ -149,7 +149,10 @@ and `DATA_SIGNING_KEY_PASSWORD`. Key material is written to `RUNNER_TEMP` under
 
 1. **`preflight`** — `data-release preflight`. Checks that the version source is
    readable and valid, the public key is committed, and the signing secret and
-   App secrets are present. Runs before any ref moves.
+   App secrets are present. Each secret's **presence only** reaches the
+   preflight shell (compared to `''` in a workflow expression and passed as
+   `--secret-present NAME=true|false`, fix-round-1 #1279) so the preflight
+   step never has the secret value in-scope. Runs before any ref moves.
 2. **`resolve`** — reads the claimed version and the `(tag × release)` state.
    Exits green with no outputs when there is nothing to do.
 
@@ -160,22 +163,58 @@ and `DATA_SIGNING_KEY_PASSWORD`. Key material is written to `RUNNER_TEMP` under
    | yes | no | resume |
    | no | no | release |
 
-   "Is there a release?" is decided by HTTP 404 specifically.
+   "Is there a release?" is decided by HTTP 404 specifically, read from the
+   status line returned by `gh api -i` — a stderr-substring classifier
+   would misread a 403 or 5xx as absence and mint a duplicate.
 3. **`verify`** — `uses: ./.github/workflows/ci.yml` (which gains
-   `workflow_call`). No bytes are published that CI has not passed.
-4. **`package`** — `just data-pack`, then `data-release package` and sign, then
-   `data-release verify --offline` on the result.
-5. **`publish`**
-   - Pushes the tag with the Release App token via `git push` (the tag-ruleset
-     bypass actor).
-   - Creates a draft release and uploads the assets, then attests them with
+   `workflow_call`). No bytes are published that CI has not passed. The
+   caller declares a permissions set equal to the union of every called
+   `ci.yml` job's job-level permissions; a shape test pins this invariant
+   against future `ci.yml` changes (fix-round-1 W1).
+4. **`package`** — guarded by `if: github.ref == 'refs/heads/main'` (a
+   `workflow_dispatch` from a topic branch never signs, fix-round-1 W4).
+   Installs `minisign` via the shared `setup-minisign` composite action
+   (fix-round-1 W11, nixpkgs → `apt-get` fallback), probes the consumer's
+   `just data-pack` (which `justfile.gh` deliberately does not ship — `just`
+   errors on duplicate recipes imported across `justfile.gh` and
+   `justfile.project`, fix-round-1 J1), then runs `just data-pack`,
+   `data-release package --commit $(git rev-parse HEAD)` **with no signing
+   env in scope** (fix-round-1 W3), and a **separate** sign step that writes
+   `$DATA_SIGNING_KEY` to `$RUNNER_TEMP/minisign.key` under `umask 077` with
+   a `shred` trap. On a `resume`, checkout targets the tag's existing
+   commit (not `github.sha`) so the archive is bit-identical to the first
+   attempt (fix-round-1 W5). Uploads only `MANIFEST.json`,
+   `MANIFEST.json.minisig` and the archives named in the signed manifest as
+   a run artefact (fix-round-1 W2).
+5. **`publish`** — guarded by `if: github.ref == 'refs/heads/main'` and
+   bound to a **`data-release` deployment environment** (fix-round-1 W4 —
+   same pattern as `DEVKIT_COMMIT_APP_ENVIRONMENT` for the code lane), whose
+   deployment branch policy names `main` as the only admitted ref. Setup is
+   the consumer's responsibility — a bound job whose environment does not
+   exist auto-creates an unprotected one — and the data-side setup is
+   documented in `docs/DATA_RELEASE.md`.
+   - Pushes the tag with the Release App token via `git push` (the
+     tag-ruleset bypass actor); the token is supplied only to that one
+     `git push` and never persisted to `.git/config` (fix-round-1 W7).
+   - Creates or adopts a draft release and uploads only the signed
+     manifest, its `.minisig` and the archives declared in
+     `MANIFEST.json` (fix-round-1 W2 — a `"$OUTDIR"/*` glob would publish
+     unsigned stray files), then attests the archive with
      `actions/attest-build-provenance`.
-   - Undrafts with **`GITHUB_TOKEN`** and **`--latest=false`**. `GITHUB_TOKEN`
-     fires no `release: published` workflows, so code publish lanes never run
-     on a data tag.
-6. **`landed`** — `data-release verify <tag>`, unauthenticated where the repo
-   is public. Checks that every asset is `uploaded`, that its `.digest` equals
-   the manifest, and that the signature verifies.
+   - Undrafts with **`GITHUB_TOKEN`** and **`--latest=false`**.
+     `GITHUB_TOKEN` fires no `release: published` workflows, so code
+     publish lanes never run on a data tag.
+6. **`landed`** — `data-release verify <tag>` followed by
+   `data-release reconcile --tag <tag>` so the asset `state=uploaded` and
+   `.digest == manifest` cross-checks reuse reconcile's logic rather than
+   a weaker inline check (fix-round-1 W12). Downloads carry an
+   `Authorization: token $GH_TOKEN` header when set, so private repos
+   verify without a second code path (fix-round-1 C4).
+7. **`mirror`** — calls `./.github/workflows/data-release-mirror.yml`
+   (`workflow_call`) with the published tag as input (fix-round-1 W10,
+   previously the mirror seam was never invoked). No blanket
+   `secrets: inherit` on the call: a mirror that needs a secret declares
+   it on the called workflow.
 
 `concurrency: group: data-release, cancel-in-progress: false`. There is no
 `paths:` filter, because it only evaluates 300 changed files; `resolve`
