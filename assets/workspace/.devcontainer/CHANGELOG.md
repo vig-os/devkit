@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `harness judge record` validates the provider's answer against the prepared call's type, computes the confidence (s1's probability, or the haiku majority share over `judge.haiku_samples` samples; none for `self`), applies the owner-only, high-stakes and low-confidence escalation and emits `harness.judge`; a caller can never pass a confidence
   - Model names are lowercased before they are recorded (`Clef` becomes `clef`); a call is recorded once, only after `prepare`, and a provider other than a pinned `judge.provider` is refused
   - `harness judge verdict <call_id> right|wrong|unsure` emits `harness.judge.verdict` for a recorded call
+  - `harness judge prepare` reads an `@FILE` input through one open handle, for at most 4 bytes per allowed character plus one, so a file that grows after it was opened is still refused unread; the call state is written whole before it is fsynced
 
 ### Changed
 

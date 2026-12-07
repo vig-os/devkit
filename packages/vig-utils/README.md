@@ -371,8 +371,10 @@ harness judge verdict <call_id> right|wrong|unsure [--root PATH]
   is a config error.
 - `--input NAME=@FILE` reads the file as UTF-8, relative to the current
   directory; `NAME=VALUE` takes the value as written, and `NAME=@@text` passes
-  the literal `@text`. Only a regular file is read, and it is sized first: a
-  file over 4 bytes per allowed character cannot fit and is refused unread.
+  the literal `@text`. Only a regular file is read, through one open handle
+  and for at most `4 * max_chars + 1` bytes (a UTF-8 character takes at most 4
+  bytes): a longer file is refused without being read whole, even if it grew
+  after it was opened.
   Every input of the type must be given once; an unknown, repeated,
   unreadable or over-long input is refused, never truncated.
 - Prints one JSON object: `call_id` (a UUIDv4), `type`, `use_case`, `kind`,
