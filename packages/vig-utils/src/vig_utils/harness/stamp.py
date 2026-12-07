@@ -38,8 +38,11 @@ MANIFEST_PATH = ".vig-os"
 _WILDCARDS = frozenset("*?[")
 
 
-def manifest_value(source: Source, key: str) -> str:
-    """The value of ``key`` in ``.vig-os``; raise ConfigError when missing, empty or repeated."""
+def manifest_value(source: Source, key: str, default: str | None = None) -> str:
+    """The value of ``key`` in ``.vig-os``; raise ConfigError when missing, empty or repeated.
+
+    With a ``default``, a missing or empty key reads as that default instead.
+    """
     text = source.read(MANIFEST_PATH)
     if text is None:
         raise ConfigError([f"{MANIFEST_PATH}: not found"])
@@ -53,6 +56,8 @@ def manifest_value(source: Source, key: str) -> str:
     if len(values) > 1:
         raise ConfigError([f"{MANIFEST_PATH}: {key} is set twice"])
     if not values or not values[0]:
+        if default is not None:
+            return default
         raise ConfigError([f"{MANIFEST_PATH}: {key} is missing"])
     if len(values[0]) != 1:
         raise ConfigError([f"{MANIFEST_PATH}: {key} is malformed"])

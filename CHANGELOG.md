@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - It also seeds `docs/process/harness.yaml` (the ADR-harness §2 defaults), `docs/process/ownership.yaml`, `docs/process/operating-model.md`, `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its `updated` date stamped with the scaffold date); they are written once, never overwritten and never pruned, and the seeds pass `harness check`
   - Every consumer, enabled or not, gets two unconditional lines: `import? 'justfile.harness'` in the managed root `justfile` and `.harness/` in the managed `.gitignore`
   - Disabling `harness` prunes only `justfile.harness`; a file at a harness path that devkit never wrote (no devkit banner) is neither pruned nor reported
+- **harness: `deliver`, and the `ci-local` trust boundary** ([#2122](https://github.com/vig-os/devkit/issues/2122))
+  - `harness deliver <sha>` (`just deliver <sha>`) runs `deliver.command <sha>`, read at that commit, with `HARNESS_DELIVER_REPORT`, `HARNESS_PR` (with `--pr`) and `deliver.settings` as JSON on standard input; exit 0 is green, 1 red, anything else an error, and a missing hook is a visible `skipped`
+  - The hook's numeric report fields go into the `harness.deliver` event; an invalid report is dropped with a warning and the outcome stands
+  - `ci-local` now refuses a fork PR (exit 2), rejects a `gh pr view` answer that is not the expected JSON, and fails before posting any status when `DEVKIT_REPO` is unset at the base
+  - `ci-local` documents its trust boundary: it runs the PR head's code with your credentials, so run it only on PRs you would run anyway
 - **harness: `ci-local`, the local gate** ([#2122](https://github.com/vig-os/devkit/issues/2122))
   - `harness ci-local <pr>` (`just ci-local <pr>`) resolves the PR's head SHA, reads the gate at the PR's base, posts `gate.local_context` as a pending commit status, runs each `gate.steps` step as `just <step>` in the dev shell of a clean detached worktree at that SHA, then posts success or failure and removes the worktree
   - Steps run in order and the gate stops at the first that does not pass: exit 1 is `fail`, any other non-zero exit or a dev shell that cannot start is `error`; the command exits 0 on pass, 1 on fail or error, and 2 when it refuses (`DEVKIT_MODE` `devcontainer` or `bare`, which have no flake)
