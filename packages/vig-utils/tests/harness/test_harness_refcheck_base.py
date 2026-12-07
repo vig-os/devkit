@@ -230,6 +230,8 @@ def test_r10_a_bad_supersession_note_fails(tmp_path, capsys):
     ]
     edit(tmp_path, ADR1, superseded + "\n" + note + BODY)
     assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:2: Status: superseded by 0002 needs a '> Superseded by "
+        "ADR-0002' note added under the title",
         f"R10: {ADR1}:5: changed in a frozen accepted ADR",
         f"R10: {ADR1}:6: changed in a frozen accepted ADR",
     ]
@@ -279,3 +281,66 @@ def test_r10_a_note_on_the_base_is_frozen_with_the_body(tmp_path, capsys):
     assert failures(tmp_path, capsys, "--base", "HEAD") == [
         f"R10: {ADR1}:2: the supersession note of a frozen ADR may not change"
     ]
+
+
+def test_r10_superseding_needs_the_note_and_an_existing_adr(tmp_path, capsys):
+    """Kills: Status moved to superseded with no note, or naming no ADR at the head."""
+    make(tmp_path, "R10")
+    edit(tmp_path, ADR1, HEAD.replace("accepted", "superseded by 0002") + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:2: Status: superseded by 0002 needs a '> Superseded by "
+        "ADR-0002' note added under the title"
+    ]
+    gone = HEAD.replace("accepted", "superseded by 0009")
+    edit(tmp_path, ADR1, gone.replace("\n", "\n> Superseded by ADR-0009\n", 1) + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:3: superseded by 0009, which is not an ADR at the head"
+    ]
+
+
+def test_r10_only_known_header_keys_may_change(tmp_path, capsys):
+    """Kills: a new or edited header bullet smuggling content into a frozen ADR,
+    or a second Status bullet overriding the first."""
+    make(tmp_path, "R10", **{ADR1: HEAD + "- Owner: core team\n" + BODY})
+    edit(tmp_path, ADR1, HEAD + "- Owner: someone else\n- Decision: Drop it\n" + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:5: changed in a frozen accepted ADR",
+        f"R10: {ADR1}:6: changed in a frozen accepted ADR",
+        f"R10: {ADR1}: header line '- Owner: core team' removed from a frozen "
+        "accepted ADR",
+    ]
+    doubled = HEAD + "- Owner: core team\n- Status: accepted\n"
+    edit(tmp_path, ADR1, doubled + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:6: changed in a frozen accepted ADR"
+    ]
+
+
+def test_r10_the_amendment_heading_must_match_exactly(tmp_path, capsys):
+    """Kills: '## Amendments' or '## Amendmentally' passing as an amendment."""
+    make(tmp_path, "R10")
+    for heading in ("## Amendment", "## Amendment: scope", "## Amendment\t2"):
+        edit(tmp_path, ADR1, HEAD + BODY + f"\n{heading}\n\nok\n")
+        assert failures(tmp_path, capsys, "--base", "HEAD") == []
+    edit(tmp_path, ADR1, HEAD + BODY + "\n## Amendments\n\nok\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:14: appended text must start with a '## Amendment' heading"
+    ]
+
+
+def test_r10_an_amendment_inserted_mid_file_fails(tmp_path, capsys):
+    """Kills: an amendment section accepted anywhere but at the end."""
+    make(tmp_path, "R10")
+    inserted = BODY.replace("Keep it.\n", "Keep it.\n\n## Amendment\n\nx\n")
+    edit(tmp_path, ADR1, HEAD + inserted)
+    found = failures(tmp_path, capsys, "--base", "HEAD")
+    assert found
+    assert all(line.endswith("changed in a frozen accepted ADR") for line in found)
+
+
+def test_r10_trailing_whitespace_on_an_existing_note_is_no_change(tmp_path, capsys):
+    """Kills: a base note with trailing spaces reported as changed when untouched."""
+    noted = HEAD.replace("\n", "\n> Superseded by ADR-0002  \n", 1)
+    make(tmp_path, "R10", **{ADR1: noted + BODY})
+    edit(tmp_path, ADR1, noted.replace("ADR-0002  ", "ADR-0002") + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
