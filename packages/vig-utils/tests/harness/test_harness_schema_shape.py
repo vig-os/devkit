@@ -11,7 +11,7 @@ import yaml
 from harness_fixtures import TYPED
 from vig_utils.harness.contract import schema, validate_harness
 
-FILES = ("harness", "ownership", "milestones", "now", "events", "items")
+FILES = ("harness", "ownership", "milestones", "now", "events", "items", "judgment")
 
 # The only open keys ADR-harness §2 allows ("Unknown keys fail validation...
 # The only exceptions are the two opaque namespaces deliver.settings and x-*").
