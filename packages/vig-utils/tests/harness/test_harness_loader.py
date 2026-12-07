@@ -161,3 +161,11 @@ def test_adr_header_stops_at_the_first_blank_line_after_the_bullets(tmp_path: Pa
     )
     (adr,) = load_config(WorkTree(tmp_path)).adrs
     assert (adr.areas, adr.scope) == ((), ())
+
+
+@pytest.mark.parametrize("empty", ["- Scope:", "- Scope:   "])
+def test_an_empty_header_value_does_not_end_the_header(tmp_path: Path, empty: str):
+    """Kills: ``- Scope:`` ending the header, so R9 blames Areas instead of Scope."""
+    write_repo(tmp_path, adr=f"# T\n- Status: accepted\n{empty}\n- Areas: core\n\nx\n")
+    (adr,) = load_config(WorkTree(tmp_path)).adrs
+    assert (adr.status, adr.scope, adr.areas) == ("accepted", (), ("core",))
