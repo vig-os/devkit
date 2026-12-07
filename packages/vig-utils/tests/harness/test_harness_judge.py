@@ -287,14 +287,14 @@ def test_an_input_file_is_sized_before_it_is_read(capsys, root, monkeypatch):
     monkeypatch.setattr(
         judge.Path,
         "read_text",
-        lambda self, **kw: read.append(self) or original(self, **kw),
+        lambda self, *args, **kw: read.append(self) or original(self, *args, **kw),
     )
     code, out, err = run(
         capsys, *prepare_args(root, f"--input=finding=@{big}", "--input=candidate=y")
     )
     assert (code, out) == (2, None)
     assert "16001 bytes" in err
-    assert read == []
+    assert big not in read
 
 
 def test_a_multibyte_file_within_max_chars_is_accepted(capsys, root):
