@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-09-28T21:17:18Z
-updated: 2026-09-29T15:32:20Z
+updated: 2026-12-07T15:21:33Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/1754
-comments: 3
+comments: 4
 labels: feature
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-09-30T08:17:49.215Z
+synced: 2026-12-07T17:56:00.468Z
 ---
 
 # [Issue 1754]: [[FEATURE] Data release lane: CalVer data artefacts on their own tag namespace, with an integrity contract and a mirror-target seam (GH Releases / HF / OCI / DOI)](https://github.com/vig-os/devkit/issues/1754)
@@ -547,5 +547,90 @@ This is the strongest argument in the spike for §4's provider seam being *a cho
 [mat-vis#421](https://github.com/morepet/mat-vis/issues/421) (open): client returns 434 KB for a thumb whose HF `content-length` is 47 KB — a 9× served-vs-expected mismatch. Independent of its root cause, it is a live instance of §8's "the digest describes the stored object; consumers get something else", and an argument for the range-based served-bytes spot check being a real probe rather than a nicety.
 
 Acceptance criteria extended: declare/detect the regime; many-small confirmation reads a committed manifest + sentinels + expected counts with a test reproducing the >1000-entry pagination trap; pace commits against a **global per-repo** budget with `Retry-After` backoff; ship an orphan audit; ship the target probe and require it before fixing a layout.
+
+
+---
+
+# [Comment #4]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 03:21 PM_
+
+**Spike result (2026-12-07): design decisions after five independent reviews.** The reviews covered release architecture, integrity and signing, distribution and consumers, tooling and maintenance, and an empirical pre-mortem on `vig-os/tessera`. This comment replaces the parts of the body it contradicts. The ADR in `docs/rfcs/ADR-data-release-lane.md` will be the SSoT once it lands.
+
+## Decisions
+
+### 1. Package format: `archive+manifest` is the default; tessera is opt-in later
+We considered making `vig-os/tessera` (`.tsra`, payload files stored as opaque blob blocks, ADR-0038) the default package. It loses **for now**. A pre-mortem with the released alpha.9 CLI found:
+
+- **Older signed files are refused.** A signed `.tsra` written by alpha.1–alpha.5 is refused by alpha.9: `unsupported layout: a pre-ADR-0066 (alpha) layout … There is no migration (ADR-0066 rule 10)`. Both files declare `tessera_version "0.0.0"`. A published data release cannot be replaced (devkit hard rule 2), so it would become unverifiable two months after release.
+- **Directory paths are lost.** `blob-series` names blocks `file_NNNN` and keeps only the basename. On a 20k-file / 200-directory tree it stored `tex_00.png` 200 times, so the source tree cannot be rebuilt. Files are also read whole into RAM.
+- **File sha256 is not reproducible.** Identical inputs give the same `manifest_hash` but a different file sha256, because the unsealed `aux/provenance.json` carries a wall-clock `ingested_at` (tessera#824) and the hostname. Signing also changes the file bytes.
+- **`aux/` is unauthenticated.** A rewritten `aux/provenance.json` still prints `verify: OK`.
+- **The signature covers no release identity.** The ed25519 envelope binds `{alg, key_id, manifest_hash, signer, signed_at, key_format}` and nothing about the release, so a genuine older release served as a newer one still verifies.
+- **No OCI from the release binary.** It is built without the `cloud` feature, so `push`/`pull` are unavailable.
+
+What held up under attack: the seal, per-block blake3, tamper detection, byte-identical `extract`, and a deterministic `manifest_hash`. A 1 GiB blob verified in 0.38 s.
+
+The tessera prerequisites are filed upstream, and the opt-in provider waits on them (vig-os/tessera#1189–#1192, #824).
+
+**Default provider `archive+manifest`** (nucl-parquet's shape, devkit-owned):
+- a `tar.zst` archive (sharded under 2 GiB);
+- `MANIFEST.json`, a relpath → `{sha256, size}` map;
+- a minisign signature whose **trusted comment binds `version`, `tag`, `repo` and the sha256 of both the archive and the manifest**. The signature is verified against the **committed** public key before upload.
+
+Hard gates: file-count floor, archive members ≡ manifest keys (diff printed both ways), and signature required. GitHub artifact attestations are added on top as a separate provenance claim.
+
+### 2. Lane shape: standalone, three workflow files (down from five or more)
+"A second trigger feeding the managed publish machinery" does not work. The release seal from ADR-publish-lanes lives inside `promote-release.yml` behind a release PR and approval that a data refresh does not have. #1777, #1778, #1780 and #1786 are also not built yet. So the lane stays standalone and shares code **at the composite-action level**.
+
+| File | Ownership | Trigger | Notes |
+|---|---|---|---|
+| `data-release.yml` | managed | `push: branches: [main]` + `workflow_dispatch` (reconciles whatever the version file claims) | Absorbs `auto-tag-data.yml`: one workflow means no tag-event handoff and no "assert the downstream run appeared" machinery (#344/#350 root cause). Jobs: preflight → resolve the `(tag × release)` state → verify (calls `ci.yml`) → `just data-pack` → tag → draft → upload+attest → seal → undraft `--latest=false` → landing probe. `concurrency: data-release`, never cancel-in-progress. |
+| `data-release-reconcile.yml` | managed | weekly, off the hour, + dispatch | `GITHUB_TOKEN`, `issues: write`; opens, updates or closes a labelled tracking issue under `if: always()`. |
+| `data-release-mirror.yml` | seeded, consumer-owned, preserved | `workflow_call`, no-op default | HF/OCI/Zenodo recipes in docs only. Declared-state gating (variable enables, secret missing ⇒ fail). |
+
+Cut from the body: `release-data-extension.yml` (replaced by a repo-owned `just data-pack` recipe, consistent with ADR-publish-lanes' `just dist-*`); a separate preflight workflow (it becomes the lane's first job); the `bagit`, `oci-native` and `frictionless` providers; landing probes beyond GitHub Releases; `just data-release-probe-target`, which serves only the many-small HF regime (deferred).
+
+### 3. Credentials
+The data tag is pushed with the **Release App**, not the Commit App as §3/§7 said. The Release App is the tag-ruleset bypass actor (`docs/RELEASE_CYCLE.md`). The tag is created with `git push`, not `POST /git/refs`, per `promote-release.yml`.
+
+### 4. Tooling: one `vig-utils` console script, `data-release`; `just` recipes only forward args
+| Command | Purpose |
+|---|---|
+| `data-release version next [--date]` | next CalVer from tags (stdin) + the version file |
+| `data-release version write` | rewrites only the JSON-pointer scalar (`just data-bump`) |
+| `data-release version check --tag T` | the lane's `validate` step |
+| `data-release manifest build/check` | builds and checks the `archive+manifest` package (used by `just data-pack` helpers and the lane gates) |
+| `data-release verify <tag\|archive\|dir> [--offline] [--extracted] [--partial] [--json]` | **one verifier** for the landing probe, reconcile and consumers. Exit 0 ok, 1 tampered, 2 incomplete, 3 unsupported. Checks signature → trusted-comment version == requested tag → manifest → members. |
+| `data-release reconcile` | the invariant check; `just data-release-status` and the weekly workflow run the same code |
+| `data-release preflight` | version source readable, public key committed, App secrets present, workflow `active` |
+
+Exit codes: 0 ok, 1 invariant failure, 2 usage/config error (except `verify`, as above). Results go to stdout as `key=value` for `$GITHUB_OUTPUT`.
+
+**CalVer spelling:** `YYYY.M.MICRO`, never zero-padded (`2026.8.0`), PEP 440-normal, MICRO from 0, UTC. Regex `^\d{4}\.([1-9]|1[0-2])\.(0|[1-9]\d*)$`. Gaps are never refilled, and tombstoned tag names count as used. `version check` refuses a version that is not newer than the latest data tag. A stale month only warns. Only `calver` ships; `DEVKIT_DATA_VERSION_FORMAT` is dropped until someone needs another format (YAGNI).
+
+### 5. Collisions with the code train (must fix in this lane or in the named issue)
+1. `publish-release-extension.yml` fires on **any** `release: published`, so a data release would trigger crates.io/PyPI publish code. Fix: undraft data releases with `GITHUB_TOKEN`, which emits no workflow-triggering event, **and** add a code-prefix + semver assertion to the publish resolve step (#1778).
+2. The asset builder (#1786): with an empty `DEVKIT_TAG_PREFIX` a tag glob of `*` matches data tags. Use `<prefix>[0-9]*` plus an in-job semver check.
+3. Undraft with `--latest=false`, or `/releases/latest` starts resolving to the dataset.
+4. `ci.yml` has no `workflow_call` (and no `push`) trigger, so "verify before package" cannot call it today. Add `workflow_call` and check its concurrency key under a caller.
+5. A `paths:` filter only evaluates the first 300 changed files, so a many-small data merge silently skips the trigger. Trigger on every push to `main`, compare the version in the job, and let reconcile be the backstop.
+6. Give the lane its own feature group, so `DEVKIT_FEATURES_DISABLED=release` does not strip it from a data-only repo. Register `DEVKIT_DATA_*` in the resolve-toolchain key allowlist. Validate at scaffold time that the data prefix is non-empty and can never match the code tag regex.
+
+### 6. Consumer-facing rules (docs)
+- **Finding the latest release:** do not use `/releases/latest` (in nucl-parquet it already returns a code release), and do not scan a single 100-release page. Clients resolve the newest data release from the `data-` tag namespace. A signed `data-releases.json` index is a later follow-up.
+- **Verify before extract:** nucl-parquet's `download()` currently extracts without checking the signature; `data-release verify` is the reference.
+- **HF mirror recipe:** ships the real files plus the signed manifest at a pinned revision, never a container (mat-vis ADR-0012).
+
+### 7. Acceptance criteria changes
+- The nucl-parquet adoption criterion stands (`archive+manifest` is its format).
+- New: the six collision fixes above, each with a test.
+- New: `data-release verify --partial` distinguishes missing from tampered files.
+- Removed: the `bagit`/`oci-native`/`frictionless` providers, `probe-target`, and multi-target landing probes. These are follow-ups once a consumer needs them.
+
+### Follow-ups filed
+- tessera prerequisites for the opt-in provider: vig-os/tessera#1189 (format freeze + read-compat promise), vig-os/tessera#1190 (blob-series relative paths + streaming), vig-os/tessera#1191 (sealed release identity + per-member sha256), vig-os/tessera#1192 (cloud-enabled release binaries; `tessera-cli` crate-name clash), plus evidence on vig-os/tessera#824 (non-reproducible file bytes).
+- #1777/#1786: extract `release-asset-upload` and `release-seal` as composites so both lanes call them; comments posted there.
+- #1778: prefix/semver guard in the publish resolve step; comment posted there.
 
 

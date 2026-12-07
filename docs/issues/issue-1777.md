@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-09-29T15:45:12Z
-updated: 2026-09-29T15:53:43Z
+updated: 2026-12-07T15:21:35Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/1777
-comments: 0
+comments: 1
 labels: feature, area:workspace, area:workflow, semver:minor
 assignees: none
 milestone: none
 projects: none
 parent: 1770
 children: none
-synced: 2026-09-30T08:17:40.520Z
+synced: 2026-12-07T17:55:59.839Z
 ---
 
 # [Issue 1777]: [[FEATURE] Release seal: SHA256SUMS + attestation gate in promote-release before undrafting](https://github.com/vig-os/devkit/issues/1777)
@@ -68,4 +68,18 @@ Every consumer that publishes Release assets gets verified, checksummed releases
 Added
 
 Refs: #1769, #1770, #1746
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 03:21 PM_
+
+**Scope addition from the #1754 data-lane spike.** The data release lane (#1754) needs the same seal: verify attestations → write `SHA256SUMS` → attest the sums. It can't run inside `promote-release.yml`, because a data refresh has no release PR or approval. So that both lanes share one implementation:
+
+- [ ] Implement the seal as a composite action, `.github/actions/release-seal` (inputs: tag, mode `auto|verify|sums|off`, token), called by `promote-release.yml` and, later, by `data-release.yml`.
+- [ ] Keep the mode/degrade logic inside the composite, not the caller.
+
+Otherwise #1754 has to copy this logic. Design: #1754 (spike result comment).
+
 

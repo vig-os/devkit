@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-12-06T00:04:13Z
-updated: 2026-12-06T00:04:34Z
+updated: 2026-12-07T15:08:31Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/2114
-comments: 0
+comments: 1
 labels: feature, priority:low, area:workspace, effort:large
 assignees: none
 milestone: Backlog
 projects: none
 parent: none
 children: none
-synced: 2026-12-06T10:09:42.807Z
+synced: 2026-12-07T17:55:57.027Z
 ---
 
 # [Issue 2114]: [[FEATURE] mkPythonProject (uv2nix) and mkNodeProject (pnpm) with the mkRustProject output shape](https://github.com/vig-os/devkit/issues/2114)
@@ -39,4 +39,15 @@ One build shape and one publish contract across Rust, Python and JS.
 ### Changelog Category
 
 Added
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 03:08 PM_
+
+Correction to this issue: `docs/rfcs/ADR-uv2nix-pyproject-nix.md` (accepted 2026-07-01) **defers** uv2nix adoption. Its scope is devkit's own `pythonEnv` and the image, and its concerns include regressing the live `uv` dev loop. This issue proposes uv2nix for **consumer project** builds, which that ADR did not evaluate. That is a different scope, but it overlaps.
+
+So `mkPythonProject` needs its own ADR, or an amendment that hits that ADR's *Reconsider if* triggers (a hermetic project venv), signed off by the ADR's maintainers, before any implementation. `mkNodeProject` is unaffected.
+
 
