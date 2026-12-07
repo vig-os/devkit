@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 from harness_fixtures import git
-from prcheck_fixtures import change, failures, last_event, make, run
+from prcheck_fixtures import advance_base, change, failures, last_event, make, run
 from vig_utils.harness import events
 from vig_utils.harness.cli import main
 
@@ -100,3 +100,12 @@ def test_every_run_records_a_valid_prcheck_event(tmp_path, capsys):
     assert last_event(tmp_path)["failures"] == {
         "kvlistValue": {"values": [{"key": "scope", "value": {"intValue": "1"}}]}
     }
+
+
+def test_the_diff_starts_at_the_merge_base_not_the_moved_base(tmp_path, capsys):
+    """Kills: diffing against the base tip, so base-only changes read as the PR's."""
+    make(tmp_path)
+    change(tmp_path, **{"src/core/x.py": "x\n"})
+    advance_base(tmp_path, **{"src/tools/later.py": "later\n"})
+    assert failures(tmp_path, capsys, "Implements: [[alpha]]") == []
+    assert last_event(tmp_path)["changed_files"] == {"intValue": "1"}

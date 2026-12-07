@@ -24,9 +24,11 @@ from prcheck_fixtures import (
     item,
     items,
     last_event,
+    last_resource,
     make,
     without_gh,
 )
+from vig_utils.harness.cli import main
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -349,3 +351,47 @@ def test_a_planning_pr_filing_an_edge_item_passes_the_filing_rules(tmp_path, cap
     make(tmp_path, "scope, edge_items")
     file_bug(tmp_path, bug("new-bug", NEW_BUG), **{NEW_BUG: "@xfail [[new-bug]]\n"})
     assert failures(tmp_path, capsys, "File a bug.\n") == []
+
+
+def test_binary_files_count_their_lines_unless_uncounted(tmp_path, capsys):
+    """Kills: a NUL byte making git call a file binary, so its lines go uncounted."""
+    make(tmp_path, "size_cap")
+    change(tmp_path, **{"src/core/blob.dat": "\x00\n" + "x\n" * 25})
+    assert failures(tmp_path, capsys, "Implements: [[alpha]]") == [
+        "size_cap: 26 counted changed lines, above batch.pr_max_changed_lines 20"
+    ]
+    make(tmp_path / "other", "size_cap", "batch: {uncounted: ['**/*.dat']}\n")
+    change(tmp_path / "other", **{"src/core/blob.dat": "\x00\n" + "x\n" * 25})
+    assert failures(tmp_path / "other", capsys, "Implements: [[alpha]]") == []
+
+
+@pytest.mark.parametrize("body", ["Implements: [[alpha]]", "File a bug."])
+def test_a_new_edge_item_cannot_claim_an_existing_test_as_its_repro(
+    tmp_path, capsys, body
+):
+    """Kills: naming another area's existing test as a repro to edit it freely."""
+    make(
+        tmp_path, "scope, edge_items", **{"tests/tools/test_tool.py": "def t(): pass\n"}
+    )
+    repro = "tests/tools/test_tool.py"
+    marked = "def t(): pass\n" + MARKED.format(key="new-bug") + "# rewritten\n"
+    file_bug(tmp_path, bug("new-bug", repro), **{repro: marked})
+    expected = (
+        f"scope: {repro} is outside the scope of this PR"
+        if body.startswith("Implements")
+        else f"scope: no Implements: line, and {repro} is not in always_allowed "
+        "or a filed repro test, so this is not a planning PR"
+    )
+    assert failures(tmp_path, capsys, body) == [expected]
+
+
+def test_an_error_event_keeps_the_base_lanes(tmp_path, capsys, monkeypatch):
+    """Kills: an error run recording lane ``unknown`` though the base names it."""
+    make(tmp_path, "scope", "events: {lanes: [lane-a]}\n")
+    change(tmp_path)
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "lane=lane-a")
+    argv = ["prcheck", "--root", str(tmp_path), "--base", "base"]
+    assert main([*argv, "--body-file", str(tmp_path / "none.md")]) == 1
+    capsys.readouterr()
+    assert last_event(tmp_path)["outcome"] == {"stringValue": "error"}
+    assert last_resource(tmp_path)["lane"] == "lane-a"

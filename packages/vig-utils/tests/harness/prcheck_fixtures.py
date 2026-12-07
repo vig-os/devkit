@@ -124,6 +124,13 @@ def change(root: Path, **files: str | None) -> None:
     commit(root)
 
 
+def advance_base(root: Path, **files: str) -> None:
+    """Commit ``files`` on ``base`` after the PR forked, then return to the PR."""
+    git(root, "switch", "-q", "base")
+    change(root, **files)
+    git(root, "switch", "-q", "main")
+
+
 def run(
     root: Path, capsys: pytest.CaptureFixture[str], body: str, *args: str
 ) -> tuple[int, str, list[str]]:
@@ -151,6 +158,13 @@ def without_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bin_dir.mkdir()
     (bin_dir / "git").symlink_to(shutil.which("git"))
     monkeypatch.setenv("PATH", str(bin_dir))
+
+
+def last_resource(root: Path) -> dict:
+    """The resource attributes of the last record, decoded."""
+    line = (root / ".harness/events.jsonl").read_text().splitlines()[-1]
+    resource = json.loads(line)["resourceLogs"][0]["resource"]
+    return {a["key"]: a["value"]["stringValue"] for a in resource["attributes"]}
 
 
 def last_event(root: Path) -> dict:

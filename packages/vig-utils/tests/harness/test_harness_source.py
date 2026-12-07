@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from harness_fixtures import git
 from vig_utils.harness.errors import ConfigError
-from vig_utils.harness.source import GitRef, WorkTree
+from vig_utils.harness.source import GitRef, Stat, WorkTree, parse_numstat
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -69,3 +69,28 @@ def test_symlinks_are_refused_alike_on_disk_and_at_a_ref(tmp_path: Path):
                 source.read(path)
         with pytest.raises(ConfigError, match="docs/linked: is a symlink"):
             source.list_files("docs/linked")
+
+
+def test_numstat_parses_plain_changes_and_renames():
+    """Kills: a rename's two paths misread, or counts swapped."""
+    output = b"3\t1\ta b.py\x00" + b"0\t0\t\x00old.py\x00n\xc3\xbc.py\x00"
+    assert parse_numstat(output) == [
+        Stat("a b.py", "a b.py", 3, 1),
+        Stat("old.py", "nü.py", 0, 0),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("output", "message"),
+    [
+        (b"-\t-\tlogo.png\x00", "numstat gave no line counts for 'logo.png'"),
+        (b"x\t1\ta.py\x00", "malformed numstat record 'x\\t1\\ta.py'"),
+        (b"nonsense\x00", "malformed numstat record 'nonsense'"),
+        (b"1\t2\t\x00old.py\x00", "malformed numstat record '1\\t2\\t'"),
+    ],
+)
+def test_numstat_without_line_counts_or_malformed_is_a_config_error(output, message):
+    """Kills: a binary or garbled record read as zero lines, or a ValueError crash."""
+    with pytest.raises(ConfigError) as caught:
+        parse_numstat(output)
+    assert caught.value.errors == [message]
