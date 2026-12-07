@@ -366,3 +366,114 @@ def test_devkit_data_release_block_excised_when_off(tmp_path: Path) -> None:
     assert "# >>> devkit:data-release" not in jg, (
         "the data-release recipe block must be excised when the lane is off"
     )
+
+
+# ── Defaults-equality pin (J4) ───────────────────────────────────────────────
+
+
+def _repo_root() -> Path:
+    from tests.workflow_scaffold import REPO_ROOT
+
+    return REPO_ROOT
+
+
+def _import_cli_defaults() -> tuple[str, str]:
+    """Load the CLI's two default constants, extending namespace path if needed.
+
+    vig_utils is installed as a namespace package but the data_release module
+    may live only in the in-repo source (newer than what the devshell ships).
+    Mirror test_data_release_cli_pinning.py's loader so both tests behave the
+    same way.
+    """
+    import sys
+
+    vig_utils_src = _repo_root() / "packages" / "vig-utils" / "src"
+    if str(vig_utils_src) not in sys.path:
+        sys.path.insert(0, str(vig_utils_src))
+    import vig_utils  # noqa: PLC0415
+
+    data_release_dir = vig_utils_src / "vig_utils" / "data_release"
+    if data_release_dir.is_dir() and str(vig_utils_src / "vig_utils") not in list(
+        vig_utils.__path__
+    ):
+        vig_utils.__path__.append(str(vig_utils_src / "vig_utils"))
+    from vig_utils.data_release.config import (  # noqa: PLC0415
+        DEFAULT_PUBKEY_PATH,
+        DEFAULT_TAG_PREFIX,
+    )
+
+    return DEFAULT_TAG_PREFIX, DEFAULT_PUBKEY_PATH
+
+
+def test_data_tag_prefix_default_is_identical_everywhere() -> None:
+    """The `data-` default must agree across every renderer (J4).
+
+    Five places ship a default for DEVKIT_DATA_TAG_PREFIX: the CLI Python
+    constant, the resolve-toolchain composite action, init-workspace.sh's
+    scaffold-time fallback, the publish-release-extension guard, and the
+    scaffolded justfile.gh. They cannot be derived from a single source
+    (Python vs. bash vs. GitHub Actions YAML), so pin their equality with
+    this test instead.
+    """
+    tag_prefix, _ = _import_cli_defaults()
+
+    assert tag_prefix == "data-", (
+        f"CLI's DEFAULT_TAG_PREFIX changed to {tag_prefix!r}; update "
+        "every renderer and this test together (J4)."
+    )
+
+    resolve_text = RESOLVE_ACTION.read_text(encoding="utf-8")
+    assert "DATA_TAG_PREFIX:-data-" in resolve_text, (
+        "resolve-toolchain's data-tag-prefix default must stay `data-` (J4)"
+    )
+
+    init_text = (_repo_root() / "assets" / "init-workspace.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "MANIFEST_DATA_TAG_PREFIX:-data-" in init_text, (
+        "init-workspace.sh's data-tag-prefix default must stay `data-` (J4)"
+    )
+
+    publish_ext = (
+        _repo_root()
+        / "assets"
+        / "workspace"
+        / ".github"
+        / "workflows"
+        / "publish-release-extension.yml"
+    ).read_text(encoding="utf-8")
+    assert "DATA_PREFIX:-data-" in publish_ext, (
+        "publish-release-extension.yml's data prefix default must stay `data-` (J4)"
+    )
+
+    jg_root = (_repo_root() / "justfile.gh").read_text(encoding="utf-8")
+    jg_dc = (
+        _repo_root() / "assets" / "workspace" / ".devcontainer" / "justfile.gh"
+    ).read_text(encoding="utf-8")
+    for label, text in (("justfile.gh", jg_root), (".devcontainer/justfile.gh", jg_dc)):
+        assert "PREFIX:-data-" in text, (
+            f"{label}'s PREFIX default must stay `data-` (J4)"
+        )
+
+
+def test_data_pubkey_default_is_identical_everywhere() -> None:
+    """The committed-pubkey path default matches across every renderer (J4)."""
+    _, pubkey_path = _import_cli_defaults()
+
+    expected = "docs/security/data-signing-key.pub"
+    assert expected == pubkey_path, (
+        f"CLI's DEFAULT_PUBKEY_PATH changed to {pubkey_path!r}; "
+        "update every renderer and this test together (J4)."
+    )
+
+    resolve_text = RESOLVE_ACTION.read_text(encoding="utf-8")
+    assert expected in resolve_text, (
+        f"resolve-toolchain's data-pubkey default must stay {expected!r} (J4)"
+    )
+
+    vig_os_template = (_repo_root() / "assets" / "workspace" / ".vig-os").read_text(
+        encoding="utf-8"
+    )
+    assert expected in vig_os_template, (
+        f".vig-os template must reference the default pubkey path {expected!r}"
+    )
