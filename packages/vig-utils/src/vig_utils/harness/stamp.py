@@ -11,6 +11,11 @@ same stamp on every host. Each function fails closed with a :class:`ConfigError`
   Each matched file contributes ``path\\0content\\0``, sorted by path, to one
   sha256. A glob that matches no file is an error, and so is a matched symlink
   or a file that is not UTF-8.
+
+Known limit: a working tree is read as it is on disk, so a broad glob such as
+``**`` also hashes untracked files (``.harness/events.jsonl`` among them) and
+the hash then moves with them. A git ref hashes tracked files only. Keep
+``harness_files`` to the config files it names by default.
 """
 
 from __future__ import annotations
