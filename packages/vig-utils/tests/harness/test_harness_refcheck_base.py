@@ -1,0 +1,260 @@
+"""``harness refcheck`` R6, R9 and R10 (ADR-harness §5; test port 8 and 9).
+
+R6 and R10 compare the working tree with ``--base``. Every case runs against
+synthetic fixture config in a temp git repo; its docstring names the bypass it
+kills.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import yaml
+from harness_fixtures import git
+from test_harness_refcheck import ADR1, INDEX, ITEMS, ONE_ROW, commit, failures, item
+from test_harness_refcheck import make as make_repo
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+HEAD = "# Core layout\n- Status: accepted\n- Scope: `src/core/**`\n- Areas: core\n"
+BODY = "\n## Decision\n\nKeep it.\n\n```md\n## Not a heading\n```\n"
+ADR2 = "docs/adr/0002-next.md"
+NEXT = "# Next\n- Status: proposed\n- Scope: —\n- Areas: core\n"
+ROWS = ONE_ROW + "- [0002](0002-next.md)\n"
+
+
+def make(root: Path, rules: str, **files: str) -> Path:
+    """A committed base whose accepted ADR 0001 has a body, plus ADR 0002."""
+    content = {ADR1: HEAD + BODY, ADR2: NEXT, INDEX: ROWS, **files}
+    make_repo(root, rules, **content)
+    commit(root)
+    return root
+
+
+def edit(root: Path, path: str, text: str) -> None:
+    (root / path).write_text(text)
+
+
+# --- base-ref invariants (test port 8) ----------------------------------------
+
+
+def test_r6_and_r10_without_a_base_fail_closed(tmp_path, capsys):
+    """Kills: the diff rules passing when there is nothing to compare against."""
+    make(tmp_path, "R6, R10")
+    assert failures(tmp_path, capsys) == [
+        "R6: compares against the base; run harness refcheck with --base <ref>",
+        "R10: compares against the base; run harness refcheck with --base <ref>",
+    ]
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
+
+
+def test_r10_an_unreadable_diff_fails_closed(tmp_path, capsys):
+    """Kills: a diff git cannot produce read as "nothing changed"."""
+    make(tmp_path, "R10")
+    tree = git(tmp_path, "rev-parse", "HEAD:src")
+    (tmp_path / ".git/objects" / tree[:2] / tree[2:]).unlink()
+    (found,) = failures(tmp_path, capsys, "--base", "HEAD")
+    assert found.startswith("R10: cannot diff the working tree against ")
+
+
+def test_r6_base_items_that_cannot_be_read_fail_closed(tmp_path, capsys):
+    """Kills: an unreadable base item file read as "no keys on the base"."""
+    make(tmp_path, "R6")
+    blob = git(tmp_path, "rev-parse", f"HEAD:{ITEMS}")
+    (tmp_path / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    (found,) = failures(tmp_path, capsys, "--base", "HEAD")
+    assert found == f"R6: {ITEMS}: cannot read blob at " + git(
+        tmp_path, "rev-parse", "HEAD"
+    )
+
+
+# --- R6 -----------------------------------------------------------------------
+
+
+def test_r6_no_key_or_alias_on_the_base_disappears(tmp_path, capsys):
+    """Kills: deleting an item, or dropping an alias, orphaning old [[refs]]."""
+    make(tmp_path, "R6")
+    edit(tmp_path, ITEMS, yaml.safe_dump([item("beta")]))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R6: {ITEMS}: key alpha on the base no longer resolves",
+        f"R6: {ITEMS}: alias old-alpha on the base no longer resolves",
+    ]
+
+
+def test_r6_a_rename_that_keeps_the_old_key_as_an_alias_passes(tmp_path, capsys):
+    """Kills: a false positive on the documented way to rename a key."""
+    make(tmp_path, "R6")
+    renamed = item("alpha-two", aliases=["alpha", "old-alpha"])
+    edit(tmp_path, ITEMS, yaml.safe_dump([renamed]))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
+
+
+def test_r6_reads_the_items_at_the_base_with_the_base_rules(tmp_path, capsys):
+    """Kills: a PR moving tracking.dir so the base keys are never read."""
+    make(tmp_path, "R6")
+    harness = tmp_path / "docs/process/harness.yaml"
+    harness.write_text(
+        harness.read_text() + "tracking: {dir: docs/elsewhere, "
+        "now_source: docs/tracking/now.yaml}\n"
+    )
+    edit(tmp_path, ITEMS, "[]\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R6: {ITEMS}: key alpha on the base no longer resolves",
+        f"R6: {ITEMS}: alias old-alpha on the base no longer resolves",
+    ]
+
+
+# --- R9 -----------------------------------------------------------------------
+
+
+def test_r9_every_adr_has_scope_and_areas(tmp_path, capsys):
+    """Kills: an ADR owning nothing silently, or a typo'd Scope read as none."""
+    files = {
+        ADR2: "# Next\n- Status: proposed\n- Areas: core\n",
+        "docs/adr/0003-c.md": "# C\n- Status: proposed\n- Scope:\n- Areas: —\n",
+        "docs/adr/0004-d.md": "# D\n- Status: proposed\n- Scope: src/**\n"
+        "- Areas: core, `docs`\n",
+        "docs/adr/0005-e.md": "# E\n- Status: proposed\n- Scope: `a/**`, `b`\n"
+        "\n- Areas: core\n",
+        "docs/adr/notes.md": "# Not an ADR\n",
+    }
+    make(tmp_path, "R9", **files)
+    assert failures(tmp_path, capsys) == [
+        f"R9: {ADR2}: header has no Scope line",
+        "R9: docs/adr/0003-c.md: Scope is empty; write — for none",
+        "R9: docs/adr/0004-d.md: Scope must be — or backticked globs, not 'src/**'",
+        "R9: docs/adr/0005-e.md: header has no Areas line",
+    ]
+
+
+# --- R10 (test port 9) --------------------------------------------------------
+
+
+def test_r10_header_lines_may_change(tmp_path, capsys):
+    """Kills: a false positive on the edits R10 allows (title, Scope, Areas)."""
+    make(tmp_path, "R10")
+    head = "# Core layout, renamed\n\n- Status: accepted\n- Scope: `src/**`\n"
+    edit(tmp_path, ADR1, head + "- Areas: core, docs\n" + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
+
+
+def test_r10_a_changed_body_line_fails_with_its_line(tmp_path, capsys):
+    """Kills: rewording a decision after it was accepted."""
+    make(tmp_path, "R10")
+    edit(tmp_path, ADR1, HEAD + BODY.replace("Keep it.", "Drop it.") + "\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:8: changed in a frozen accepted ADR"
+    ]
+
+
+def test_r10_inserted_and_removed_body_lines_fail(tmp_path, capsys):
+    """Kills: a decision edited by deleting or inserting, not rewording, lines."""
+    make(tmp_path, "R10")
+    edit(tmp_path, ADR1, HEAD + BODY.replace("Keep it.\n", ""))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:8: 1 line of the frozen body removed here"
+    ]
+    edit(tmp_path, ADR1, HEAD + "\nNew first line.\n" + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:5: changed in a frozen accepted ADR",
+        f"R10: {ADR1}:6: changed in a frozen accepted ADR",
+    ]
+
+
+def test_r10_sections_may_be_appended_under_the_amendment_heading(tmp_path, capsys):
+    """Kills: a false positive on an amendment, including one with subsections."""
+    make(tmp_path, "R10")
+    amended = "\n## Amendment (2026-12-07)\n\nNarrowed.\n\n### Detail\n\nx\n"
+    edit(tmp_path, ADR1, HEAD + BODY + amended + "\n## Amendment 2\n\ny\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
+
+
+def test_r10_appended_text_outside_an_amendment_fails(tmp_path, capsys):
+    """Kills: a new decision section, or bare text, appended to a frozen ADR."""
+    make(tmp_path, "R10")
+    edit(tmp_path, ADR1, HEAD + BODY + "\nAn afterthought.\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:14: appended text must start with a '## Amendment' heading"
+    ]
+    smuggled = "\n## Amendment\n\nok\n\n## Decision, revised\n\nDrop it.\n"
+    edit(tmp_path, ADR1, HEAD + BODY + smuggled)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:18: section appended to a frozen ADR is not under a "
+        "'## Amendment' heading"
+    ]
+
+
+def test_r10_custom_amendment_heading_comes_from_the_base(tmp_path, capsys):
+    """Kills: a PR renaming adr.amendment_heading to bless its own section."""
+    make(tmp_path, "R10")
+    harness = tmp_path / "docs/process/harness.yaml"
+    harness.write_text(
+        harness.read_text() + "adr: {amendment_heading: '## Decision'}\n"
+    )
+    edit(tmp_path, ADR1, HEAD + BODY + "\n## Decision 2\n\nDrop it.\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:14: appended text must start with a '## Amendment' heading"
+    ]
+
+
+def test_r10_a_supersession_note_may_be_added_with_the_status(tmp_path, capsys):
+    """Kills: a false positive on superseding an accepted ADR."""
+    make(tmp_path, "R10, R4")
+    superseded = HEAD.replace("accepted", "superseded by 0002")
+    note = "> Superseded by ADR-0002 [Next](0002-next.md)\n"
+    edit(tmp_path, ADR1, superseded.replace("\n", "\n" + note, 1) + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
+
+
+def test_r10_a_bad_supersession_note_fails(tmp_path, capsys):
+    """Kills: a note without the status change, naming another ADR, or misplaced."""
+    make(tmp_path, "R10")
+    note = "> Superseded by ADR-0002\n"
+    edit(tmp_path, ADR1, HEAD.replace("\n", "\n" + note, 1) + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:2: a supersession note needs Status: superseded by 0002"
+    ]
+    superseded = HEAD.replace("accepted", "superseded by 0002")
+    wrong = "> Superseded by ADR-0003\n"
+    edit(tmp_path, ADR1, superseded.replace("\n", "\n" + wrong, 1) + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:2: a supersession note needs Status: superseded by 0003"
+    ]
+    edit(tmp_path, ADR1, superseded + "\n" + note + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:5: changed in a frozen accepted ADR",
+        f"R10: {ADR1}:6: changed in a frozen accepted ADR",
+    ]
+
+
+def test_r10_an_accepted_adr_cannot_be_unaccepted(tmp_path, capsys):
+    """Kills: un-accepting an ADR in one PR to edit its body freely in the next."""
+    make(tmp_path, "R10")
+    edit(tmp_path, ADR1, HEAD.replace("accepted", "proposed") + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:2: an accepted ADR's status may only become superseded by "
+        "<number>, not 'proposed'"
+    ]
+
+
+def test_r10_only_adrs_accepted_on_the_base_are_frozen(tmp_path, capsys):
+    """Kills: freezing a proposed ADR, or an ADR quoting an accepted status line."""
+    quoting = NEXT + "\nIt was:\n\n- Status: accepted\n"
+    make(tmp_path, "R10", **{ADR2: quoting})
+    edit(tmp_path, ADR2, quoting.replace("It was", "It is now"))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
+
+
+def test_r10_deleting_or_renaming_a_frozen_adr_fails(tmp_path, capsys):
+    """Kills: a frozen ADR rewritten by moving it, with spaces and Unicode in names."""
+    make(tmp_path, "R10")
+    git(tmp_path, "mv", ADR1, "docs/adr/0001 core ü.md")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}: a frozen accepted ADR was renamed to docs/adr/0001 core ü.md"
+    ]
+    git(tmp_path, "rm", "-q", "docs/adr/0001 core ü.md")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}: a frozen accepted ADR was deleted"
+    ]
