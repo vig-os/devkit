@@ -19,8 +19,6 @@ import json
 import os
 import shutil
 import subprocess
-import urllib.error
-import urllib.request
 from typing import TYPE_CHECKING
 
 import pytest
@@ -306,7 +304,9 @@ def test_verify_tag_target_downloads_and_verifies(
         secret_key=minisign_keypair["secret"],
         pubkey=minisign_keypair["public"],
     )
-    # Intercept urllib.request.urlopen and serve bytes from ``source/``.
+    # Intercept the package-level download helper (fix-round-2 B1: the
+    # fetch now goes through an auth-stripping opener, not ``urlopen``
+    # directly, so patching ``urllib.request.urlopen`` is bypassed).
     source_files = {
         "MANIFEST.json": (source / "MANIFEST.json").read_bytes(),
         "MANIFEST.json.minisig": (source / "MANIFEST.json.minisig").read_bytes(),
@@ -315,27 +315,15 @@ def test_verify_tag_target_downloads_and_verifies(
         ).read_bytes(),
     }
 
-    class FakeResponse:
-        def __init__(self, data: bytes) -> None:
-            self._buf = io.BytesIO(data)
-
-        def __enter__(self) -> FakeResponse:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            self._buf.close()
-
-        def read(self, n: int = -1) -> bytes:
-            return self._buf.read(n)
-
-    def fake_urlopen(request: object, *args: object, **kwargs: object) -> FakeResponse:
-        url = request.full_url if hasattr(request, "full_url") else str(request)
-        name = url.rsplit("/", 1)[1]
+    def fake_download(
+        url: str, target: Path, *, chunk: int = 0, max_bytes: int | None = None
+    ) -> None:
+        name = url.rsplit("/", 1)[-1]
         if name not in source_files:
-            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
-        return FakeResponse(source_files[name])
+            raise dr.DataReleaseError(f"Download failed for {url}: HTTP 404 Not Found")
+        target.write_bytes(source_files[name])
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(dr.github, "_download", fake_download)
 
     code, stdout, stderr = _invoke(
         [

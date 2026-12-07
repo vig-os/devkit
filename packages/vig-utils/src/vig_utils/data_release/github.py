@@ -16,12 +16,14 @@ Refs: #1754
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
 import re
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import TYPE_CHECKING
 
@@ -74,6 +76,64 @@ def _auth_token() -> str | None:
     return os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
 
 
+class _AuthStrippingRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Strip ``Authorization`` on a cross-host redirect (fix-round-2 B1).
+
+    GitHub's private-asset endpoint redirects from ``api.github.com`` to a
+    short-lived signed storage URL on a different host; urllib's default
+    behaviour forwards every request header, leaking the token to the
+    storage host. This handler removes ``Authorization`` whenever the
+    next hop's host differs from the previous one, and leaves it in
+    place for same-host redirects (api.github.com -> api.github.com).
+    """
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: object,
+        code: int,
+        msg: str,
+        headers: object,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return None
+        if _same_host(req.full_url, newurl):
+            return new_req
+        # Rebuild with the Authorization header stripped. urllib's Request
+        # has both unredirected_hdrs and headers dicts; we remove the
+        # header from both so the next urlopen call does not re-add it.
+        new_req.remove_header("Authorization")
+        with contextlib.suppress(AttributeError):  # pragma: no cover -- defensive
+            new_req.unredirected_hdrs.pop("Authorization", None)
+        return new_req
+
+
+def _same_host(url_a: str, url_b: str) -> bool:
+    """True when ``url_a`` and ``url_b`` share scheme+host+port.
+
+    Compared case-insensitively on the host; a ``None`` port equals the
+    scheme's default (443 for https, 80 for http) so ``https://host`` and
+    ``https://host:443`` are the same.
+    """
+    pa = urllib.parse.urlsplit(url_a)
+    pb = urllib.parse.urlsplit(url_b)
+    if pa.scheme != pb.scheme:
+        return False
+    if (pa.hostname or "").lower() != (pb.hostname or "").lower():
+        return False
+    default_port = {"https": 443, "http": 80}.get(pa.scheme, 0)
+    return (pa.port or default_port) == (pb.port or default_port)
+
+
+# Hosts for which ``http://`` is allowed as a defense-in-depth exemption.
+# Only the loopback literals: a remote attacker cannot inject a URL that
+# points at the operator's own loopback interface and the local tests of
+# the redirect-handler need plain HTTP to run under ``socketserver``.
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
 def gh_download(
     url: str,
     target: Path,
@@ -83,24 +143,40 @@ def gh_download(
 ) -> None:
     """Fetch ``url`` to ``target`` streaming in 1 MiB chunks.
 
-    An ``Authorization: token <t>`` header is attached when the env
-    carries ``GH_TOKEN``/``GITHUB_TOKEN``; the GitHub release-download
-    host strips the header before redirecting to S3, so authenticated
-    downloads work for private repos without leaking the token to the
-    CDN. Everything else (timeout, size cap, broad HTTP/URL error
-    catch) is the fix-round-1 F8 hardening.
+    When ``GH_TOKEN`` / ``GITHUB_TOKEN`` is set the request carries an
+    ``Authorization: token <t>`` header plus ``Accept:
+    application/octet-stream`` (the GitHub REST contract for private
+    release-asset downloads). Redirects to a different host strip the
+    Authorization header so the token never reaches the storage CDN —
+    the fix-round-2 B1 gate.
+
+    Everything else (timeout, size cap, broad HTTP/URL error catch) is
+    the fix-round-1 F8 hardening.
     """
-    if not url.startswith("https://"):  # defence-in-depth against injected URLs
+    # Defense-in-depth: refuse an injected non-https URL. The loopback
+    # literals are exempted so the auth-stripping tests can exercise the
+    # redirect handler end-to-end against a local HTTP server.
+    parsed = urllib.parse.urlsplit(url)
+    if (
+        parsed.scheme == "https"
+        or parsed.scheme == "http"
+        and (parsed.hostname or "").lower() in _LOCAL_HOSTS
+    ):
+        pass
+    else:
         raise ConfigError(f"Refusing to fetch non-https URL: {url!r}")
     request = urllib.request.Request(url)  # noqa: S310 - https pinned above
     token = _auth_token()
     if token:
         request.add_header("Authorization", f"token {token}")
         request.add_header("Accept", "application/octet-stream")
+    # Build an opener with the auth-stripping redirect handler so a 302
+    # to a different host does NOT forward the token (B1).
+    opener = urllib.request.build_opener(_AuthStrippingRedirectHandler())
     ceiling = max_bytes if max_bytes is not None else _DOWNLOAD_HARD_CEILING
     try:
         with (
-            urllib.request.urlopen(  # noqa: S310 - https pinned above # nosec B310
+            opener.open(  # noqa: S310 - https pinned above # nosec B310
                 request, timeout=_DOWNLOAD_TIMEOUT
             ) as response,
             target.open("wb") as fh,

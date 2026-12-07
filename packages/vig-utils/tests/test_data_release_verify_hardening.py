@@ -33,8 +33,6 @@ import json
 import os
 import shutil
 import subprocess
-import urllib.error
-import urllib.request
 from typing import TYPE_CHECKING
 
 import pytest
@@ -153,27 +151,19 @@ def test_verify_tag_refuses_path_traversal_archive_name(
         "MANIFEST.json.minisig": (source / "MANIFEST.json.minisig").read_bytes(),
     }
 
-    class FakeResponse:
-        def __init__(self, data: bytes) -> None:
-            self._buf = io.BytesIO(data)
-
-        def __enter__(self) -> FakeResponse:
-            return self
-
-        def __exit__(self, *_: object) -> None:
-            self._buf.close()
-
-        def read(self, n: int = -1) -> bytes:
-            return self._buf.read(n)
-
-    def fake_urlopen(request: object, *_: object, **__: object) -> FakeResponse:
-        url = request.full_url if hasattr(request, "full_url") else str(request)
-        name = url.rsplit("/", 1)[1]
+    def fake_download(
+        url: str, target: object, *, chunk: int = 0, max_bytes: int | None = None
+    ) -> None:
+        # ``target`` is a ``pathlib.Path`` the real downloader writes to;
+        # keep the signature permissive so the mock drops in where any
+        # ``_download(...)`` call would land (fix-round-2 B1 reshaped the
+        # fetch to go through an auth-stripping opener, not urlopen).
+        name = url.rsplit("/", 1)[-1]
         if name not in files:
-            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
-        return FakeResponse(files[name])
+            raise dr.DataReleaseError(f"Download failed for {url}: HTTP 404 Not Found")
+        target.write_bytes(files[name])  # type: ignore[attr-defined]
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(dr.github, "_download", fake_download)
 
     code, _, _ = _invoke(
         [
@@ -381,27 +371,15 @@ def test_verify_tag_target_rejects_different_repo(
         ).read_bytes(),
     }
 
-    class FakeResponse:
-        def __init__(self, data: bytes) -> None:
-            self._buf = io.BytesIO(data)
-
-        def __enter__(self) -> FakeResponse:
-            return self
-
-        def __exit__(self, *_: object) -> None:
-            self._buf.close()
-
-        def read(self, n: int = -1) -> bytes:
-            return self._buf.read(n)
-
-    def fake_urlopen(request: object, *_: object, **__: object) -> FakeResponse:
-        url = request.full_url if hasattr(request, "full_url") else str(request)
-        name = url.rsplit("/", 1)[1]
+    def fake_download(
+        url: str, target: object, *, chunk: int = 0, max_bytes: int | None = None
+    ) -> None:
+        name = url.rsplit("/", 1)[-1]
         if name not in source_files:
-            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
-        return FakeResponse(source_files[name])
+            raise dr.DataReleaseError(f"Download failed for {url}: HTTP 404 Not Found")
+        target.write_bytes(source_files[name])  # type: ignore[attr-defined]
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(dr.github, "_download", fake_download)
 
     code, _, stderr = _invoke(
         [
