@@ -22,6 +22,21 @@ never an absent call. It claims
 ``<call_id>.recorded.json`` with ``O_EXCL``, so a call is recorded once.
 :func:`verdict` reads the recorded outcome.
 
+**The script path.** :func:`run` composes :func:`prepare`, the Haiku API
+samples (:mod:`vig_utils.harness.haiku`) and :func:`record`. It resolves the
+provider as ADR §4 says a script must: ``auto`` is ``haiku`` when
+``ANTHROPIC_API_KEY`` and ``judge.model`` are both set, else ``self``; ``self``
+raises :class:`Deferred` (exit 3, the request printed) so the calling agent
+judges it. ``ANTHROPIC_API_KEY``, when set, must be one printable ASCII token,
+else it is a config error that never quotes it. ``judge.model`` is lowercased
+once, so the id sent is the id recorded. A ``haiku`` pin without the key or the
+model, and an ``s1`` pin
+(s1 exists only in agent sessions), are config errors before anything is
+prepared. A failed sample under ``auto`` is the same deferral; under a
+``haiku`` pin it is an error naming the call, which stays prepared and
+unrecorded. ``run`` records no provider call id: one id cannot stand for
+``judge.haiku_samples`` requests.
+
 **Confidence** is always computed, never passed in:
 
 - ``s1``: ``--p`` is the probability s1 returned: ``p_yes`` for ``yes_no`` (the
@@ -68,7 +83,7 @@ from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING, Any
 
-from vig_utils.harness import emit
+from vig_utils.harness import emit, haiku
 from vig_utils.harness.config import read_yaml
 from vig_utils.harness.contract import (
     HARNESS_PATH,
@@ -95,6 +110,10 @@ _CALL_ID = re.compile(
 _MODEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
 _PROVIDER_CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+KEY_ENV = "ANTHROPIC_API_KEY"
+# A key is one printable ASCII token: no whitespace, no control characters.
+_API_KEY = re.compile(r"[\x21-\x7e]+")
 
 _TO = {"owner_only": "owner", "high_stakes": "agent", "low_confidence": "agent"}
 # The exact shape of each call-state file; bool is not an int here.
@@ -484,6 +503,13 @@ def _confidence(  # noqa: PLR0913 - one argument per record flag
     return label, 1 - p if no_label else p, False
 
 
+def _model_error(model: str, name: str) -> str | None:
+    """Why ``model``, lowercased, cannot be recorded; None when it can."""
+    if _MODEL.fullmatch(model.lower()):
+        return None
+    return f"{name} must match {_MODEL.pattern} once lowercased"
+
+
 def _identifiers(
     provider: str, model: str | None, provider_call_id: str | None
 ) -> dict[str, str | None]:
@@ -491,9 +517,10 @@ def _identifiers(
         raise JudgeError(["provider self takes no --model or --provider-call-id"])
     errors = []
     if model is not None:
+        error = _model_error(model, "--model")
         model = model.lower()
-        if not _MODEL.fullmatch(model):
-            errors.append(f"--model must match {_MODEL.pattern} once lowercased")
+        if error:
+            errors.append(error)
     if provider_call_id is not None and not _PROVIDER_CALL_ID.fullmatch(
         provider_call_id
     ):
@@ -589,6 +616,90 @@ def verdict(root: Path, call_id: str, outcome: str) -> dict[str, str]:
     }
 
 
+class Deferred(Exception):  # noqa: N818 - a hand-back, not a failure
+    """``run`` hands the prepared ``request`` back to the calling agent (exit 3)."""
+
+    def __init__(self, request: dict[str, Any], reason: str) -> None:
+        super().__init__(reason)
+        self.request = request
+        self.reason = reason
+
+
+def script_provider(judge: Mapping[str, Any], env: Mapping[str, str]) -> str:
+    """ADR §4's resolution for a script: ``haiku`` or ``self``; a pin it cannot serve raises."""
+    pinned = judge["provider"]
+    if pinned == "s1":
+        raise ConfigError(
+            [
+                f"{HARNESS_PATH}: judge.provider s1 exists only in agent sessions; "
+                "harness judge run cannot call it"
+            ]
+        )
+    if pinned == "self":
+        return "self"
+    key = env.get(KEY_ENV)
+    if key and not _API_KEY.fullmatch(key):
+        # Never quote the value: a CR from a CRLF .env would carry it to a log.
+        raise ConfigError([f"{KEY_ENV} is not a valid API key"])
+    missing = [
+        name
+        for name, value in (
+            (KEY_ENV, key),
+            ("judge.model", judge["model"]),
+        )
+        if not value
+    ]
+    if pinned == "haiku" and missing:
+        raise ConfigError(
+            [f"{HARNESS_PATH}: judge.provider haiku needs {' and '.join(missing)}"]
+        )
+    if judge["model"] is not None:
+        error = _model_error(judge["model"], "judge.model")
+        if error:
+            raise ConfigError([f"{HARNESS_PATH}: {error}"])
+    return "self" if missing else "haiku"
+
+
+def run(
+    root: Path,
+    type_name: str,
+    inputs: Mapping[str, str | Path],
+    *,
+    env: Mapping[str, str] = os.environ,
+) -> dict[str, Any]:
+    """prepare, sample Haiku ``judge.haiku_samples`` times, record; or raise Deferred.
+
+    Returns record's decision with the ``call_id``, which ``verdict`` needs.
+    """
+    settings, _ = _settings(root)
+    judge = settings["judge"]
+    provider = script_provider(judge, env)
+    request = prepare(root, type_name, inputs)
+    if provider == "self":
+        why = (
+            "judge.provider pins self"
+            if judge["provider"] == "self"
+            else f"set {KEY_ENV} and judge.model to use haiku"
+        )
+        raise Deferred(request, f"provider self: {why}; judge the request")
+    model = judge["model"].lower()  # the id sent is the id record stores
+    try:
+        labels = haiku.samples(
+            request["prompt"],
+            model,
+            env[KEY_ENV],
+            request["labels"],
+            judge["haiku_samples"],
+        )
+    except haiku.HaikuError as error:
+        reason = f"haiku failed for call {request['call_id']}: {error}"
+        if judge["provider"] == "haiku":
+            raise OSError(reason) from None
+        raise Deferred(request, f"{reason}; provider self") from None
+    decision = record(root, request["call_id"], "haiku", samples=labels, model=model)
+    return {"call_id": request["call_id"], **decision}
+
+
 # --- the CLI side --------------------------------------------------------------
 
 
@@ -620,9 +731,15 @@ def parse_inputs(items: list[str]) -> dict[str, str | Path]:
 
 
 def run_judge(args: Any) -> int:
-    """Dispatch ``harness judge``; print JSON. Exit 0, 1 on config or I/O errors, 2 refused."""
+    """Dispatch ``harness judge``; print JSON.
+
+    Exit 0, 1 on config or I/O errors, 2 refused, 3 when ``run`` hands the
+    request back to the calling agent.
+    """
     try:
-        if args.judge_command == "prepare":
+        if args.judge_command == "run":
+            result = run(args.root, args.type, parse_inputs(args.input))
+        elif args.judge_command == "prepare":
             result = prepare(args.root, args.type, parse_inputs(args.input))
         elif args.judge_command == "record":
             result = record(
@@ -643,5 +760,9 @@ def run_judge(args: Any) -> int:
         ):
             print(f"harness: judge: {message}", file=sys.stderr)
         return 2 if isinstance(error, JudgeError) else 1
+    except Deferred as deferred:
+        print(f"harness: judge: {deferred.reason}", file=sys.stderr)
+        print(json.dumps(deferred.request))
+        return 3
     print(json.dumps(result))
     return 0

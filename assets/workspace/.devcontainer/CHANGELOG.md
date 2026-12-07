@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - R6: no item key or alias on the `--base` ref disappears; R9: every ADR has a `Scope` line (`—` or backticked globs) and an `Areas` line
   - R10: an ADR accepted on the base may change only in its header lines, by one `> Superseded by ADR-NNNN` note under its title (with `Status: superseded by NNNN`) and by sections appended under `adr.amendment_heading`; any other changed line fails with its line number, and so do deleting, renaming or un-accepting it
   - R6 and R10 need `--base`, and fail closed without it or when git cannot produce the diff; the diff is read NUL-separated, so renames and names with spaces or Unicode are reported as they are
+- **harness: `harness judge run` and the Haiku API path** ([#2120](https://github.com/vig-os/devkit/issues/2120))
+  - `harness judge run <type> --input …` prepares the call, asks the Anthropic Messages API `judge.haiku_samples` independent times and records the samples as a `haiku` call, so the confidence and escalation are `record`'s; it prints the decision with its `call_id`
+  - `auto` resolves to `haiku` when `ANTHROPIC_API_KEY` and `judge.model` are set, else to `self`, which prints the request and exits 3 for the calling agent to judge; a `haiku` pin without them, an `s1` pin, or a `judge.model` the event cannot carry is a config error
+  - A timeout, network error, non-2xx status or a reply that is not a label stops the sampling with no retry: under `auto` the request is handed back (exit 3), under a `haiku` pin it is an error; nothing is decided or emitted. The key is read from the environment only, sent only over verified TLS, and never printed or stored; a key with whitespace, control or non-ASCII characters is a config error that never quotes it
 
 ### Changed
 

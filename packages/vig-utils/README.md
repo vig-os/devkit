@@ -368,14 +368,15 @@ The fast judge of [ADR-harness](../../docs/rfcs/ADR-harness.md) §4, as the
 three steps an agent session runs: `prepare` the request, ask the provider
 (the s1 MCP, a Haiku subagent sampled `judge.haiku_samples` times, or the
 agent's own judgment), then `record` the answer. `verdict` rates a recorded
-call once the truth is known. `harness judge run` (the script path with the
-Haiku API) is the next slice of [#2120](https://github.com/vig-os/devkit/issues/2120).
+call once the truth is known. `run` is the script path: `prepare`, the Haiku
+API sampled `judge.haiku_samples` times, then `record`, in one command.
 
 ```bash
 harness judge prepare <type> --input NAME=VALUE|NAME=@FILE [--input ...] [--root PATH]
 harness judge record --call-id ID --provider s1|haiku|self \
   (--label L [--p P] | --samples A,B,C) [--model M] [--provider-call-id X] [--root PATH]
 harness judge verdict <call_id> right|wrong|unsure [--root PATH]
+harness judge run <type> --input NAME=VALUE|NAME=@FILE [--input ...] [--root PATH]
 ```
 
 - The judgment types are data: `vig_utils/harness/judgments/<type>.json`, each
@@ -438,9 +439,40 @@ harness judge verdict <call_id> right|wrong|unsure [--root PATH]
   also rates the call with `s1_rate`.
 - Telemetry never gates: when the resource stamp or the event file fails,
   `record` and `verdict` warn and the decision stands.
+- `run` resolves the provider as a script must (a CLI cannot see the agent
+  session's MCP servers, so it never tries s1): `auto` is `haiku` when the
+  `ANTHROPIC_API_KEY` environment variable and `judge.model` are both set,
+  else `self`. `judge.model` is the Haiku model id and has no devkit default,
+  because a baked-in id ages silently; it must match the event's model pattern
+  once lowercased, and is lowercased once, so the id sent is the id recorded.
+  The key is read from the environment only, sent only as the `x-api-key`
+  header over TLS with certificate and host-name verification, and never
+  printed or written to state or events. A set key must be one printable ASCII
+  token (no whitespace or control characters, so a CRLF `.env` line is caught);
+  otherwise `run` fails with `ANTHROPIC_API_KEY is not a valid API key` (exit
+  `1`), never quoting it.
+- `run` with `self` (pinned, or `auto` without the key or the model) prepares
+  the call, prints its request (as `prepare` does) and exits `3`: the calling
+  agent judges it and records it with `record --provider self`. A `haiku` pin
+  without the key or the model, and an `s1` pin (s1 exists only in agent
+  sessions), are config errors (exit `1`) and prepare nothing.
+- Each sample is one independent `POST /v1/messages` request (HTTPS through the
+  standard library, no SDK; a 30 s timeout, 64 output tokens) with the rendered prompt; the reply's
+  text, trimmed, must be exactly one of the type's labels. The samples then go
+  to `record --provider haiku` with the model, so the confidence is the
+  majority's share and escalation applies as above. `run` records no provider
+  call id, since one id cannot stand for several requests.
+- A failed sample (a timeout, a network error, a non-2xx status, or a reply
+  that is not JSON, has no text or is not a label) stops the sampling; there
+  are no retries. Under `auto` the call falls to `self`: exit `3` with the
+  request printed and the reason on stderr. Under a `haiku` pin it is an error
+  (exit `1`) naming the call, which stays prepared and unrecorded, so an agent
+  can still record it. Neither case emits an event or decides anything.
+- `run` prints record's `{label, confidence, escalate, to}` plus the
+  `call_id`, which `verdict` needs.
 - Exit codes: `0` JSON printed, `1` config or I/O error, `2` the call is
   refused (unknown type, bad input, unknown or already recorded call) or a
-  usage error.
+  usage error, `3` `run` printed the request for the calling agent to judge.
 
 ### Harness events (`vig_utils.harness.events`)
 
