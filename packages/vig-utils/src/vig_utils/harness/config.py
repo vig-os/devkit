@@ -48,14 +48,27 @@ _BULLET = re.compile(r"- ([A-Za-z][A-Za-z ]*):\s*(.*)")
 _NONE = "—"
 
 
+_BOOL = "tag:yaml.org,2002:bool"
+_TIMESTAMP = "tag:yaml.org,2002:timestamp"
+
+
 class _Loader(UniqueLoader):
-    """UniqueLoader that keeps dates as strings, so the schema checks them."""
+    """UniqueLoader with YAML 1.2 booleans that keeps dates as strings.
+
+    YAML 1.1 reads ``on``, ``off``, ``yes`` and ``no`` as booleans, which turns
+    the now source's ``waiting: [{key: x, on: owner}]`` into a ``True`` key. Only
+    ``true`` and ``false`` (any case) are booleans here; dates stay strings so
+    the schema checks them.
+    """
 
 
 _Loader.yaml_implicit_resolvers = {
-    first: [(tag, rx) for tag, rx in resolvers if tag != "tag:yaml.org,2002:timestamp"]
+    first: [(tag, rx) for tag, rx in resolvers if tag not in (_BOOL, _TIMESTAMP)]
     for first, resolvers in UniqueLoader.yaml_implicit_resolvers.items()
 }
+_Loader.add_implicit_resolver(
+    _BOOL, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF")
+)
 
 
 @dataclass(frozen=True)
@@ -110,7 +123,7 @@ class Config:
     warnings: tuple[str, ...]
 
 
-def _read_yaml(source: Source, path: str) -> Any:
+def read_yaml(source: Source, path: str) -> Any:
     text = source.read(path)
     if text is None:
         raise ConfigError([f"{path}: not found"])
@@ -126,7 +139,7 @@ def _read_yaml(source: Source, path: str) -> Any:
 
 
 def _load_ownership(source: Source, major: int) -> Ownership:
-    doc = _read_yaml(source, OWNERSHIP_PATH)
+    doc = read_yaml(source, OWNERSHIP_PATH)
     doc = validate_document("ownership", doc, OWNERSHIP_PATH, major)
     lists = ("always_allowed", "shared", "paired_tests", "surface")
     return Ownership(
@@ -143,11 +156,11 @@ def _load_tracking(
     tracking, major = harness.settings["tracking"], harness.contract.major
     milestones_path = f"{tracking['dir']}/milestones.yaml"
     doc = validate_document(
-        "milestones", _read_yaml(source, milestones_path), milestones_path, major
+        "milestones", read_yaml(source, milestones_path), milestones_path, major
     )
     milestones = tuple(Milestone(m["id"], m["title"], m["backlog"]) for m in doc)
     now_path = tracking["now_source"]
-    now = validate_document("now", _read_yaml(source, now_path), now_path, major)
+    now = validate_document("now", read_yaml(source, now_path), now_path, major)
     if "milestone" in now and now["milestone"] not in {m.id for m in milestones}:
         raise ConfigError(
             [f"{now_path}: milestone {now['milestone']!r} is not in {milestones_path}"]
@@ -195,7 +208,7 @@ def load_config(source: Source) -> Config:
     errors: list[str] = []
     harness = ownership = None
     try:
-        harness = validate_harness(_read_yaml(source, HARNESS_PATH))
+        harness = validate_harness(read_yaml(source, HARNESS_PATH))
     except ConfigError as error:
         errors += error.errors
     try:

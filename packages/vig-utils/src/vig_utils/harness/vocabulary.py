@@ -7,10 +7,10 @@ vocabulary from config and never hold a name list of their own.
 Contract 1 cannot remove or rename a default: an axis takes only ``add``, and an
 added name may not repeat one already in the vocabulary.
 
-Severities are not ordered here. The order is settled on #2121 (urgency
-``backlog`` < ``derived`` < ``next`` < ``attached`` < ``blocking``, added
-severities after the defaults of the same urgency) and is implemented with its
-first consumer, the tracking views of #2121 part 2.
+Severities order by urgency (ADR §2): ``triage.urgency`` read least urgent
+first, with the reserved ``derived`` directly below ``next`` (``backlog`` <
+``derived`` < ``next`` < ``attached`` < ``blocking`` with the defaults), and an
+added severity after the defaults of the same urgency.
 """
 
 from __future__ import annotations
@@ -50,9 +50,13 @@ class Term:
 
 @dataclass(frozen=True)
 class Vocabulary:
-    """The merged vocabulary, each axis in declaration order (defaults first)."""
+    """The merged vocabulary, each axis in declaration order (defaults first).
+
+    ``urgencies`` is ``triage.urgency``, most urgent first.
+    """
 
     axes: dict[str, tuple[Term, ...]]
+    urgencies: tuple[str, ...]
 
     def names(self, axis: str) -> tuple[str, ...]:
         """All names of one axis, defaults first."""
@@ -85,6 +89,25 @@ class Vocabulary:
             return declared
         return "backlog" if backlog_milestone else "next"
 
+    def _scale(self) -> list[str]:
+        """Urgencies least urgent first, ``derived`` directly below ``next``."""
+        scale = list(reversed(self.urgencies))
+        scale.insert(scale.index("next"), DERIVED)
+        return scale
+
+    def ordered_severities(self) -> tuple[str, ...]:
+        """Severities least urgent first; ties keep declaration order."""
+        scale = self._scale()
+        terms = self.axes["severities"]
+        return tuple(
+            term.name for term in sorted(terms, key=lambda t: scale.index(t.urgency))
+        )
+
+    def meets(self, urgency: str, floor: str) -> bool:
+        """Whether ``urgency`` is at least as urgent as ``floor``."""
+        scale = self._scale()
+        return scale.index(urgency) >= scale.index(floor)
+
 
 def merge(additions: dict[str, dict], urgencies: list[str]) -> Vocabulary:
     """Merge schema-valid ``tracking.vocabulary`` additions into the defaults."""
@@ -112,4 +135,4 @@ def merge(additions: dict[str, dict], urgencies: list[str]) -> Vocabulary:
         axes[axis] = tuple(terms)
     if errors:
         raise ConfigError(errors)
-    return Vocabulary(axes)
+    return Vocabulary(axes, tuple(urgencies))
