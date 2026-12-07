@@ -244,6 +244,7 @@ MARKUP = (
         ("Implements: `[[alpha]]`", 1),
         ("Implements: [[alpha]] *now*", 1),
         ("Implements: [[alpha]] <!-- a\nb -->", 1),
+        ("Intro <!-- a\nb -->Implements: [[alpha]]", 2),
     ],
 )
 def test_an_implements_line_with_markup_fails_closed(body, line):
