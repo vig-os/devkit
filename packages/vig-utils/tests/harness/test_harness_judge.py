@@ -17,6 +17,7 @@ from harness_fixtures import consumer
 from vig_utils.harness import events, judge
 from vig_utils.harness.cli import main
 from vig_utils.harness.contract import validate_harness
+from vig_utils.harness.errors import ConfigError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -152,12 +153,26 @@ def _broken(mutate) -> dict:
         (lambda d: d.update(prompt="${finding} ${candidate}"), "needs ${labels}"),
         (lambda d: d.update(min_confidence=1.5), "greater than the maximum"),
         (lambda d: d.update(derive="triage"), "derive replaces labels"),
+        (
+            lambda d: d.update(kind="choice", labels={"duplicate": "x"}),
+            "does not have enough properties",
+        ),
+        (lambda d: d["inputs"].update(labels=10), "input name 'labels' is reserved"),
     ],
 )
 def test_the_meta_schema_rejects_a_broken_type(mutate, message):
     """Guards each meta-schema rule: one broken copy of a valid type per rule."""
     errors = judge.type_errors(_broken(mutate))
     assert any(message in error for error in errors), errors
+
+
+def test_a_type_file_must_carry_its_own_name(monkeypatch):
+    """Guards load_types against a type file whose ``type`` is not its file name."""
+    documents = judge.builtin_documents()
+    documents["findings.renamed"] = documents.pop("findings.dedupe")
+    monkeypatch.setattr(judge, "builtin_documents", lambda: documents)
+    with pytest.raises(ConfigError, match="differs from the file name"):
+        judge.load_types(defaults())
 
 
 # --- prepare ---------------------------------------------------------------
@@ -217,6 +232,10 @@ def test_prepare_prints_the_request_and_keeps_the_inputs_in_process(capsys, root
             "missing.txt",
         ),
         (["findings.dedupe", "--input=finding"], "expected name=value"),
+        (
+            ["findings.dedupe", "--input=finding=@/dev/null", "--input=candidate=y"],
+            "/dev/null is not a regular file",
+        ),
         (["no.such_type", "--input=a=b"], "unknown judgment type 'no.such_type'"),
     ],
 )
@@ -253,3 +272,72 @@ def test_an_override_for_an_unknown_type_fails_closed(capsys, tmp_path):
     )
     assert (code, out) == (1, None)
     assert "message.ask_owner" in err
+
+
+def prepare_args(root: Path, *inputs: str) -> list[str]:
+    return ["prepare", "findings.dedupe", *inputs, "--root", str(root)]
+
+
+def test_an_input_file_is_sized_before_it_is_read(capsys, root, monkeypatch):
+    """Guards the stat check: a file over 4 bytes per allowed character is never read."""
+    big = root / "big.txt"
+    big.write_text("x" * (4 * 4000 + 1))
+    read = []
+    original = judge.Path.read_text
+    monkeypatch.setattr(
+        judge.Path,
+        "read_text",
+        lambda self, **kw: read.append(self) or original(self, **kw),
+    )
+    code, out, err = run(
+        capsys, *prepare_args(root, f"--input=finding=@{big}", "--input=candidate=y")
+    )
+    assert (code, out) == (2, None)
+    assert "16001 bytes" in err
+    assert read == []
+
+
+def test_a_multibyte_file_within_max_chars_is_accepted(capsys, root):
+    """Guards that the byte bound only pre-filters: characters, not bytes, are the limit."""
+    text = root / "wide.txt"
+    text.write_text("\u00e9" * 4000, encoding="utf-8")  # 8000 bytes, 4000 characters
+    code, request, _ = run(
+        capsys, *prepare_args(root, f"--input=finding=@{text}", "--input=candidate=y")
+    )
+    assert code == 0
+    assert "\u00e9" * 4000 in request["prompt"]
+
+
+def test_a_double_at_passes_a_literal_at_sign(capsys, root):
+    """Guards the escape: ``@@text`` is the literal ``@text``, never a file name."""
+    code, request, _ = run(
+        capsys, *prepare_args(root, "--input=finding=@@handle", "--input=candidate=y")
+    )
+    assert code == 0
+    assert "\n@handle\n" in request["prompt"]
+
+
+def test_a_repeated_call_id_never_overwrites_its_state(capsys, root, monkeypatch):
+    """Guards O_EXCL: a second prepare with the same call_id fails and leaves the first."""
+    fixed = judge.uuid.UUID("12345678-1234-4123-8123-123456789abc")
+    monkeypatch.setattr(judge.uuid, "uuid4", lambda: fixed)
+    args = prepare_args(root, "--input=finding=a", "--input=candidate=b")
+    assert run(capsys, *args)[0] == 0
+    state = root / ".harness/judge" / f"{fixed}.prepared.json"
+    before = state.read_bytes()
+    code, out, _ = run(capsys, *args)
+    assert (code, out) == (1, None)
+    assert state.read_bytes() == before
+
+
+def test_a_symlinked_state_directory_is_refused(capsys, root, tmp_path_factory):
+    """Guards O_NOFOLLOW on .harness/judge: a link never redirects the call state."""
+    target = tmp_path_factory.mktemp("elsewhere")
+    (root / ".harness").mkdir()
+    (root / ".harness/judge").symlink_to(target)
+    code, out, err = run(
+        capsys, *prepare_args(root, "--input=finding=a", "--input=candidate=b")
+    )
+    assert (code, out) == (1, None)
+    assert "harness: judge:" in err
+    assert list(target.iterdir()) == []
