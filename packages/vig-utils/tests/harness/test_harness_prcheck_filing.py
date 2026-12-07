@@ -18,6 +18,7 @@ from prcheck_fixtures import (
     ITEMS,
     MARKED,
     ROADMAP,
+    advance_base,
     bug,
     change,
     failures,
@@ -360,9 +361,13 @@ def test_binary_files_count_their_lines_unless_uncounted(tmp_path, capsys):
     assert failures(tmp_path, capsys, "Implements: [[alpha]]") == [
         "size_cap: 26 counted changed lines, above batch.pr_max_changed_lines 20"
     ]
-    make(tmp_path / "other", "size_cap", "batch: {uncounted: ['**/*.dat']}\n")
-    change(tmp_path / "other", **{"src/core/blob.dat": "\x00\n" + "x\n" * 25})
-    assert failures(tmp_path / "other", capsys, "Implements: [[alpha]]") == []
+    config = "docs/process/harness.yaml"
+    harness = (tmp_path / config).read_text()
+    uncounted = "edge_items_max_per_pr: 1, uncounted: ['**/*.dat']}"
+    advance_base(
+        tmp_path, **{config: harness.replace("edge_items_max_per_pr: 1}", uncounted)}
+    )
+    assert failures(tmp_path, capsys, "Implements: [[alpha]]") == []
 
 
 @pytest.mark.parametrize("body", ["Implements: [[alpha]]", "File a bug."])
