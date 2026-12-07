@@ -153,6 +153,11 @@ Available recipes:
     clean version="dev"                        # Remove image (default: dev)
     clean-test-containers                      # Clean up lingering test containers
 
+    [data-release]
+    data-bump                                  # Thin forward to `data-release version write $(data-release version next ...)`.
+    data-pack version outdir                   # empty tree.
+    data-release-status                        # Reconcile the lane: version claimed on the default branch is published, complete and verified.
+
     [docs]
     glossary-candidates                        # List unregistered terminology for agent or reviewer triage (advisory).
 

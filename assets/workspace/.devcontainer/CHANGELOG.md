@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Data release lane: CalVer data artefacts with a signed per-file manifest** ([#1754](https://github.com/vig-os/devkit/issues/1754))
+  - Opt-in second release train, scaffolded when `DEVKIT_DATA_RELEASE=true`; four `.vig-os` keys drive it (`DEVKIT_DATA_RELEASE`, `DEVKIT_DATA_TAG_PREFIX`, `DEVKIT_DATA_VERSION_SOURCE`, `DEVKIT_DATA_PUBKEY`) and its own scaffold feature group so `DEVKIT_FEATURES_DISABLED=release` never strips it from a data-only repo.
+  - Three workflows: `data-release.yml` (managed, `push: main` + dispatch — preflight, resolve `(tag × release)` state, verify via `ci.yml` `workflow_call`, pack, sign, publish, landed probe), `data-release-reconcile.yml` (managed, weekly invariant check with a tracking issue), and `data-release-mirror.yml` (seeded, consumer-owned `workflow_call` seam with declared-state gating).
+  - `data-release` CLI in `vig-utils` with `version {get,next,write,check}`, `package`, `sign`, `verify`, `reconcile` and `preflight` subcommands; exit codes 0/1/2/3 (3 = `verify --partial` incomplete). Workflows and `just data-bump` / `just data-release-status` run the same code.
+  - `archive+manifest` package format: deterministic `tar.zst` (POSIX-sorted, zeroed metadata, zstd 19), canonical `MANIFEST.json` and a minisign signature whose trusted comment binds repo, tag, version and manifest sha256; hard gates for file-count floor, set equality, path safety, 2 GiB ceiling and signature-against-committed-key before upload.
+  - Consumer-facing SSoT at [`docs/DATA_RELEASE.md`](docs/DATA_RELEASE.md), linked from [`docs/RELEASE_CYCLE.md`](docs/RELEASE_CYCLE.md) and [`docs/DOWNSTREAM_RELEASE.md`](docs/DOWNSTREAM_RELEASE.md); design in [`docs/rfcs/ADR-data-release-lane.md`](docs/rfcs/ADR-data-release-lane.md).
+
 ### Changed
 
 ### Deprecated

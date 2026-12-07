@@ -1107,6 +1107,7 @@ gh workflow run release.yml \
 ## Related documentation
 
 - **[Downstream release workflows](DOWNSTREAM_RELEASE.md)** — release process for **consumer projects** that deploy templates from `assets/workspace/` (prepare-release, release orchestration, extension hook, publish). This guide does not duplicate that material.
+- **[Data release lane](DATA_RELEASE.md)** — opt-in second release train for CalVer **dataset** artefacts (`data-YYYY.M.MICRO`), independent of the code train documented above. Reuses the Release App but shares no tag, approval or seal ([#1754](https://github.com/vig-os/devkit/issues/1754)).
 - **[Cross-repo release validation gate](CROSS_REPO_RELEASE_GATE.md)** — contract between this repo’s `release.yml` and `vig-os/devkit-smoke-test` (`repository_dispatch`, RC/final gates).
 
 ## QMS and Compliance

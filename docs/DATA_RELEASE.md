@@ -1,0 +1,522 @@
+# Data Release Lane
+
+The **data release lane** is a second, standalone release train for **dataset
+artefacts**. It runs beside the code train on its own CalVer tag namespace
+(`data-YYYY.M.MICRO` by default), with no changelog freeze, no release branch
+and no release PR: merging a change to the version file on `main` *is* the
+release, and the PR review is the human gate. Data and code publish independently
+and never share a tag, a seal or an approval.
+
+The decision and its rationale live in
+[`docs/rfcs/ADR-data-release-lane.md`](rfcs/ADR-data-release-lane.md) ([#1754]).
+This document is the consumer-facing SSoT for operating the lane: adoption,
+cutting a release, verifying one, reconcile, and mirrors.
+
+[#1754]: https://github.com/vig-os/devkit/issues/1754
+
+## Table of contents
+
+- [When to use it](#when-to-use-it)
+- [Adopting the lane](#adopting-the-lane)
+- [Cutting a data release](#cutting-a-data-release)
+- [What gets published](#what-gets-published)
+- [Verifying a release (consumer)](#verifying-a-release-consumer)
+- [Reconcile](#reconcile)
+- [Mirrors](#mirrors)
+- [Limits and not-yet-supported](#limits-and-not-yet-supported)
+
+## When to use it
+
+Opt in when the repository ships a **dataset** whose refresh cadence is decoupled
+from the code version: a CalVer `data-2026.12.0` tag describes *what the data is*
+on 1 December 2026 UTC, not what the library does. The lane exists so that:
+
+- a dataset refresh does not consume the code train's single release approval;
+- `release-core.yml`'s SemVer gate does not swallow a CalVer string like
+  `2026.12.5` and re-publish it under the `v` prefix;
+- `/releases/latest` keeps pointing at the newest **code** release, not the
+  newest dataset.
+
+A repository that ships only code does nothing. A repository that ships only
+data opts in and never touches the code train at all: data has its own scaffold
+feature group, so `DEVKIT_FEATURES_DISABLED=release` does not strip it.
+
+## Adopting the lane
+
+### 1. `.vig-os` keys
+
+Set these in the repository's `.vig-os`
+([template](../assets/workspace/.vig-os)) and re-run `install.sh` to scaffold:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `DEVKIT_DATA_RELEASE` | `false` | `true` scaffolds the three data-release workflows and the `devkit:data-release` recipe block in `justfile.gh`. |
+| `DEVKIT_DATA_TAG_PREFIX` | `data-` | Data tag namespace. Must be non-empty and cannot equal `DEVKIT_TAG_PREFIX` (scaffold-time check). |
+| `DEVKIT_DATA_VERSION_SOURCE` | — (required) | `<repo-relative path>#<RFC 6901 JSON pointer>`, e.g. `data/catalog.json#/data_version`. |
+| `DEVKIT_DATA_PUBKEY` | `docs/security/data-signing-key.pub` | Committed minisign public key the lane verifies every release against before upload. |
+
+The three keys are registered in the `resolve-toolchain` action's allowlist, so
+every scaffolded workflow surfaces them as job outputs without further wiring.
+
+### 2. Generate and commit the signing key
+
+Generate a minisign keypair on a trusted machine. **Commit the public key only;
+the secret key goes into the repository's Actions secrets.**
+
+```bash
+minisign -G \
+  -p docs/security/data-signing-key.pub \
+  -s ~/data-signing-key.sec
+git add docs/security/data-signing-key.pub
+```
+
+The default path is `docs/security/data-signing-key.pub`; override with
+`DEVKIT_DATA_PUBKEY` if you want it elsewhere, but it **must be tracked by git**
+— `data-release preflight` fails if the file is untracked (consumers verify
+against a key they can audit in-tree).
+
+### 3. Repository secrets and the Release App
+
+Set the following as repository (or org) Actions secrets. The names are the ones
+read by `vig-utils` and the ones the scaffolded workflow expects. The data-lane
+package step fails loudly if any is missing or empty.
+
+| Secret | Purpose |
+|---|---|
+| `DATA_SIGNING_KEY` | The minisign secret key, verbatim (the file bytes from `-s`). |
+| `DATA_SIGNING_KEY_PASSWORD` | Password for the secret key. Leave unset if the key has none. |
+| `RELEASE_APP_CLIENT_ID` | The Release App's client id. Used for the tag push (the tag-ruleset bypass actor; see [`docs/RELEASE_CYCLE.md`](RELEASE_CYCLE.md)). |
+| `RELEASE_APP_PRIVATE_KEY` | The Release App's private key, PEM form. |
+
+The **Release App** is the same App the code train uses to push tags past tag
+rulesets. Provision it with the `gh-app-provision` tool documented in
+[`docs/GITHUB_APP_PROVISIONING.md`](GITHUB_APP_PROVISIONING.md) (or the
+`/devkit:app-provision` skill). A code-train repo that already has a Release App
+reuses it; a data-only repo provisions one the same way.
+
+### 4. Implement `just data-pack <version> <outdir>`
+
+The payload builder is **repo-owned**. `justfile.gh` scaffolds a stub that fails
+loudly so the lane cannot package an empty tree; override it in
+`justfile.project` (imported after `justfile.gh`, so the project copy shadows):
+
+```make
+# justfile.project
+data-pack version outdir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "{{ outdir }}/payload"
+    # Write every file belonging to data version {{ version }} under
+    # {{ outdir }}/payload/. Determinism is on you — the devkit's
+    # `data-release package` step reads this tree and builds a byte-stable
+    # tar.zst from it.
+```
+
+The devkit's `data-release package` step then reads `<outdir>/payload/` and
+produces the archive, `MANIFEST.json` and `.minisig` in `<outdir>/`.
+
+### 5. Preflight
+
+Before the first release, run:
+
+```bash
+uv run data-release preflight --repo <owner>/<repo>
+```
+
+This checks that the version source resolves and parses as CalVer, that the
+public key is a parseable minisign key tracked by git, that `DATA_SIGNING_KEY`
+is wired into the environment, and (with `--repo`) that `data-release.yml` is
+active on the repository. Exit code is `0` when every check passes, `1` when
+any invariant failed, `2` on usage/config errors.
+
+## Cutting a data release
+
+### 1. Bump the version
+
+```bash
+just data-bump
+```
+
+This runs `data-release version next` against the existing data tags and the
+file's current value, then writes the result back with `data-release version
+write`. The CalVer rule is:
+
+- if the current UTC month is newer than every published version, the next
+  version is `YYYY.M.0`;
+- otherwise it is the highest MICRO in this month + 1;
+- gaps are never refilled, and tombstoned tag names count as used.
+
+### 2. Open a PR and merge to `main`
+
+The PR review is the lane's human gate. Merging the version-file change to
+`main` is what triggers the release — there is no release branch, no release PR
+and no changelog freeze.
+
+### 3. `data-release.yml` runs
+
+The workflow is triggered on `push: branches: [main]` and `workflow_dispatch`,
+with `concurrency: data-release, cancel-in-progress: false`. There is no
+`paths:` filter — GitHub's `paths` only evaluates the first 300 changed files,
+which a many-small data merge can exceed silently — so the workflow runs on
+every push to `main` and the `resolve` job compares versions.
+
+Jobs, in order:
+
+1. **`preflight`** — `data-release preflight`. The version source is readable
+   and valid CalVer, the public key is committed, the signing env is wired.
+2. **`resolve`** — reads the claimed version and computes the
+   `(tag × release)` state. Exits green with no outputs when there is nothing
+   to do.
+
+   | Tag exists | Release exists | Action |
+   |---|---|---|
+   | yes | yes | `noop` |
+   | no | yes | **refuse** (release present without a tag) |
+   | yes | no | `resume` (re-upload, re-publish) |
+   | no | no | `release` (new version) |
+
+   "Is there a release?" is decided by HTTP 404 specifically; any other
+   non-200 response fails the job rather than being classified as absence.
+3. **`verify`** — `uses: ./.github/workflows/ci.yml`. No bytes are published
+   that CI has not passed. `ci.yml` gains a `workflow_call` trigger for this.
+4. **`package`** — installs `minisign` (via Nix when available, `apt` on bare
+   runners), then runs `just data-pack`, `data-release package`,
+   `data-release sign` and `data-release verify --offline`. The signing key is
+   written to `$RUNNER_TEMP/minisign.key` under `umask 077` with a `shred` trap.
+5. **`publish`** — pushes the data tag with the Release App token (the
+   tag-ruleset bypass actor), creates a **draft** release, uploads the assets,
+   attests the archive with `actions/attest-build-provenance`, then undrafts
+   with `GITHUB_TOKEN` and `--latest=false`. `GITHUB_TOKEN` fires **no**
+   `release: published` workflows, so the code train's publish hooks never run
+   on a data tag; `--latest=false` keeps `/releases/latest` pointing at the
+   newest code release.
+6. **`landed`** — `data-release verify <tag>` against the just-published
+   release, unauthenticated where the repository is public.
+
+### Recovery
+
+When a run is interrupted after the tag has been pushed, re-dispatch
+`data-release.yml` (`gh workflow run data-release.yml`). The `resolve` job sees
+`(tag=yes, release=no)` and takes the **resume** path: it reuses the existing
+tag, adopts any pre-existing draft release, re-uploads the assets with
+`--clobber` and undrafts.
+
+The `(tag=no, release=yes)` state is a **refusal**, not a recovery path: the
+workflow stops with an error. Published releases are immutable org-wide (code
+train policy applies here too). If a data release lands wrong, **fix forward**
+with the next MICRO; never delete a published release or its tag.
+
+## What gets published
+
+Three assets, in one GitHub Release on the data tag, plus a separate
+attestation:
+
+| Asset | Content |
+|---|---|
+| `<name>-data-<version>.tar.zst` | Deterministic ustar of `payload/` (members POSIX-sorted, `mtime=0`, uid/gid `0`, no owner names, mode `0644`/`0755`), compressed with zstd level 19. `<name>` is the repo name after `/`. |
+| `MANIFEST.json` | `{"schema": 1, "repo", "tag", "version", "file_count", "files": {relpath: {"sha256", "size"}}, "archives": [{"name", "sha256", "size"}]}`. Canonical JSON: sorted keys, 2-space indent, UTF-8, `\n`-terminated. |
+| `MANIFEST.json.minisig` | minisign signature over `MANIFEST.json` bytes. Trusted comment: `repo=<r> tag=<t> version=<v> manifest_sha256=<hex>`. |
+
+A [sigstore build attestation](https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds)
+is produced on top, keyed on the archive bytes, as a **separate** provenance
+claim.
+
+### Hard gates (the workflow fails if any trips)
+
+- **File-count floor.** `file_count >= 1` (or a configured `--min-files`).
+- **Set equality.** The archive's members must equal the manifest's keys; a
+  mismatch prints both directions.
+- **Path safety.** No absolute paths, no `..`, no symlinks leaving the payload,
+  no case-insensitive collisions, no control characters in names.
+- **Size ceiling.** The archive must be at most **2 GiB** (GitHub's per-asset
+  release-upload limit). Sharding is a follow-up.
+- **Signature required.** A signature that fails to verify against the
+  committed public key fails the job **before anything is uploaded**.
+
+## Verifying a release (consumer)
+
+### Via the CLI (recommended)
+
+`data-release verify` is the reference implementation and the only verifier
+that walks the full chain. Install `vig-utils` (and `minisign` on `PATH`) and
+run:
+
+```bash
+# Online: resolves repo from the git remote or $GITHUB_REPOSITORY.
+data-release verify data-2026.12.0
+
+# Offline, against a directory you have already downloaded:
+data-release verify ./release-bundle/ --offline
+
+# Offline, against an archive (siblings pulled from the same directory):
+data-release verify ./release-bundle/<name>-data-2026.12.0.tar.zst --offline
+
+# Point at a specific key, repo and output format:
+data-release verify data-2026.12.0 \
+  --pubkey docs/security/data-signing-key.pub \
+  --repo my-org/my-dataset \
+  --json
+```
+
+The verifier runs, in order:
+
+1. minisign signature on `MANIFEST.json` against the pinned public key;
+2. trusted-comment identity — `manifest_sha256` matches the manifest's bytes,
+   and `repo`/`tag`/`version` equal the manifest's fields (and the requested
+   tag, when one was named);
+3. each archive's sha256 and size equal the manifest's `archives[]` entry;
+4. each **member**'s sha256 — walked directly out of the archive by default,
+   or re-hashed on disk when `--extracted <DIR>` names a tree.
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| `0` | Verified. |
+| `1` | Invariant failure or tampering. |
+| `2` | Usage or configuration error (bad flag, missing pubkey, unresolved repo). |
+| `3` | `--extracted` + `--partial` only: files are missing but nothing is tampered. Without `--partial`, missing files are `1`. |
+
+### Finding the latest release
+
+**Never use `/releases/latest`** — it serves the newest **code** release, which
+is why the workflow undrafts with `--latest=false` in the first place. Resolve
+"latest" from the data tag namespace with **numeric** ordering (versions compare
+as integer tuples, never as strings — `2026.10.0` is newer than `2026.9.3`):
+
+```bash
+gh api "repos/<owner>/<repo>/git/matching-refs/tags/data-" \
+  --jq '.[].ref' |
+  sed 's|refs/tags/||' |
+  sort -t. -k1,1nr -k2,2nr -k3,3nr |
+  head -n1
+```
+
+Then feed the result to `data-release verify <tag>`.
+
+### Standalone (no `vig-utils` on the consumer)
+
+A consumer that cannot install `vig-utils` can still verify a release with
+`minisign` and `sha256sum` alone, provided they pin the public key by value:
+
+```bash
+TAG=data-2026.12.0
+NAME=my-dataset-data-2026.12.0.tar.zst
+BASE="https://github.com/<owner>/<repo>/releases/download/${TAG}"
+
+curl -sSLO "${BASE}/${NAME}"
+curl -sSLO "${BASE}/MANIFEST.json"
+curl -sSLO "${BASE}/MANIFEST.json.minisig"
+
+# 1. Verify the signature against your PINNED public key (checked into this
+#    consumer by hand, or carried alongside your code).
+minisign -V -p data-signing-key.pub \
+  -m MANIFEST.json \
+  -x MANIFEST.json.minisig
+
+# 2. Verify the archive sha256 matches the manifest's claim.
+EXPECTED=$(jq -r '.archives[] | select(.name == "'"${NAME}"'") | .sha256' \
+  MANIFEST.json)
+ACTUAL=$(sha256sum "${NAME}" | awk '{print $1}')
+[ "${EXPECTED}" = "${ACTUAL}" ] || { echo "archive sha256 mismatch"; exit 1; }
+
+# 3. Verify the trusted comment pins the tag you asked for (not an older
+#    release served as a newer one).
+minisign -V -p data-signing-key.pub \
+  -m MANIFEST.json \
+  -x MANIFEST.json.minisig \
+  -o | grep -Fq "tag=${TAG}" || { echo "trusted comment tag mismatch"; exit 1; }
+
+# 4. Only now extract.
+tar --zstd -xvf "${NAME}"
+```
+
+Rules, in short:
+
+- **Verify before extract.** Signature first, trusted-comment tag identity
+  second, archive bytes third, members last.
+- **Pin the key by value.** A key fetched at verify time is only as trustworthy
+  as the channel you fetched it over.
+- **Resolve "latest" numerically from the data tag namespace**, never from
+  `/releases/latest` and never from a single `/releases` page.
+
+## Reconcile
+
+`data-release-reconcile.yml` runs weekly (Sundays at 03:17 UTC) and on dispatch,
+and `just data-release-status` runs the same code locally:
+
+```bash
+just data-release-status
+# equivalent:
+uv run data-release reconcile
+```
+
+`reconcile` walks the lane's invariant end-to-end: the version claimed on the
+default branch is **published**, **complete** (every manifest member is
+reachable) and **verifies** against the committed public key. It never trusts
+the latest release; it reads the version file, computes the expected tag and
+checks that one.
+
+The weekly job runs on `GITHUB_TOKEN` with `issues: write`. On a failed run it
+opens or updates a tracking issue labelled `data-release-reconcile` under
+`if: always()`, attaches the `--report` output, and then fails the job. On a
+passing run it closes any open tracker. Status values returned by `reconcile`:
+
+| Status | Exit | Meaning |
+|---|---|---|
+| `ok` | 0 | Everything checks out. |
+| `violated` | 1 | The invariant is broken (unpublished, incomplete or tampered). |
+| `undetermined` | 1 | A precondition failed (no GitHub token, bad config, unreachable API). |
+
+## Mirrors
+
+`data-release-mirror.yml` is a **seeded, consumer-owned** `workflow_call` seam.
+The shipped default is a no-op: it exists so an upgrade never overwrites a
+consumer's real mirror and so the trigger surface is already in place. Enable a
+mirror by **declared state**: a repository variable enables the mirror, and a
+missing token for an enabled mirror **fails** the job rather than silently
+skipping it (the nucl-parquet #283 failure mode — mirrors that stayed green
+while pushing nothing).
+
+Copy the recipe you want into the seeded file and replace the default job.
+
+### Hugging Face dataset
+
+Push the **real files** and the signed manifest at a pinned revision. Do not
+publish a container that re-packages the archive — the mirror card should name
+the same bytes the GitHub Release serves, and a container is a second artefact
+nothing cross-checks.
+
+```yaml
+jobs:
+  mirror-hf:
+    if: vars.MIRROR_HF == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Fail fast on missing token
+        if: ${{ !secrets.HF_TOKEN }}
+        run: |
+          echo "::error::MIRROR_HF is enabled but HF_TOKEN is not set"
+          exit 1
+
+      - uses: actions/checkout@v5
+      - run: pip install "huggingface_hub>=0.25"
+
+      - name: Upload to HF dataset at a pinned revision
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          # Download the release's real files first.
+          BASE="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+          mkdir mirror && cd mirror
+          for f in MANIFEST.json MANIFEST.json.minisig *-data-*.tar.zst; do
+            curl -sSLO "${BASE}/${f}" || true
+          done
+          # Push to the HF dataset repo at a revision named after the tag.
+          hf upload "<org>/<dataset>" . --repo-type dataset \
+            --revision "${TAG}" --commit-message "Mirror ${TAG}"
+```
+
+### OCI (ORAS)
+
+Push the archive, manifest and signature as an OCI artefact. Any
+credentials-aware OCI registry works.
+
+```yaml
+jobs:
+  mirror-oci:
+    if: vars.MIRROR_OCI == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Fail fast on missing credentials
+        if: ${{ !secrets.OCI_PASSWORD }}
+        run: |
+          echo "::error::MIRROR_OCI is enabled but OCI_PASSWORD is not set"
+          exit 1
+
+      - uses: actions/checkout@v5
+      - uses: oras-project/setup-oras@v1
+
+      - name: Push OCI artefact
+        env:
+          OCI_USER: ${{ vars.OCI_USER }}
+          OCI_PASSWORD: ${{ secrets.OCI_PASSWORD }}
+          OCI_REGISTRY: ${{ vars.OCI_REGISTRY }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          BASE="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+          mkdir mirror && cd mirror
+          curl -sSLO "${BASE}/MANIFEST.json"
+          curl -sSLO "${BASE}/MANIFEST.json.minisig"
+          curl -sSLO "${BASE}/"*.tar.zst
+          echo "${OCI_PASSWORD}" | oras login "${OCI_REGISTRY}" \
+            --username "${OCI_USER}" --password-stdin
+          oras push "${OCI_REGISTRY}/<org>/<dataset>:${TAG}" \
+            *.tar.zst MANIFEST.json MANIFEST.json.minisig
+```
+
+### Zenodo
+
+Zenodo archives the **source tree** through its GitHub integration, not
+release assets. To publish the archive itself as a Zenodo record, use its REST
+API with a `ZENODO_TOKEN`:
+
+```yaml
+jobs:
+  mirror-zenodo:
+    if: vars.MIRROR_ZENODO == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Fail fast on missing token
+        if: ${{ !secrets.ZENODO_TOKEN }}
+        run: |
+          echo "::error::MIRROR_ZENODO is enabled but ZENODO_TOKEN is not set"
+          exit 1
+
+      # Upload the archive and manifest via the Zenodo API. See
+      # https://developers.zenodo.org/ for the deposition workflow.
+```
+
+### Retiring a mirror
+
+Flip the enabling repository variable to `false` (or delete it). The scaffold
+is preserved across upgrades; delete the job body to make the no-op explicit.
+Never leave a mirror enabled with its token revoked: the fail-fast check is
+the point — a green run that pushed nothing is the failure mode this seam
+exists to prevent.
+
+## Limits and not-yet-supported
+
+- **Archive ceiling.** GitHub refuses release assets over 2 GiB, so the
+  packager refuses too. A payload larger than 2 GiB needs **sharding**, which
+  is not implemented yet.
+- **The many-small regime.** Datasets with tens of thousands of files are
+  packaged correctly (set-equality and file-count gates apply) but there is no
+  streaming consumer helper and no `probe-target` recipe beyond GitHub
+  Releases yet.
+- **The tessera provider (`.tsra`).** [`vig-os/tessera`](https://github.com/vig-os/tessera)
+  is the intended opt-in second package format. It waits on upstream work
+  (vig-os/tessera#1189 format freeze and read-compat, #1190 directory paths in
+  `blob-series`, #1191 sealed release identity + per-member sha256, #1192 OCI
+  in the release binary, and #824 reproducible file bytes) before it can land
+  as a provider here.
+- **Pluggable providers (`bagit`, `oci-native`, `frictionless`, `custom`)**
+  are not shipped. With one package format, the provider seam is speculative;
+  it will appear when the tessera provider lands.
+- **A signed `data-releases.json` index** for consumer-side latest resolution
+  is a follow-up. Today, consumers walk the tag namespace numerically as
+  shown above.
+
+## Related documentation
+
+- [`docs/rfcs/ADR-data-release-lane.md`](rfcs/ADR-data-release-lane.md) — the
+  decision and its rationale (SSoT for *why*).
+- [`docs/RELEASE_CYCLE.md`](RELEASE_CYCLE.md) — the code train. The data lane
+  reuses its Release App.
+- [`docs/DOWNSTREAM_RELEASE.md`](DOWNSTREAM_RELEASE.md) — consumer release
+  workflows; this document is its sibling for data.
+- [`docs/GITHUB_APP_PROVISIONING.md`](GITHUB_APP_PROVISIONING.md) — provisioning
+  the Release App that pushes the data tag.
+- [`docs/WORKFLOW_SECURITY.md`](WORKFLOW_SECURITY.md) — the App/token model
+  behind every scaffolded workflow.
