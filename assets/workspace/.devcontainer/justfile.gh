@@ -158,13 +158,23 @@ reset-changelog:
 
 # Bump DEVKIT_DATA_VERSION_SOURCE to the next CalVer data version.
 # Thin forward to `data-release version write $(data-release version next ...)`.
+# `version next` reads tags WITH the prefix on stdin and emits `version=<v>`
+# + `tag=<t>` on stdout (ADR §5). Pipe raw tags in and parse the `version=`
+# line out — a bare `$(…)` would capture both key=value lines and `version
+# write` would reject the result as a bad CalVer.
 [group('data-release')]
 data-bump:
     #!/usr/bin/env bash
     set -euo pipefail
     PREFIX="$(grep -E '^DEVKIT_DATA_TAG_PREFIX=' .vig-os | cut -d= -f2- | tr -d '"' || true)"
     PREFIX="${PREFIX:-data-}"
-    NEXT="$(git tag --list "${PREFIX}*" | sed "s|^${PREFIX}||" | data-release version next)"
+    NEXT_OUT="$(git tag --list "${PREFIX}*" | data-release version next)"
+    NEXT="$(printf '%s\n' "$NEXT_OUT" | awk -F= '$1=="version"{print $2; exit}')"
+    if [ -z "$NEXT" ]; then
+        echo "ERROR: could not parse `version=<v>` from `data-release version next` output:" >&2
+        printf '%s\n' "$NEXT_OUT" >&2
+        exit 1
+    fi
     data-release version write "$NEXT"
     echo "✓ $NEXT written to DEVKIT_DATA_VERSION_SOURCE. Commit the change — merging it to main is the release."
 

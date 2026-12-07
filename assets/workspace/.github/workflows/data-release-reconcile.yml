@@ -96,6 +96,24 @@ jobs:
           devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
           cachix-cache: ${{ vars.CACHIX_CACHE }}
 
+      # reconcile downloads the published bundle and calls `verify` on it,
+      # which needs minisign (ADR §3, §5).
+      - name: Install minisign
+        env:
+          MODE: ${{ needs.resolve-toolchain.outputs.mode }}
+        run: |
+          set -euo pipefail
+          if command -v minisign >/dev/null 2>&1; then
+            echo "minisign already present: $(minisign -v 2>&1 | head -n1)"
+            exit 0
+          fi
+          if command -v nix >/dev/null 2>&1; then
+            nix profile install nixpkgs#minisign
+          else
+            sudo apt-get update
+            sudo apt-get install -y minisign
+          fi
+
       - name: Run reconcile --report
         id: reconcile
         continue-on-error: true

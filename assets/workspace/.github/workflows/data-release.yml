@@ -112,15 +112,21 @@ jobs:
         env:
           DEVKIT_DATA_VERSION_SOURCE: ${{ needs.resolve-toolchain.outputs.data-version-source }}
           DEVKIT_DATA_PUBKEY: ${{ needs.resolve-toolchain.outputs.data-pubkey }}
-          # Presence-only (no value exposure, #1279): base64-wrap the length so
-          # the gate can tell empty from set without printing the secret.
-          MINISIGN_PRIVATE_KEY_SET: ${{ secrets.MINISIGN_PRIVATE_KEY != '' }}
-          MINISIGN_PASSWORD_SET: ${{ secrets.MINISIGN_PASSWORD != '' }}
-          RELEASE_APP_CLIENT_ID_SET: ${{ secrets.RELEASE_APP_CLIENT_ID != '' }}
-          RELEASE_APP_PRIVATE_KEY_SET: ${{ secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+          # Presence-only (no value exposure, #1279): compare each secret to the
+          # empty string in the workflow expression, pass the resulting boolean
+          # to the CLI via --secret-present. The preflight shell never sees the
+          # secret values, just whether each one is wired.
+          DATA_SIGNING_KEY_PRESENT: ${{ secrets.DATA_SIGNING_KEY != '' }}
+          DATA_SIGNING_KEY_PASSWORD_PRESENT: ${{ secrets.DATA_SIGNING_KEY_PASSWORD != '' }}
+          RELEASE_APP_CLIENT_ID_PRESENT: ${{ secrets.RELEASE_APP_CLIENT_ID != '' }}
+          RELEASE_APP_PRIVATE_KEY_PRESENT: ${{ secrets.RELEASE_APP_PRIVATE_KEY != '' }}
         run: |
           set -euo pipefail
-          data-release preflight
+          data-release preflight \
+            --secret-present "DATA_SIGNING_KEY=${DATA_SIGNING_KEY_PRESENT}" \
+            --secret-present "DATA_SIGNING_KEY_PASSWORD=${DATA_SIGNING_KEY_PASSWORD_PRESENT}" \
+            --secret-present "RELEASE_APP_CLIENT_ID=${RELEASE_APP_CLIENT_ID_PRESENT}" \
+            --secret-present "RELEASE_APP_PRIVATE_KEY=${RELEASE_APP_PRIVATE_KEY_PRESENT}"
 
   resolve:
     name: Resolve data version state
@@ -145,6 +151,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # `version check --tag` compares the new tag against every
+          # published data tag read from stdin; without the tags fetched
+          # locally, `git tag --list` is empty and "strictly newer" becomes
+          # a no-op (ADR §4 step 2).
+          fetch-tags: true
 
       - name: Set up devkit toolchain
         uses: ./.github/actions/setup-devkit-toolchain
@@ -159,8 +171,10 @@ jobs:
           DEVKIT_DATA_VERSION_SOURCE: ${{ needs.resolve-toolchain.outputs.data-version-source }}
         run: |
           set -euo pipefail
-          VERSION=$(data-release version get)
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # The CLI emits `version=<v>` on stdout — the exact key $GITHUB_OUTPUT
+          # needs. Redirecting straight in avoids capturing the whole
+          # `key=value` string into a shell $VERSION.
+          data-release version get >> "$GITHUB_OUTPUT"
 
       - name: Compute (tag x release) state
         id: state
@@ -173,11 +187,20 @@ jobs:
           set -euo pipefail
           TAG="${TAG_PREFIX}${VERSION}"
 
-          # Tag existence: a direct refs/tags lookup is boolean-cheap.
-          TAG_EXISTS=false
-          if gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" --silent 2>/dev/null; then
-            TAG_EXISTS=true
-          fi
+          # Tag existence: HTTP 404 specifically, same classifier as the
+          # release lookup below. A silent `gh api --silent` would swallow
+          # 403 / 5xx / network as "no tag" and mint a duplicate (ADR §4
+          # step 2).
+          TAG_HTTP=$(gh api -i "repos/${GH_REPO}/git/ref/tags/${TAG}" 2>/dev/null \
+            | head -n1 | awk '{print $2}' || true)
+          case "$TAG_HTTP" in
+            200) TAG_EXISTS=true ;;
+            404) TAG_EXISTS=false ;;
+            *)
+              echo "::error::unexpected HTTP $TAG_HTTP from git/ref/tags/$TAG"
+              exit 1
+              ;;
+          esac
 
           # Release existence: HTTP 404 specifically. A command failure for
           # any other reason (403, 5xx, network) must NOT be classified as
@@ -195,6 +218,11 @@ jobs:
           esac
 
           # (yes, yes) no-op; (no, yes) refuse; (yes, no) resume; (no, no) release.
+          # When we DO call `version check`, we pipe the published data tags
+          # (fetched above via checkout.fetch-tags) in on stdin so the CLI
+          # can enforce "strictly newer" — ADR §2 forbids reusing an older
+          # identifier. `check_tag` already excludes the tag itself, so the
+          # resume path (tag exists, release does not) stays green.
           if [ "$TAG_EXISTS" = true ] && [ "$RELEASE_EXISTS" = true ]; then
             ACTION=noop
           elif [ "$TAG_EXISTS" = false ] && [ "$RELEASE_EXISTS" = true ]; then
@@ -202,10 +230,10 @@ jobs:
             exit 1
           elif [ "$TAG_EXISTS" = true ] && [ "$RELEASE_EXISTS" = false ]; then
             ACTION=resume
-            data-release version check --tag "$TAG"
+            git tag --list "${TAG_PREFIX}*" | data-release version check --tag "$TAG"
           else
             ACTION=release
-            data-release version check --tag "$TAG"
+            git tag --list "${TAG_PREFIX}*" | data-release version check --tag "$TAG"
           fi
           {
             echo "action=$ACTION"
@@ -274,7 +302,9 @@ jobs:
 
       # Signing key material in RUNNER_TEMP under umask 077 with a shred trap
       # (ADR §3). The key is written with `printf` from an env var (no echo of
-      # the value anywhere) and the file lives only for the pack step.
+      # the value anywhere) and the file lives only for the pack step. The
+      # secret names (DATA_SIGNING_KEY / DATA_SIGNING_KEY_PASSWORD) are the
+      # ADR §3 contract the CLI reads.
       - name: Pack, sign, and verify offline
         id: pack
         env:
@@ -283,8 +313,10 @@ jobs:
           VERSION: ${{ needs.resolve.outputs.version }}
           TAG: ${{ needs.resolve.outputs.tag }}
           REPO: ${{ github.repository }}
-          MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
-          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
+          # The CLI reads the password from the env var named by
+          # --password-env, so this must stay exported into the step.
+          DATA_SIGNING_KEY_PASSWORD: ${{ secrets.DATA_SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
@@ -293,12 +325,13 @@ jobs:
           mkdir -p "$OUTDIR"
           # Shred on exit no matter how the step ends (success, failure, cancel).
           trap 'shred -u "$KEY_FILE" 2>/dev/null || rm -f "$KEY_FILE"' EXIT
-          printf '%s\n' "$MINISIGN_PRIVATE_KEY" > "$KEY_FILE"
+          printf '%s\n' "$DATA_SIGNING_KEY" > "$KEY_FILE"
 
           just data-pack "$VERSION" "$OUTDIR"
           data-release package "$OUTDIR" --version "$VERSION" --tag "$TAG" --repo "$REPO"
-          MINISIGN_PASSWORD_PASSED=1 \
-            data-release sign "$OUTDIR" --key "$KEY_FILE"
+          data-release sign "$OUTDIR" \
+            --secret-key "$KEY_FILE" \
+            --password-env DATA_SIGNING_KEY_PASSWORD
           data-release verify "$OUTDIR" --offline
 
           echo "outdir=$OUTDIR" >> "$GITHUB_OUTPUT"
@@ -450,6 +483,24 @@ jobs:
           mode: ${{ needs.resolve-toolchain.outputs.mode }}
           devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
           cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      # minisign is a hard dep of `data-release verify`, which checks the
+      # committed signature over the downloaded manifest (ADR §3, §6).
+      - name: Install minisign
+        env:
+          MODE: ${{ needs.resolve-toolchain.outputs.mode }}
+        run: |
+          set -euo pipefail
+          if command -v minisign >/dev/null 2>&1; then
+            echo "minisign already present: $(minisign -v 2>&1 | head -n1)"
+            exit 0
+          fi
+          if command -v nix >/dev/null 2>&1; then
+            nix profile install nixpkgs#minisign
+          else
+            sudo apt-get update
+            sudo apt-get install -y minisign
+          fi
 
       - name: Verify published release (unauthenticated where public)
         env:
