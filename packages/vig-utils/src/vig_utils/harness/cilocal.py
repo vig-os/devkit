@@ -43,6 +43,10 @@ and the event carry no host name.
 **Network.** ``gh`` and ``git fetch`` are the only commands that reach the
 network; they go through :class:`Shell`, as every other command does, so the
 whole run can be driven offline.
+
+**Known limits.** The PR head is fetched as GitHub's ``refs/pull/<pr>/head``.
+A step listed twice in ``gate.steps`` runs twice, and the event keeps its last
+run, since the ``steps`` map is keyed by step id.
 """
 
 from __future__ import annotations
