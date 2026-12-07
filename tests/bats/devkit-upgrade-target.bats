@@ -108,8 +108,22 @@ _schedule() { bash "$HELPER" schedule "$1" <"$RELEASES"; }
     assert_output 'proceed=false'
 }
 
+@test "schedule: no final release at all is a no-op (#2131)" {
+    _releases 1.20.0:prerelease 1.21.0-rc1 1.22.0:draft
+    run --separate-stderr _schedule 1.19.2
+    assert_success
+    assert_output 'proceed=false'
+}
+
+@test "schedule: an empty release list is a no-op (#2131)" {
+    printf '[[]]\n' >"$RELEASES"
+    run --separate-stderr _schedule 1.19.2
+    assert_success
+    assert_output 'proceed=false'
+}
+
 @test "schedule: a garbage release tag is never selected (#2131)" {
-    _releases 1.19.2 '1.99.0;rm' 1.20.0 'latest' '1.30'
+    _releases 1.19.2 '1.99.0;rm' 1.20.0 'latest' '1.30' '01.98.0'
     run --separate-stderr _schedule 1.19.2
     assert_success
     assert_line 'target=1.20.0'
