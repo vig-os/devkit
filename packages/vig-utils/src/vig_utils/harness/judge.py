@@ -17,7 +17,8 @@ time, never the inputs: inputs stay in the process that read them. A symlinked
 ``.harness/`` or ``.harness/judge/`` is refused, as the emitter refuses one.
 The state file is written in one write and fsynced. :func:`record` reads it
 back, so a call_id that ``prepare`` never issued is refused, and a torn or
-unparsable state file is a hard error (exit 1), never an absent call. It claims
+unparsable state file, or one of the wrong shape, is a hard error (exit 1),
+never an absent call. It claims
 ``<call_id>.recorded.json`` with ``O_EXCL``, so a call is recorded once.
 :func:`verdict` reads the recorded outcome.
 
@@ -96,6 +97,11 @@ _MODEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _PROVIDER_CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 _TO = {"owner_only": "owner", "high_stakes": "agent", "low_confidence": "agent"}
+# The exact shape of each call-state file; bool is not an int here.
+_STATE_SHAPES = {
+    "prepared": {"type": str, "prepared_ns": int},
+    "recorded": {"type": str, "label": str},
+}
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
@@ -289,9 +295,33 @@ def _write_state(root: Path, call_id: str, stage: str, data: dict[str, Any]) -> 
         os.close(fd)
 
 
-def _read_state(root: Path, call_id: str, stage: str) -> dict[str, Any] | None:
+def _check_state(data: Any, stage: str, types: Mapping[str, Any], where: str) -> None:
+    """Raise OSError unless ``data`` has exactly the keys and value types of ``stage``."""
+    shape = _STATE_SHAPES[stage]
+    if not (
+        isinstance(data, dict)
+        and set(data) == set(shape)
+        and all(type(data[key]) is kind for key, kind in shape.items())
+    ):
+        keys = ", ".join(f"{key} ({kind.__name__})" for key, kind in shape.items())
+        raise OSError(f"{where}: not a {stage} call state; expected exactly {keys}")
+    if data["type"] not in types:
+        raise OSError(f"{where}: unknown judgment type {data['type']!r}")
+
+
+def _read_state(
+    root: Path, call_id: str, stage: str, types: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """The call state of ``stage``, or None when the call never reached it.
+
+    The file is opened non-blocking and must be a regular file, so a FIFO
+    cannot hang the caller. A torn, unparsable or wrongly shaped file, or one
+    naming an unknown type, is a hard error (OSError, exit 1), never an absent
+    call.
+    """
+    where = f"{STATE_DIR}/{call_id}.{stage}.json"
     directory = _state_dir(root)
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     try:
         fd = os.open(f"{call_id}.{stage}.json", flags, dir_fd=directory)
     except FileNotFoundError:
@@ -299,12 +329,14 @@ def _read_state(root: Path, call_id: str, stage: str) -> dict[str, Any] | None:
     finally:
         os.close(directory)
     with os.fdopen(fd, encoding="utf-8") as file:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{where}: not a regular file")
         try:
-            return json.load(file)
+            data = json.load(file)
         except ValueError:
-            raise OSError(
-                f"{STATE_DIR}/{call_id}.{stage}.json: not valid JSON"
-            ) from None
+            raise OSError(f"{where}: not valid JSON") from None
+    _check_state(data, stage, types, where)
+    return data
 
 
 # --- the calls ---------------------------------------------------------------
@@ -499,7 +531,7 @@ def record(  # noqa: PLR0913 - the record flags of ADR §4
     judge = settings["judge"]
     if judge["provider"] not in ("auto", provider):
         raise JudgeError([f"judge.provider pins {judge['provider']}; not {provider}"])
-    prepared = _read_state(root, _call_id(call_id), "prepared")
+    prepared = _read_state(root, _call_id(call_id), "prepared", types)
     if prepared is None:
         raise JudgeError([f"call {call_id} was not prepared"])
     jtype = types[prepared["type"]]
@@ -539,8 +571,8 @@ def record(  # noqa: PLR0913 - the record flags of ADR §4
 
 def verdict(root: Path, call_id: str, outcome: str) -> dict[str, str]:
     """Emit ``harness.judge.verdict`` for a recorded call; return the call and verdict."""
-    settings, _ = _settings(root)
-    recorded = _read_state(root, _call_id(call_id), "recorded")
+    settings, types = _settings(root)
+    recorded = _read_state(root, _call_id(call_id), "recorded", types)
     if recorded is None:
         raise JudgeError([f"call {call_id} was not recorded"])
     _emit(
