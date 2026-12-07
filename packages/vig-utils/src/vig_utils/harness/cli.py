@@ -25,25 +25,33 @@ def _ref(parser: argparse.ArgumentParser) -> None:
 
 
 def _judge(commands: argparse._SubParsersAction) -> None:
-    """``harness judge prepare|record|verdict`` (ADR-harness §4)."""
+    """``harness judge prepare|record|verdict|run`` (ADR-harness §4)."""
     parser = commands.add_parser(
         "judge",
-        help="the fast judge: prepare a request, record its answer, give a verdict",
+        help="the fast judge: prepare a request, record its answer, give a "
+        "verdict, or run all three from a script",
         description="Exit 0 with JSON on stdout, 1 on a config or I/O error, "
-        "2 when the call is refused.",
+        "2 when the call is refused, 3 when run prints the request for the "
+        "calling agent to judge.",
     )
     calls = parser.add_subparsers(dest="judge_command", required=True)
     prepare = calls.add_parser(
         "prepare", help="print a call_id, the prompt, the labels"
     )
-    prepare.add_argument("type", help="a judgment type, such as findings.dedupe")
-    prepare.add_argument(
-        "--input",
-        action="append",
-        default=[],
-        metavar="NAME=VALUE|NAME=@FILE",
-        help="one input of the type; repeat for each",
+    run = calls.add_parser(
+        "run",
+        help="prepare, ask the Haiku API judge.haiku_samples times, record "
+        f"(needs {judge.KEY_ENV} and judge.model; else exit 3)",
     )
+    for command in (prepare, run):
+        command.add_argument("type", help="a judgment type, such as findings.dedupe")
+        command.add_argument(
+            "--input",
+            action="append",
+            default=[],
+            metavar="NAME=VALUE|NAME=@FILE",
+            help="one input of the type; repeat for each",
+        )
     record = calls.add_parser("record", help="record the provider's answer")
     record.add_argument("--call-id", required=True, help="the call_id from prepare")
     record.add_argument("--provider", required=True, choices=judge.PROVIDERS)
@@ -55,7 +63,7 @@ def _judge(commands: argparse._SubParsersAction) -> None:
     verdict = calls.add_parser("verdict", help="record whether a call was right")
     verdict.add_argument("call_id")
     verdict.add_argument("verdict", choices=judge.VERDICTS)
-    for command in (prepare, record, verdict):
+    for command in (prepare, record, verdict, run):
         _root(command)
 
 

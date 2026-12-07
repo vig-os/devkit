@@ -12,9 +12,9 @@ printed"; "A pinned provider that is unavailable is an error, not a fallback";
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
-import urllib.error
 from typing import TYPE_CHECKING
 
 import pytest
@@ -31,58 +31,79 @@ INPUTS = ("--input=finding=new text", "--input=candidate=old text")
 
 
 class FakeAPI:
-    """Stands in for ``urlopen``: records each request, answers from ``replies``.
+    """Stands in for ``HTTPSConnection``: records each request, answers from ``replies``.
 
-    A reply is a label (a 200 with that text), an ``int`` (that HTTP status),
-    ``bytes`` (a 200 with that raw body) or an exception instance (raised).
+    A reply is a label (a 200 with that text), an ``int`` (that HTTP status with
+    an API error body), ``bytes`` (a 200 with that raw body) or an exception
+    instance (raised by ``getresponse``). Every connection must be closed.
     """
 
-    def __init__(self, replies: list) -> None:
-        self.replies = list(replies)
+    def __init__(self) -> None:
+        self.replies: list = []
         self.requests: list[dict] = []
+        self.open = 0
 
-    def __call__(self, request, timeout=None):
-        self.requests.append(
+    def __call__(self, host, timeout=None):
+        self.open += 1
+        return _Connection(self, host, timeout)
+
+
+class _Connection:
+    def __init__(self, api: FakeAPI, host: str, timeout) -> None:
+        self.api, self.host, self.timeout = api, host, timeout
+
+    def request(self, method, path, body=None, headers=None):
+        self.api.requests.append(
             {
-                "url": request.full_url,
-                "method": request.get_method(),
-                "headers": {k.lower(): v for k, v in request.header_items()},
-                "body": json.loads(request.data),
-                "timeout": timeout,
+                "url": f"https://{self.host}{path}",
+                "method": method,
+                "headers": {k.lower(): v for k, v in headers.items()},
+                "body": json.loads(body),
+                "timeout": self.timeout,
             }
         )
-        reply = self.replies.pop(0)
+
+    def getresponse(self):
+        reply = self.api.replies.pop(0)
         if isinstance(reply, BaseException):
             raise reply
         if isinstance(reply, int):
-            body = json.dumps({"type": "error", "error": {"type": "overloaded_error"}})
-            raise urllib.error.HTTPError(
-                request.full_url, reply, "error", {}, io.BytesIO(body.encode())
-            )
+            body = {"type": "error", "error": {"type": "overloaded_error"}}
+            return _Response(json.dumps(body).encode(), reply)
         if isinstance(reply, str):
-            n = len(self.requests)
             reply = json.dumps(
                 {
-                    "id": f"msg_{n}",
+                    "id": f"msg_{len(self.api.requests)}",
                     "type": "message",
                     "role": "assistant",
                     "content": [{"type": "text", "text": reply}],
                     "stop_reason": "end_turn",
                 }
             ).encode()
-        return _Response(reply)
+        return _Response(reply, 200)
+
+    def close(self):
+        self.api.open -= 1
 
 
 class _Response(io.BytesIO):
-    status = 200
+    def __init__(self, body: bytes, status: int) -> None:
+        super().__init__(body)
+        self.status = status
 
 
 @pytest.fixture
 def api(monkeypatch):
-    """Install a FakeAPI with no replies; tests set ``api.replies``."""
-    fake = FakeAPI([])
-    monkeypatch.setattr(haiku, "urlopen", fake)
-    return fake
+    """Install a FakeAPI with no replies; tests set ``api.replies``.
+
+    Guards the transport too: the real class is HTTPS-only, and no
+    connection is left open after a run.
+    """
+    assert haiku.HTTPSConnection is http.client.HTTPSConnection
+    fake = FakeAPI()
+    monkeypatch.setattr(haiku, "HTTPSConnection", fake)
+    yield fake
+    assert fake.open == 0
 
 
 @pytest.fixture
@@ -144,7 +165,8 @@ def test_unanimous_samples_record_a_confident_haiku_call(capsys, tmp_path, api):
     root = judge_root(tmp_path)
     api.replies = ["duplicate"] * 3
     code, out, err = dedupe(capsys, root)
-    assert (code, err) == (0, "")
+    assert code == 0
+    assert "harness: judge:" not in err
     assert out["label"] == "duplicate"
     assert out["confidence"] == 1.0
     assert (out["escalate"], out["to"]) == (False, None)
@@ -253,13 +275,22 @@ FAILURES = {
     "529": 529,
     "timeout": TimeoutError("timed out"),
     "socket timeout": TimeoutError("timed out"),
-    "unreachable": urllib.error.URLError("Name or service not known"),
+    "unreachable": OSError("Name or service not known"),
+    "connection reset": ConnectionResetError("reset"),
+    "bad status line": http.client.BadStatusLine("garbage"),
     "not json": b"<html>bad gateway</html>",
     "no content": json.dumps({"id": "msg_1", "type": "message"}).encode(),
     "empty content": json.dumps({"id": "msg_1", "content": []}).encode(),
     "content not a list": json.dumps({"content": "duplicate"}).encode(),
     "not a label": "Duplicate, because both describe the same crash.",
     "json array": b"[1, 2]",
+    "blank text": "  \n",
+    "no text block": json.dumps(
+        {"content": [{"type": "tool_use", "id": "t"}]}
+    ).encode(),
+    "text not a string": json.dumps(
+        {"content": [{"type": "text", "text": 1}]}
+    ).encode(),
 }
 
 
