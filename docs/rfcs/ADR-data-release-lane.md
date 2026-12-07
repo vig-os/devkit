@@ -113,8 +113,8 @@ then runs `data-release package` and produces, in `<outdir>/`:
 
 | Asset | Content |
 |---|---|
-| `<name>-data-<version>.tar.zst` (`<name>` = the repo name after `/`) | Deterministic ustar of `payload/`: members sorted, `mtime=0`, uid/gid 0, no user or group names, mode 0644/0755, zstd level 19 via stdlib `compression.zstd`. |
-| `MANIFEST.json` | `{"schema": 1, "repo", "tag", "version", "file_count", "files": {relpath: {"sha256", "size"}}, "archives": [{"name", "sha256", "size"}]}`. Canonical JSON: sorted keys, 2-space indent, UTF-8, `\n`-terminated. |
+| `<name>-data-<version>.tar.zst` (`<name>` = the repo name after `/`) | Deterministic PAX tar of `payload/`: members sorted, `mtime=0`, uid/gid 0, no user or group names, exec bit preserved (0644 or 0755), empty `pax_headers` so determinism holds for long names too (fix-round-1 F4), zstd level 19 via stdlib `compression.zstd`. |
+| `MANIFEST.json` | `{"schema": 1, "repo", "tag", "version", "commit"?, "file_count", "files": {relpath: {"sha256", "size"}}, "archives": [{"name", "sha256", "size"}]}`. Canonical JSON: sorted keys, 2-space indent, UTF-8, `\n`-terminated. `commit` (optional, 40-hex) binds the archive to its source tree (fix-round-1 C5); default `git rev-parse HEAD` in the package step. Archive names are plain basenames matching `^[A-Za-z0-9._-]+$` and must be unique; file keys are NFC-normalised and may not be absolute or contain `..`. |
 | `MANIFEST.json.minisig` | minisign signature over `MANIFEST.json`. Trusted comment: `repo=<r> tag=<t> version=<v> manifest_sha256=<hex>`. |
 
 These gates are hard failures:
@@ -193,16 +193,25 @@ actions once #1777/#1786 land. Until then the lane calls `gh` and
 | `version next [--date YYYYMMDD]` | Data tags on stdin, one per line. Prints the next version. |
 | `version write <v>` | Rewrites only the pointed-at scalar and preserves the rest of the file byte for byte (`just data-bump`). |
 | `version check --tag T` | `validate` step: the tag equals prefix + file value, the spelling is valid, and the version is strictly newer. |
-| `package <outdir> --version V --tag T --repo R` | Builds the archive and `MANIFEST.json` and applies the gates in §3. |
-| `sign <outdir>` / `verify <tag\|dir\|archive> [--offline] [--extracted DIR] [--partial] [--json]` | One verifier for packaging, landing, reconcile and consumers. Order: signature → trusted-comment identity == requested tag → manifest → archive digests → members. |
-| `reconcile [--report FILE]` | Checks that the version claimed on the default branch is published, complete and verified. `just data-release-status` runs the same code. |
+| `package <outdir> --version V --tag T --repo R [--commit SHA] [--tag-prefix PFX]` | Builds the archive and `MANIFEST.json` and applies the gates in §3. Rejects a `tag` whose body is not `<prefix><version>` (exit 2). `--commit` defaults to `git rev-parse HEAD` when invoked in a repo and is omitted otherwise. |
+| `sign <outdir>` / `verify <tag\|dir\|archive> [--offline] [--extracted DIR] [--partial] [--json] [--repo R] [--tag-prefix PFX] [--pubkey P]` | One verifier for packaging, landing, reconcile and consumers. Order (strict): minisign signature → manifest structural gates (schema, file_count, path shape, archive basenames) → trusted-comment identity (including `repo` when `--repo` is given) → each archive sha256 / size → members (or the extracted tree). `verify <archive.tar.zst>` confirms the file's basename is a declared archive. `verify <tag>` downloads MANIFEST.json + .minisig first and verifies the signature **before** downloading any archive named in the manifest; downloads add an `Authorization: token <t>` header when `GH_TOKEN`/`GITHUB_TOKEN` is set. `--extracted` / `--partial` on a tag target is a usage error (exit 2). |
+| `reconcile [--report FILE] [--tag TAG]` | Checks that the version claimed on the default branch (or the explicit `--tag`, for the `landed` workflow job) is published, complete and verified. Emits `status=` on every exit path, including exception paths. `just data-release-status` runs the same code. |
 | `preflight` | As in §4. |
 
 Exit codes: `0` ok, `1` invariant failure or tampering, `2` usage or config
 error. `verify` also has `3` for incomplete, i.e. missing members under
-`--partial`. Machine results go to stdout as `key=value` for
-`$GITHUB_OUTPUT`; messages go to stderr. minisign is called as a binary.
-vig-utils adds no crypto dependency.
+`--partial`; the incomplete case emits `status=incomplete` plus the verified
+and missing lists on stdout (fix-round-1 F5), not a silent exit 3. Machine
+results go to stdout as `key=value` for `$GITHUB_OUTPUT`; messages go to
+stderr. minisign is called as a binary (devshell-provided; a CI run with
+`CI=true` and no minisign hard-fails rather than skipping the signing
+tests, fix-round-1 T1). vig-utils adds no crypto dependency.
+
+For `reconcile`, an invalid published MANIFEST.json is `violated` (exit 1,
+the invariant does not hold), while a `gh api` failure that does not look
+like an HTTP 404 is `undetermined` (exit 2). The 404 split reads the HTTP
+status line from `gh api -i` so an uninformative `gh` stderr cannot
+misclassify (fix-round-1 C6/F7).
 
 ### 6. Consumer rules
 

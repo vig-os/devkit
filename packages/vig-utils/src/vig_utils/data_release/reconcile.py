@@ -119,8 +119,11 @@ def _load_manifest_fingerprints(
 ) -> tuple[set[str], dict[str, str], str | None]:
     """Download and parse ``MANIFEST.json`` to collect archive names + digests.
 
-    Returns ``(names, digests, download_error)``: a download failure sets
-    the third slot (string message); on success it is ``None``.
+    Returns ``(names, digests, error)``: a download or parse failure
+    sets the third slot (string message); on success it is ``None``.
+    An invalid published manifest is a VIOLATED state, not API
+    weirdness (fix-round-1 F7), so the error is folded into the
+    ``reasons`` tuple rather than raising out of reconcile.
     """
     manifest_names: set[str] = set()
     manifest_digests: dict[str, str] = {}
@@ -135,7 +138,14 @@ def _load_manifest_fingerprints(
             manifest_digests,
             f"Could not download MANIFEST.json: {error}",
         )
-    manifest, _raw = load_manifest(workdir / "MANIFEST.json")
+    try:
+        manifest, _raw = load_manifest(workdir / "MANIFEST.json")
+    except DataReleaseError as error:
+        return (
+            manifest_names,
+            manifest_digests,
+            f"Published MANIFEST.json is invalid: {error}",
+        )
     archives = manifest.get("archives", [])
     if isinstance(archives, list):
         for entry in archives:

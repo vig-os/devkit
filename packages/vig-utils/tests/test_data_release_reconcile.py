@@ -30,14 +30,15 @@ MINISIGN = shutil.which("minisign")
 
 
 @pytest.fixture(scope="session")
-def minisign_keypair(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
-    if MINISIGN is None:
-        pytest.skip("minisign binary not available")
+def minisign_keypair(
+    tmp_path_factory: pytest.TempPathFactory,
+    require_minisign: str,
+) -> dict[str, str]:
     key_dir = tmp_path_factory.mktemp("minisign-reconcile")
     secret = key_dir / "minisign.key"
     public = key_dir / "minisign.pub"
     subprocess.run(
-        [MINISIGN, "-G", "-f", "-W", "-s", str(secret), "-p", str(public)],
+        [require_minisign, "-G", "-f", "-W", "-s", str(secret), "-p", str(public)],
         check=True,
         capture_output=True,
     )
@@ -314,6 +315,58 @@ def test_reconcile_asset_digest_null_is_warning_not_failure(
     assert code == 0, stderr
     assert "warning" in stderr.lower() and "MANIFEST.json" in stderr
     assert "status=ok" in stdout
+
+
+def test_reconcile_invalid_manifest_is_violated_not_undetermined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix-round-1 F7: an invalid published manifest is VIOLATED=1.
+
+    Pre-fix, a non-UTF-8 or malformed ``MANIFEST.json`` leaked a raw
+    traceback out of reconcile's ``_load_manifest`` call. The reconcile
+    layer now folds that into ``reasons`` so the status is ``violated``
+    and the exit is 1 (the invariant does not hold), not ``undetermined``
+    + exit 2 (which is "couldn't determine, API down").
+    """
+    release_body: dict[str, object] = {
+        "name": "data-2026.12.0",
+        "tag_name": "data-2026.12.0",
+        "draft": False,
+        "assets": [
+            {
+                "name": "MANIFEST.json",
+                "state": "uploaded",
+                "digest": None,
+            },
+            {
+                "name": "MANIFEST.json.minisig",
+                "state": "uploaded",
+                "digest": None,
+            },
+        ],
+    }
+    _install_gh_mock(monkeypatch, release_body)
+
+    def fake_download(
+        url: str,
+        target: Path,
+        *,
+        chunk: int = 0,
+        max_bytes: int | None = None,
+    ) -> None:
+        if url.endswith("MANIFEST.json"):
+            target.write_bytes(b"\xff\xfe not utf-8")
+            return
+        raise dr.DataReleaseError(f"Download failed for {url}: HTTP 404")
+
+    monkeypatch.setattr(dr.github, "_download", fake_download)
+    _write_version_file(tmp_path, "2026.12.0")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEVKIT_DATA_VERSION_SOURCE", "data/catalog.json#/data_version")
+    code, stdout, stderr = _invoke(["reconcile", "--repo", "vig-os/sample"])
+    assert code == 1, stderr
+    assert "status=violated" in stdout
+    assert "UTF-8" in stderr or "invalid" in stderr.lower()
 
 
 def test_reconcile_writes_report(

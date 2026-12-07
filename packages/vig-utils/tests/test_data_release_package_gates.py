@@ -40,14 +40,15 @@ MINISIGN = shutil.which("minisign")
 
 
 @pytest.fixture(scope="session")
-def minisign_keypair(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
-    if MINISIGN is None:
-        pytest.skip("minisign binary not available")
+def minisign_keypair(
+    tmp_path_factory: pytest.TempPathFactory,
+    require_minisign: str,
+) -> dict[str, str]:
     key_dir = tmp_path_factory.mktemp("minisign-gates")
     secret = key_dir / "minisign.key"
     public = key_dir / "minisign.pub"
     subprocess.run(
-        [MINISIGN, "-G", "-f", "-W", "-s", str(secret), "-p", str(public)],
+        [require_minisign, "-G", "-f", "-W", "-s", str(secret), "-p", str(public)],
         check=True,
         capture_output=True,
     )
