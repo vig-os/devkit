@@ -24,7 +24,7 @@ Items are listed in milestone order, then kind order, then most urgent severity
 first (:meth:`Vocabulary.ordered_severities`), then key. Wholly generated files
 carry the :data:`GENERATED` line, which names no path, so a ``tracking.dir``
 change still recognises earlier output. The ADR index and the governing-ADRs
-block of §7 are rendered by later slices (refcheck R4 and the context layout).
+block of §7 are not rendered yet; refcheck R4 checks the index's rows.
 
 Every view is planned, and every current file read, before anything is
 written; any config, read or ownership failure writes nothing. A write that

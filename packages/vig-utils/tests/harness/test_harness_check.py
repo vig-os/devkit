@@ -129,6 +129,21 @@ def test_check_reads_a_git_ref(repo: Path, capsys):
             "{briefs: docs/process}",
             "tracking.views.briefs 'docs/process' is under docs/process/",
         ),
+        (
+            "{matrix: docs/tracking/matrix.yaml}",
+            "tracking.views.matrix 'docs/tracking/matrix.yaml' is a *.yaml file "
+            "under tracking.dir, read as items",
+        ),
+        (
+            "{now: docs/tracking/sub/now.yaml}",
+            "tracking.views.now 'docs/tracking/sub/now.yaml' is a *.yaml file "
+            "under tracking.dir, read as items",
+        ),
+        (
+            "{briefs: docs/ROADMAP.md/briefs}",
+            "tracking.views.briefs 'docs/ROADMAP.md/briefs' is inside "
+            "tracking.views.roadmap",
+        ),
     ],
 )
 def test_view_paths_are_distinct_and_never_config(tmp_path, capsys, views, expected):
@@ -140,3 +155,25 @@ def test_view_paths_are_distinct_and_never_config(tmp_path, capsys, views, expec
     code, _, err = main(["render", "--root", str(tmp_path)]), *capsys.readouterr()
     assert code == 1
     assert f"harness render: docs/process/harness.yaml: {expected}" in err
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        (
+            "harness_files: [AGENTS.md, 'docs/*.md']\n",
+            "tracking.views.roadmap 'docs/ROADMAP.md' is in harness_files",
+        ),
+        (
+            "harness_files: ['docs/tracking/briefs/m1.md']\n",
+            "tracking.views.briefs file 'docs/tracking/briefs/m1.md' is in "
+            "harness_files",
+        ),
+    ],
+)
+def test_view_paths_are_never_harness_files(tmp_path, capsys, extra, expected):
+    """Kills: render rewriting a hashed harness file, bumping files_hash unseen."""
+    write_repo(tmp_path, harness_extra=extra)
+    code, _, err = run(tmp_path, capsys)
+    assert code == 1
+    assert f"harness check: docs/process/harness.yaml: {expected}" in err

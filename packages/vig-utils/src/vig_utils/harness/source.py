@@ -13,11 +13,17 @@ Both sources read the same files the same way:
 - an unreadable file is a :class:`ConfigError`, never a traceback;
 - :meth:`walk` lists a whole subtree and never descends into ``.git``, which
   git does not track, so a checkout and its commit list the same files.
+
+:meth:`WorkTree.tree` lists what git tracks or would track in the checkout, for
+the rules that check content rather than config (refcheck). Unlike
+:meth:`WorkTree.walk`, it leaves out ``.gitignore``d files.
 """
 
 from __future__ import annotations
 
 import subprocess
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from vig_utils.harness.errors import ConfigError
@@ -43,6 +49,24 @@ def _prefixes(path: str) -> list[str]:
     return ["/".join(parts[: i + 1]) for i in range(len(parts))]
 
 
+@dataclass(frozen=True)
+class Tree:
+    """The paths of a checkout. ``paths`` holds files, symlinks and submodules."""
+
+    paths: frozenset[str]
+    links: frozenset[str]
+
+    @cached_property
+    def _dirs(self) -> frozenset[str]:
+        return frozenset(
+            prefix for path in self.paths for prefix in _prefixes(path)[:-1]
+        )
+
+    def exists(self, path: str) -> bool:
+        """Whether ``path`` is a listed path or a directory holding one ("" is the root)."""
+        return path in ("", ".") or path in self.paths or path in self._dirs
+
+
 class WorkTree:
     """Read files from the checkout as it is on disk, committed or not."""
 
@@ -62,6 +86,30 @@ class WorkTree:
             return _decode(path, file.read_bytes()) if file.is_file() else None
         except OSError as error:
             raise ConfigError([f"{path}: cannot read: {error.strerror}"]) from error
+
+    def tree(self) -> Tree:
+        """Every path git tracks or would track (``.gitignore`` applies) on disk.
+
+        Tracked files deleted from disk are left out. Outside a git repository
+        this is a :class:`ConfigError`: the file set is never guessed from disk.
+        """
+        command = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        try:
+            result = subprocess.run(
+                ["git", "--literal-pathspecs", "-C", str(self.root), *command],
+                capture_output=True,
+                check=False,
+            )
+        except OSError as error:
+            raise ConfigError([f"cannot run git: {error}"]) from error
+        if result.returncode:
+            message = " ".join(result.stderr.decode(errors="replace").split())
+            raise ConfigError([f"cannot list the files of {self.root}: {message}"])
+        names = result.stdout.decode(errors="surrogateescape").split("\0")
+        paths = {name.rstrip("/") for name in names if name}
+        paths = {p for p in paths if (self.root / p).exists(follow_symlinks=False)}
+        links = {path for path in paths if (self.root / path).is_symlink()}
+        return Tree(frozenset(paths), frozenset(links))
 
     def list_files(self, directory: str) -> list[str]:
         """Return the files and symlinks directly inside ``directory``, sorted."""

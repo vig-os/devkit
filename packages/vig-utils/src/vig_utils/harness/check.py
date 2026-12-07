@@ -9,9 +9,11 @@ Implemented invariants, run only once every config file is valid:
   glob of any ADR, whatever its status. ``paired_tests`` holds path templates,
   not globs, and is not compared;
 - the ``tracking.views`` paths never collide (:func:`view_path_failures`): they
-  are pairwise distinct, no file view lies inside ``views.briefs``, and none is
-  a harness config file or under ``docs/process/``. ``harness render`` checks
-  the same rule before it writes anything;
+  are pairwise distinct, no file view lies inside ``views.briefs`` or holds it,
+  no file view is a ``*.yaml`` under ``tracking.dir`` (it would load as items),
+  none is a harness config file or under ``docs/process/``, and no view file
+  (each ``<briefs>/<milestone>.md`` included) matches ``harness_files``.
+  ``harness render`` checks the same rule before it writes anything;
 - every filed edge item passes triage (:func:`.tracking.triage_failures`).
 
 ``harness check`` also loads the tracking items, so an invalid item fails it as
@@ -25,6 +27,7 @@ from typing import TYPE_CHECKING
 
 from vig_utils.harness.config import OWNERSHIP_PATH, Config, ConfigError, load_config
 from vig_utils.harness.contract import HARNESS_PATH
+from vig_utils.harness.globs import match_any
 from vig_utils.harness.source import GitRef, WorkTree
 from vig_utils.harness.tracking import (
     Tracking,
@@ -97,14 +100,44 @@ def view_path_failures(config: Config) -> list[str]:
     ]
     for name, path in views.items():
         where = f"tracking.views.{name} {path!r}"
-        in_briefs = name != "briefs" and path != views["briefs"]
-        if in_briefs and is_under(path, [views["briefs"]]):
-            failures.append(f"{where} is inside tracking.views.briefs")
+        if name != "briefs" and path != views["briefs"]:
+            if is_under(path, [views["briefs"]]):
+                failures.append(f"{where} is inside tracking.views.briefs")
+            if is_under(views["briefs"], [path]):
+                failures.append(
+                    f"tracking.views.briefs {views['briefs']!r} is inside "
+                    f"tracking.views.{name}"
+                )
+            if path.endswith(".yaml") and is_under(path, [tracking["dir"]]):
+                failures.append(
+                    f"{where} is a *.yaml file under tracking.dir, read as items"
+                )
         if path in config_files:
             failures.append(f"{where} is a harness config file")
         if is_under(path, [PROCESS_DIR]):
             failures.append(f"{where} is under {PROCESS_DIR}/")
+    failures += _harness_file_views(config)
     return [f"{HARNESS_PATH}: {failure}" for failure in failures]
+
+
+def _harness_file_views(config: Config) -> list[str]:
+    """Views that ``harness_files`` hashes: a render would change the harness."""
+    hashed = config.harness["harness_files"]
+    views = config.harness["tracking"]["views"]
+    files = [
+        (f"tracking.views.{name}", views[name])
+        for name in VIEW_NAMES
+        if name != "briefs"
+    ]
+    files += [
+        ("tracking.views.briefs file", f"{views['briefs']}/{milestone.id}.md")
+        for milestone in config.milestones
+    ]
+    return [
+        f"{label} {path!r} is in harness_files"
+        for label, path in files
+        if match_any(path, hashed)
+    ]
 
 
 def conformance_failures(config: Config) -> list[str]:
