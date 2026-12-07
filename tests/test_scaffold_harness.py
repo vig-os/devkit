@@ -1,0 +1,252 @@
+"""What enabling the default-off ``harness`` group scaffolds (#2122, slice 2).
+
+ADR-harness §1: enabling ``harness`` scaffolds the managed ``justfile.harness``
+and the preserved-class seeds under ``docs/process/`` and ``docs/tracking/``.
+Two lines are unconditional and reach every consumer, enabled or not: the
+managed root justfile's ``import? 'justfile.harness'`` and the managed
+``.gitignore``'s ``.harness/`` line. Seeds are written once and never
+overwritten. Disabling the group prunes only the managed ``justfile.harness``
+and leaves the seeds in place; a file devkit never wrote at one of the group's
+paths (no devkit banner) is neither pruned nor reported.
+
+Refs: #2122
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.test_scaffold_feature_groups import _run, _seeded, _tree_diff
+from tests.workflow_scaffold import scaffold
+
+MANAGED = ("justfile.harness",)
+SEEDS = (
+    "docs/process/harness.yaml",
+    "docs/process/ownership.yaml",
+    "docs/process/operating-model.md",
+    "docs/tracking/milestones.yaml",
+    "docs/tracking/now.yaml",
+)
+PLAIN = "DEVKIT_VERSION=1.0.0\n"
+ENABLED = "DEVKIT_VERSION=1.0.0\nDEVKIT_FEATURES_ENABLED=harness\n"
+IMPORT_LINE = "import? 'justfile.harness'"
+
+
+def _tree(tmp_path: Path, name: str, manifest: str) -> Path:
+    proc = _run(tmp_path, name, manifest)
+    assert proc.returncode == 0, proc.stderr
+    return tmp_path / name
+
+
+def _rescaffold(tmp_path: Path, seed: Path, name: str):
+    proc = scaffold(tmp_path, seed=seed, name=name, check=False)
+    assert proc.returncode == 0, proc.stderr
+    return proc
+
+
+def _harness(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run the real ``harness`` CLI of this checkout's vig-utils against root."""
+    code = "from vig_utils.harness.cli import main; raise SystemExit(main())"
+    return subprocess.run(
+        [sys.executable, "-c", code, *args, "--root", str(root)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _just(justfile: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run the real ``just`` (the scaffold helper's stub is only on its own PATH)."""
+    venv_bin = Path(sys.executable).parent
+    env = {**os.environ, "PATH": f"{venv_bin}{os.pathsep}{os.environ['PATH']}"}
+    return subprocess.run(
+        ["just", "--justfile", str(justfile), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=justfile.parent,
+    )
+
+
+def _git(root: Path, *args: str) -> None:
+    ident = ["-c", "user.name=fixture", "-c", "user.email=fixture@example.com"]
+    ident += ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+    subprocess.run(
+        ["git", "-C", str(root), *ident, *args], check=True, capture_output=True
+    )
+
+
+# --- harness disabled (the default) -------------------------------------------
+
+
+def test_disabled_ships_no_harness_path_but_the_two_unconditional_lines(
+    tmp_path: Path,
+) -> None:
+    tree = _tree(tmp_path, "plain", PLAIN)
+    for rel in (*MANAGED, *SEEDS):
+        assert not (tree / rel).exists(), rel
+    assert not (tree / "docs/process").exists()
+    assert not (tree / "docs/tracking").exists()
+    assert ".harness/" in (tree / ".gitignore").read_text().splitlines()
+    assert IMPORT_LINE in (tree / "justfile").read_text().splitlines()
+
+
+def test_enabling_adds_exactly_the_group_paths(tmp_path: Path) -> None:
+    """Enabled minus disabled is the group's paths plus the manifest line.
+
+    So a disabled consumer sees no harness change beyond the two unconditional
+    lines, which both trees carry.
+    """
+    _tree(tmp_path, "plain", PLAIN)
+    enabled = _tree(tmp_path, "enabled", ENABLED)
+    assert _tree_diff(tmp_path / "plain", enabled) == sorted(
+        [".vig-os", "docs/process", "docs/tracking", *MANAGED]
+    )
+    for rel in (*MANAGED, *SEEDS):
+        assert (enabled / rel).is_file(), rel
+
+
+# --- harness enabled ------------------------------------------------------------
+
+
+def test_enabled_seeds_validate_with_the_real_harness_cli(tmp_path: Path) -> None:
+    tree = _tree(tmp_path, "enabled", ENABLED)
+    _git(tree, "init", "-q")
+    for command in ("check", "validate"):
+        proc = _harness(tree, command)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "harness check: OK" in _harness(tree, "check").stdout
+
+
+def test_seeds_carry_the_seeded_banner_and_the_recipes_the_managed_one(
+    tmp_path: Path,
+) -> None:
+    tree = _tree(tmp_path, "enabled", ENABLED)
+    for rel in SEEDS:
+        assert "Seeded by vigOS devkit" in (tree / rel).read_text().splitlines()[0], rel
+    assert (
+        (tree / "justfile.harness").read_text().startswith("# Managed by vigOS devkit")
+    )
+
+
+# --- upgrades -------------------------------------------------------------------
+
+
+def test_an_upgrade_never_overwrites_edited_seeds(tmp_path: Path) -> None:
+    first = _tree(tmp_path, "first", ENABLED)
+    edited = {rel: f"# consumer edit of {rel}\n" for rel in SEEDS}
+    for rel, text in edited.items():
+        (first / rel).write_text(text)
+    (first / "justfile.harness").write_text("# stale local edit\n")
+    _rescaffold(tmp_path, first, "second")
+    second = tmp_path / "second"
+    for rel, text in edited.items():
+        assert (second / rel).read_text() == text, rel
+    # The recipes file is managed: regenerated, local edits lost.
+    fresh = _tree(tmp_path, "fresh", ENABLED)
+    assert (second / "justfile.harness").read_text() == (
+        fresh / "justfile.harness"
+    ).read_text()
+
+
+def test_an_upgrade_restores_a_deleted_seed(tmp_path: Path) -> None:
+    """Seeds are written when absent, like every preserved-class file."""
+    first = _tree(tmp_path, "first", ENABLED)
+    (first / "docs/tracking/now.yaml").unlink()
+    _rescaffold(tmp_path, first, "second")
+    assert (tmp_path / "second/docs/tracking/now.yaml").is_file()
+
+
+def test_disabling_prunes_the_recipes_and_keeps_the_seeds(tmp_path: Path) -> None:
+    first = _tree(tmp_path, "first", ENABLED)
+    (first / ".vig-os").write_text(PLAIN)
+    proc = _rescaffold(tmp_path, first, "second")
+    second = tmp_path / "second"
+    assert not (second / "justfile.harness").exists()
+    for rel in SEEDS:
+        assert (second / rel).is_file(), rel
+    assert "Pruning justfile.harness for feature 'harness' (not enabled)" in proc.stdout
+    assert (
+        "Feature 'harness' not enabled: docs/process/harness.yaml left in place"
+        in proc.stdout
+    )
+    assert "disabled feature 'harness'" not in proc.stdout
+
+
+def test_disabling_previews_the_same_plan(tmp_path: Path) -> None:
+    first = _tree(tmp_path, "first", ENABLED)
+    (first / ".vig-os").write_text(PLAIN)
+    proc = scaffold(tmp_path, seed=first, name="preview", check=False, preview=True)
+    assert proc.returncode == 0, proc.stderr
+    deletions = proc.stdout.split("DELETED", 1)[-1]
+    assert "justfile.harness" in deletions
+    assert "Note: docs/process/harness.yaml left in place (preserved)" in proc.stdout
+
+
+def test_never_enabled_consumer_files_at_group_paths_are_left_alone(
+    tmp_path: Path,
+) -> None:
+    """No devkit banner, so devkit never wrote them: no prune, no notice."""
+    seed = _seeded(tmp_path, "own", PLAIN)
+    own = {
+        "justfile.harness": "# my own harness recipes\n",
+        "docs/process/harness.yaml": "contract: 1\nversion: 3.1.0\n",
+    }
+    for rel, text in own.items():
+        (seed / rel).parent.mkdir(parents=True, exist_ok=True)
+        (seed / rel).write_text(text)
+    proc = _rescaffold(tmp_path, seed, "own-tree")
+    for rel, text in own.items():
+        assert (tmp_path / "own-tree" / rel).read_text() == text, rel
+    for line in proc.stdout.splitlines():
+        assert not ("Pruning" in line or "left in place" in line) or (
+            "harness" not in line
+        ), line
+    preview = scaffold(
+        tmp_path, seed=seed, name="own-preview", check=False, preview=True
+    )
+    assert preview.returncode == 0, preview.stderr
+    assert "justfile.harness" not in preview.stdout
+    assert "docs/process/harness.yaml" not in preview.stdout
+
+
+# --- the justfile import -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_the_root_justfile_loads_with_and_without_the_recipes(
+    tmp_path: Path, enabled: bool
+) -> None:
+    tree = _tree(tmp_path, "tree", ENABLED if enabled else PLAIN)
+    proc = _just(tree / "justfile", "--list")
+    assert proc.returncode == 0, proc.stderr
+    for recipe in ("harness-check", "roadmap"):
+        assert (recipe in proc.stdout) == enabled, recipe
+
+
+def test_the_recipes_run_the_real_cli(tmp_path: Path) -> None:
+    """``roadmap`` renders the views, then ``harness-check <base>`` passes."""
+    if shutil.which("just") is None:
+        pytest.fail("just is required on PATH")
+    tree = _tree(tmp_path, "tree", ENABLED)
+    (tree / "docs/adr").mkdir()
+    (tree / "docs/adr/README.md").write_text("# ADR index\n")
+    (tree / "AGENTS.md").write_text("# Agents\n")
+    roadmap = _just(tree / "justfile", "roadmap")
+    assert roadmap.returncode == 0, roadmap.stdout + roadmap.stderr
+    assert (tree / "docs/ROADMAP.md").is_file()
+    _git(tree, "init", "-q")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "seed")
+    check = _just(tree / "justfile", "harness-check", "HEAD")
+    assert check.returncode == 0, check.stdout + check.stderr
+    no_base = _just(tree / "justfile", "harness-check")
+    assert no_base.returncode != 0
+    assert "--base" in no_base.stdout + no_base.stderr
