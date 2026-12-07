@@ -85,14 +85,15 @@ def _steps(text: str) -> list[dict]:
 
 
 def test_init_workspace_registers_feature_group() -> None:
-    """init-workspace.sh lists devkit-upgrade among the valid feature groups."""
+    """init-workspace.sh registers devkit-upgrade as a default-on feature group."""
     init = INIT_WORKSPACE.read_text(encoding="utf-8")
     assert "devkit-upgrade" in init
-    # The VALID_FEATURES allowlist must carry it (an unknown group aborts).
-    valid_line = next(
-        line for line in init.splitlines() if line.strip().startswith("VALID_FEATURES=")
+    # The FEATURE_GROUPS registry must carry it (an unknown group aborts), and
+    # default-on keeps it an opt-out via DEVKIT_FEATURES_DISABLED (#2122).
+    registry_line = next(
+        line for line in init.splitlines() if line.strip().startswith("FEATURE_GROUPS=")
     )
-    assert "devkit-upgrade" in valid_line
+    assert "devkit-upgrade:on" in registry_line.split("(", 1)[1].rstrip(")").split()
 
 
 def test_init_workspace_writes_back_upgrade_keys() -> None:

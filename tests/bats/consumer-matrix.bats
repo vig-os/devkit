@@ -46,10 +46,15 @@ _manifest() {
     done
 }
 
-@test "features-disabled seeds every feature group init-workspace.sh knows" {
-    local valid
-    valid="$(sed -n 's/^VALID_FEATURES=(\(.*\))$/\1/p' "$PROJECT_ROOT/assets/init-workspace.sh" | tr ' ' ',')"
+@test "features-disabled seeds every default-on feature group init-workspace.sh knows (#2122)" {
+    local registry valid
+    registry="$(sed -n 's/^FEATURE_GROUPS=(\(.*\))$/\1/p' "$PROJECT_ROOT/assets/init-workspace.sh")"
+    [[ -n "$registry" ]]
+    # Only default-on groups have an opt-out: a default-off group in
+    # DEVKIT_FEATURES_DISABLED aborts the scaffold (#2122).
+    valid="$(tr ' ' '\n' <<<"$registry" | sed -n 's/:on$//p' | paste -sd, -)"
     [[ -n "$valid" ]]
+    [[ ",$valid," == *",release,"* && ",$valid," != *",harness,"* ]]
     run "$RENDER_CELL" seed features-disabled
     assert_success
     assert_output "DEVKIT_FEATURES_DISABLED=$valid"

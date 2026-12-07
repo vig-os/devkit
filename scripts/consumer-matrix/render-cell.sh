@@ -127,10 +127,13 @@ cell_verdict() {
     return 1
 }
 
-# Every scaffold feature group, read from init-workspace.sh's own enum so a new
-# group is disabled here without a second list to keep in sync.
+# Every default-on scaffold feature group, read from init-workspace.sh's own
+# registry so a new group is disabled here without a second list to keep in
+# sync. Default-off groups have no opt-out: naming one in
+# DEVKIT_FEATURES_DISABLED aborts the scaffold (#2122).
 all_features() {
-    sed -n 's/^VALID_FEATURES=(\(.*\))$/\1/p' "$INIT_WORKSPACE" | tr ' ' ','
+    sed -n 's/^FEATURE_GROUPS=(\(.*\))$/\1/p' "$INIT_WORKSPACE" \
+        | tr ' ' '\n' | sed -n 's/:on$//p' | paste -sd, -
 }
 
 # Set CELL_MODE, CELL_WORKFLOW, CELL_SEED (array of KEY=VALUE lines),

@@ -858,6 +858,7 @@ unknown keys:
 | `DEVKIT_SYNC_SCHEDULE` | Cron override (5-field) for the sync-issues schedule trigger; empty (default) => the daily `0 2 * * *` ([#1228](https://github.com/vig-os/devkit/issues/1228)) |
 | `DEVKIT_COMMIT_APP_ENVIRONMENT` | GitHub deployment environment the jobs that MINT the commit App token are bound to, so `COMMIT_APP_CLIENT_ID`/`COMMIT_APP_PRIVATE_KEY` can live as environment secrets behind a deployment branch policy instead of as org/repo secrets any branch can read; empty (default) => no binding, rendered exactly as today. Create the environment BEFORE upgrading — a bound job auto-creates an unprotected one (see [Bind the commit-App token-minting jobs to a deployment environment](#bind-the-commit-app-token-minting-jobs-to-a-deployment-environment), [#1710](https://github.com/vig-os/devkit/issues/1710)) |
 | `DEVKIT_FEATURES_DISABLED` | Comma-separated scaffold feature groups this repo opts OUT of; empty (default) => every group is scaffolded. A disabled group is never shipped and a prior scaffold's copy is pruned on upgrade (see [Scaffold feature opt-outs](#scaffold-feature-opt-outs), [#1284](https://github.com/vig-os/devkit/issues/1284)) |
+| `DEVKIT_FEATURES_ENABLED` | Comma-separated default-off scaffold feature groups this repo opts IN to (today: `harness`); empty (default) => no default-off group is scaffolded. Same parsing, round-trip and `--preview` rules as `DEVKIT_FEATURES_DISABLED`; a default-on group named here, a default-off group named in `DEVKIT_FEATURES_DISABLED`, or an unknown name aborts the scaffold (see [Scaffold feature opt-ins](#scaffold-feature-opt-ins), [#2122](https://github.com/vig-os/devkit/issues/2122)) |
 | `DEVKIT_REFS_POLICY` | Refs-line enforcement policy driving the `validate-commit-msg` hook — scaffolded **and** flake-generated ([#1434](https://github.com/vig-os/devkit/issues/1434)) — and CI's `validate-commit-range`: `chore-optional` (default/empty — only `chore` may omit `Refs:`) \| `optional` (never required) \| `required` (every type needs `Refs:`) ([#1282](https://github.com/vig-os/devkit/issues/1282)). Also renders the managed commit standard’s Refs wording and exemptions at scaffold time. Sugar over `DEVKIT_REFS_OPTIONAL_TYPES`, which wins when both are set ([#1633](https://github.com/vig-os/devkit/issues/1633)) |
 | `DEVKIT_COMMIT_TYPES` | Comma-separated FULL REPLACEMENT of the approved commit types, driving the `validate-commit-msg` hook's `--types` — scaffolded **and** flake-generated ([#1434](https://github.com/vig-os/devkit/issues/1434)) — and CI's `validate-commit-range`; empty (default) => the stock 11 types. Lowercase alphanumerics only; keep `chore`/`build` unless deliberate (bot commits — the scaffold prints a notice). `DEVKIT_REFS_POLICY=optional` mirrors this list ([#1431](https://github.com/vig-os/devkit/issues/1431)) |
 | `DEVKIT_REFS_OPTIONAL_TYPES` | Comma-separated FULL REPLACEMENT list of the commit types whose `Refs:` line is OPTIONAL, driving the `validate-commit-msg` hook — scaffolded **and** flake-generated — and CI's `validate-commit-range`; empty (default) => whatever `DEVKIT_REFS_POLICY` resolves to (`chore`). Entries must be lowercase alphanumerics AND a subset of the resolved `DEVKIT_COMMIT_TYPES`. **Wins over `DEVKIT_REFS_POLICY`** when both are set — the narrower key decides (the scaffold prints a notice); use `DEVKIT_REFS_POLICY=required` to exempt nothing ([#1633](https://github.com/vig-os/devkit/issues/1633)). The resolved list also renders the managed commit standard’s Refs wording and exemptions at scaffold time. Each exempt type also gets the issue-less `<type>/<summary>` branch form in the local guard, the flake-generated guard and CI's branch-name gate; `chore/<summary>` stays allowed under every policy, so the default is unchanged ([#1767](https://github.com/vig-os/devkit/issues/1767)) |
@@ -959,6 +960,38 @@ The nine groups:
 
 `ci.yml` is intentionally out of scope (v1): it stays a single atomic,
 mode-aware workflow.
+
+### Scaffold feature opt-ins
+
+Every feature group has a default
+([ADR-harness §1](rfcs/ADR-harness.md#1-opt-in-mechanism),
+[#2122](https://github.com/vig-os/devkit/issues/2122)). The nine groups above
+are **default-on**: active unless listed in `DEVKIT_FEATURES_DISABLED`. A
+**default-off** group is active only when listed in `DEVKIT_FEATURES_ENABLED`,
+a comma-separated (whitespace-tolerant) key with the same rules as the opt-out
+key: an enabled group is scaffolded and stays across `--force` upgrades (the
+value round-trips in `.vig-os`, written back only when non-empty), clearing the
+key prunes the group's managed paths on the next `--force`, and `--preview`
+names the enabled set. With neither key set the scaffold is unchanged.
+
+Each group name has exactly one key that can change it, so a name in the wrong
+key aborts the scaffold instead of silently doing nothing:
+
+- a default-on group in `DEVKIT_FEATURES_ENABLED` aborts (it is already on);
+- a default-off group in `DEVKIT_FEATURES_DISABLED` aborts (it is already off);
+- a group in both keys therefore always aborts;
+- an unknown name in either key aborts.
+
+The default-off groups:
+
+- `harness` — the opt-in agent-delivery harness
+  ([ADR-harness](rfcs/ADR-harness.md)). Registered, but it scaffolds **no files
+  yet**: enabling it today only records the choice in `.vig-os`. Its seeds,
+  recipes and workflow arrive in later releases.
+
+The two keys and the registry defaults together are the repo's effective
+feature set. An upgrade reads both keys from `.vig-os` before it rewrites the
+file, which is how it knows which groups were active at the previous pin.
 
 **Preserved-class caveat.** The consumer-owned extension seams
 `release-extension.yml`, `prepare-release-extension.yml` and

@@ -44,6 +44,7 @@ sed -n 's/^DEVKIT_MODE=//p'      .vig-os
 sed -n 's/^DEVKIT_TAG_PREFIX=//p' .vig-os
 sed -n 's/^DEVKIT_FLOATING_TAGS=//p' .vig-os
 sed -n 's/^DEVKIT_FEATURES_DISABLED=//p' .vig-os
+sed -n 's/^DEVKIT_FEATURES_ENABLED=//p' .vig-os
 ```
 
 An empty value means "the default applies": `DEVKIT_WORKFLOW=` is `gitflow`, `DEVKIT_TAG_PREFIX=` is no prefix.

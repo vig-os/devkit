@@ -841,7 +841,8 @@ def test_the_actionlint_excision_takes_only_its_own_pair(tmp_path: Path) -> None
 def _render_release_optout(tmp_path: Path, justfile_gh: str) -> str:
     """``render_release_optout`` run for real against a fixture ``justfile.gh``.
 
-    ``feature_disabled`` is the one collaborator it needs; everything else it
+    ``feature_active`` is the one collaborator it needs (the release group
+    inactive, every other group active); everything else it
     reads is ``WORKSPACE_DIR``.
     """
     ws = tmp_path / "release-ws"
@@ -852,7 +853,7 @@ def _render_release_optout(tmp_path: Path, justfile_gh: str) -> str:
         [
             "bash",
             "-c",
-            'feature_disabled() { [[ "$1" == release ]]; }\n'
+            'feature_active() { [[ "$1" != release ]]; }\n'
             + _shell_function("render_release_optout")
             + "\nrender_release_optout\n",
         ],
