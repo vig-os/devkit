@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from vig_utils import data_release as dr
+from vig_utils.data_release import github as dr_github
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -228,3 +229,138 @@ def test_download_same_host_redirect_keeps_authorization(
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# ── Asset-URL resolver ─────────────────────────────────────────────────────
+#
+# ``_download`` fetching the browser ``/releases/download/<tag>/<name>`` URL
+# fails on a PRIVATE repo even with a valid token: that path only
+# authenticates a public release's redirect. The lane resolves each asset
+# id from the release JSON and downloads via the REST asset endpoint
+# ``https://api.github.com/repos/{repo}/releases/assets/{id}`` with
+# ``Accept: application/octet-stream``. The redirect-stripping handler
+# above protects the token across the asset endpoint's cross-host 302.
+
+
+def _sample_release() -> dict[str, object]:
+    """Minimal release JSON shape mirroring GitHub's REST payload."""
+    return {
+        "name": "data-2026.12.0",
+        "tag_name": "data-2026.12.0",
+        "draft": False,
+        "assets": [
+            {"name": "MANIFEST.json", "id": 101, "state": "uploaded"},
+            {"name": "MANIFEST.json.minisig", "id": 102, "state": "uploaded"},
+            {
+                "name": "sample-data-2026.12.0.tar.zst",
+                "id": 103,
+                "state": "uploaded",
+            },
+        ],
+    }
+
+
+def test_resolve_asset_url_without_token_returns_browser_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unauthenticated callers keep the public browser URL (ADR §6).
+
+    Public releases must keep working without a token; the API asset
+    endpoint also requires a token, so we never route public callers
+    through it.
+    """
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    url = dr_github._resolve_asset_url(
+        "vig-os/sample", "data-2026.12.0", "MANIFEST.json"
+    )
+    assert url == (
+        "https://github.com/vig-os/sample/releases/download/"
+        "data-2026.12.0/MANIFEST.json"
+    )
+
+
+def test_resolve_asset_url_with_token_returns_api_asset_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With a token, resolve the asset id from the release JSON.
+
+    The caller passes the already-fetched release dict so reconcile does
+    not re-hit the API for every asset it downloads.
+    """
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    release = _sample_release()
+    url = dr_github._resolve_asset_url(
+        "vig-os/sample",
+        "data-2026.12.0",
+        "sample-data-2026.12.0.tar.zst",
+        release=release,
+    )
+    assert url == ("https://api.github.com/repos/vig-os/sample/releases/assets/103")
+
+
+def test_resolve_asset_url_with_token_fetches_release_when_omitted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a pre-fetched release, resolve by calling ``gh api``.
+
+    Reconcile passes the release through; the standalone ``verify <tag>``
+    path has no release dict yet and fetches it here.
+    """
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    release = _sample_release()
+    observed: list[str] = []
+
+    def fake_gh_api_json(path: str) -> object:
+        observed.append(path)
+        return release
+
+    monkeypatch.setattr(dr_github, "_gh_api_json", fake_gh_api_json)
+    url = dr_github._resolve_asset_url(
+        "vig-os/sample", "data-2026.12.0", "MANIFEST.json.minisig"
+    )
+    assert observed == ["repos/vig-os/sample/releases/tags/data-2026.12.0"]
+    assert url == ("https://api.github.com/repos/vig-os/sample/releases/assets/102")
+
+
+def test_resolve_asset_url_unknown_name_raises_clear_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A manifest-named asset not in the release must fail loudly.
+
+    Reconcile exits 1 (``violated``) and ``verify <tag>`` exits 1 — the
+    invariant does not hold, and the caller gets a message that names
+    the missing asset instead of a bare HTTP 404.
+    """
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    release = _sample_release()
+    with pytest.raises(dr.DataReleaseError) as excinfo:
+        dr_github._resolve_asset_url(
+            "vig-os/sample",
+            "data-2026.12.0",
+            "ghost-asset.tar.zst",
+            release=release,
+        )
+    msg = str(excinfo.value)
+    assert "ghost-asset.tar.zst" in msg
+    assert "data-2026.12.0" in msg
+
+
+def test_gh_download_sends_octet_stream_accept_with_token(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_recorder: _AuthRecorder,
+    two_host_redirect: tuple[_RedirectingServer, str, str],
+) -> None:
+    """The authenticated fetch must carry ``Accept: application/octet-stream``.
+
+    The GitHub REST contract requires that header for a release-asset
+    download to return the asset bytes (the default is JSON metadata).
+    The B1 test above does not assert this; we pin it here so a future
+    refactor of ``gh_download`` cannot silently drop the Accept header.
+    """
+    _server, api_url, _storage_url = two_host_redirect
+    monkeypatch.setenv("GH_TOKEN", "test-token-abc")
+    target = tmp_path / "out.bin"
+    dr.gh_download(api_url, target)
+    assert auth_recorder.api_accept == "application/octet-stream"
