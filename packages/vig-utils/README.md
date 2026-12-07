@@ -354,9 +354,15 @@ harness refcheck [--root PATH] [--base REF]
   `Scope` and `Areas` header lines. R10: an ADR accepted on the base changes
   only in its header lines, by one `> Superseded by ADR-NNNN` note under its
   title, or by sections appended under `adr.amendment_heading`.
+- R8: every `` `<ref_prefix><dotted.key>` `` code span names a key of the TOML
+  `refcheck.settings.file`, and a ``(default `VALUE`)`` right after it equals
+  the file's value. Accepted ADRs are checked in their header lines only.
 - R6 and R10 compare with the base, so they fail without `--base`.
-- R7 (the context guards, #2124) and R8 (settings references) are not
-  implemented yet: listing one fails with `listed but not implemented yet`.
+- R7 (the context guards, #2124) is not implemented yet: listing it fails with
+  `listed but not implemented yet`.
+- Every run appends one `harness.refcheck` event to `.harness/events.jsonl`
+  (see [Harness events](#harness-events-vig_utilsharnessevents)); a record that
+  cannot be written or stamped is a warning and never changes the exit code.
 - The rule details and known limits are in the docstring of
   `vig_utils/harness/refcheck.py`.
 - Exit codes: `0` every listed rule passes, `1` any failure, unreadable input,

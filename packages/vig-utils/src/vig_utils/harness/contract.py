@@ -177,6 +177,8 @@ def _harness_rules(settings: dict[str, Any]) -> list[str]:
     for rule, key in (("R5", "probe_index"), ("R8", "settings")):
         if rule in refcheck["rules"] and refcheck[key] is None:
             errors.append(f"refcheck.rules lists {rule} but {key} is not configured")
+    if refcheck["settings"] and not refcheck["settings"]["file"].endswith(".toml"):
+        errors.append("refcheck.settings.file must be a .toml file")
     try:
         if re.compile(settings["adr"]["name_pattern"]).groups < 1:
             errors.append("adr.name_pattern: needs a group capturing the ADR number")

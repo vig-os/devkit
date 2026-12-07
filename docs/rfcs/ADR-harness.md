@@ -644,7 +644,25 @@ R10's supersession note is exactly one line directly under the H1 title,
 `> Superseded by ADR-NNNN` (`adr.ref_prefix` plus the number, optionally
 followed by a link), added together with `Status: superseded by NNNN`; any other
 changed body line fails R10 and is reported with its line (ruling on
+[#2121](https://github.com/vig-os/devkit/issues/2121)). `Status: superseded by N`
+is valid only when the same change adds the note naming N and ADR N exists at
+the head. Only the header keys the ADR parser reads (`Status`, `Scope`,
+`Areas`) may change; any other or repeated header bullet counts as a body
+change. An appended section's heading is `adr.amendment_heading` exactly, or
+followed by `:`, whitespace or the end of the line (follow-up ruling on
 [#2121](https://github.com/vig-os/devkit/issues/2121)).
+
+R8's settings file is TOML only (`refcheck.settings.file` ends in `.toml`). A
+reference is an inline code span whose whole content is `<ref_prefix><dotted.key>`,
+a dot-separated path of bare TOML keys through nested tables; quoted keys are
+unsupported and say so. A shown default is ``(default `VALUE`)`` right after
+the span in the same paragraph; `VALUE` is parsed as a TOML value and must equal
+the file's value, and a `VALUE` that does not parse fails R8 (ruling on
+[#2121](https://github.com/vig-os/devkit/issues/2121)). Any text starting
+`(default` right after a reference must be that exact form (a line break there
+reads as one space), so prose such as `(default behaviour applies)` fails R8
+rather than passing unchecked. R8 reads the settings file from the working
+tree, not the base, as it does every checked file.
 
 **prcheck** (each check runs iff listed in `prcheck.rules`; the PR body is
 cleaned of HTML comments, fenced code and quoted lines before parsing):
