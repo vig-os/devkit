@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **harness: config schemas and tracking vocabulary** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `vig_utils.harness` ships config contract 1 of the harness ADR: JSON Schemas (Draft 2020-12) for `harness.yaml`, `ownership.yaml`, `milestones.yaml` and `now.yaml`, with every default in the schema and unknown keys rejected outside `x-*` and `deliver.settings`
+  - Contract reading rules: integer or quoted `"major.minor"` contract, N and N-1 majors (N-1 with a deprecation warning), newer contracts rejected
+  - Default tracking vocabulary with `tracking.vocabulary.<axis>.add`; defaults cannot be removed or renamed, and an added severity declares its triage urgency
+
 ### Changed
 
 ### Deprecated
