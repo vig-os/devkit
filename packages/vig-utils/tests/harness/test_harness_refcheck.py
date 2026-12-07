@@ -243,7 +243,7 @@ def test_r2_relative_links_resolve_and_external_ones_are_skipped(tmp_path, capsy
     make(tmp_path, "R2", **{"docs/a.md": text, "docs/b.md": "b\n"})
     assert failures(tmp_path, capsys) == [
         "R2: docs/a.md:2: link target docs/pic.png does not exist",
-        "R2: docs/a.md:5: link target docs/gone.md does not exist",
+        "R2: docs/a.md:3: link target docs/gone.md does not exist",
         "R2: docs/a.md:6: link target ../../outside.md leaves the repository",
     ]
 
