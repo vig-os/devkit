@@ -37,7 +37,11 @@ Implemented so far:
   (``1`` is neither ``true`` nor ``1.0``). A ``VALUE`` that does not parse, or
   text starting `` (default`` that is not written that way, fails. The body of
   an ADR whose status is ``accepted`` in the config (on the base, with
-  ``--base``) is frozen and skipped; its header lines are checked. A missing or
+  ``--base``) is frozen and skipped; its header lines are checked. Any text
+  starting `` (default`` right after a reference (a line break reads as one
+  space) must be that exact form, so prose such as ``(default behaviour)``
+  fails rather than going unchecked. The settings file is read from the working
+  tree, not the base, like every file refcheck checks. A missing or
   invalid settings file fails closed;
 - **R9**: every ADR (a file in ``adr.dir`` matching ``adr.name_pattern``) has a
   ``- Scope:`` header line holding ``—`` or backticked globs, and an
@@ -465,8 +469,9 @@ def _is_amendment(line: str, heading: str) -> bool:
 def _header_change(path: str, old: AdrText, new: AdrText) -> list[str]:
     """Header bullets other than the first of each known key are frozen too.
 
-    An unknown key, or a known key given again, may only stay as it was on the
-    base; anything else is a body change.
+    An unknown key may only stay as it was on the base; a known key given a
+    second time always fails, even when the base repeated it too. Anything else
+    is a body change.
     """
     kept = Counter(
         old.lines[at].rstrip() for at, key in old.bullets if key not in HEADER_KEYS
@@ -549,12 +554,26 @@ def _adr_numbers(ctx: Context) -> set[str]:
     return {match[1] for match in found if match}
 
 
+def _self_supersession(ctx: Context, path: str, new: AdrText) -> list[str]:
+    """``superseded by <its own number>`` would unfreeze the ADR by naming itself."""
+    pattern = re.compile(ctx.config.harness["adr"]["name_pattern"])
+    own = pattern.fullmatch(posixpath.basename(path))
+    line, status = new.header.get("Status", (0, ""))
+    superseded = _SUPERSEDED.fullmatch(status)
+    if own and superseded and superseded[1] == own[1]:
+        return [f"{path}:{line + 1}: an ADR cannot be superseded by itself ({own[1]})"]
+    return []
+
+
 def _frozen_edits(ctx: Context, path: str, old_text: str, new_text: str) -> list[str]:
     settings = ctx.config.harness["adr"]
     prefix = settings["ref_prefix"]
     old, new = split_adr(old_text), split_adr(new_text)
     return (
-        _status_change(path, prefix, _adr_numbers(ctx), old, new)
+        (
+            _self_supersession(ctx, path, new)
+            or _status_change(path, prefix, _adr_numbers(ctx), old, new)
+        )
         + _note_change(path, prefix, old, new)
         + _header_change(path, old, new)
         + _body_change(path, settings["amendment_heading"], old, new)

@@ -141,7 +141,9 @@ class CodeSpan:
     """An inline code span: its line, its content, and the inline siblings after it.
 
     ``after`` holds up to three following tokens of the same block as
-    (type, content) pairs, such as ``("text", " (default ")``.
+    (type, content) pairs, such as ``("text", " (default ")``. A soft or hard
+    line break followed by text reads as that text after one space, as the
+    break renders.
     """
 
     line: int
@@ -155,9 +157,17 @@ def code_spans(text: str) -> list[CodeSpan]:
     for children in _paragraphs(text):
         for n, (line, child) in enumerate(children):
             if child.type == "code_inline":
-                after = tuple((t.type, t.content) for _, t in children[n + 1 : n + 4])
-                found.append(CodeSpan(line, child.content, after))
+                after = _joined([token for _, token in children[n + 1 : n + 5]])
+                found.append(CodeSpan(line, child.content, after[:3]))
     return found
+
+
+def _joined(tokens: list[Token]) -> tuple[tuple[str, str], ...]:
+    """(type, content) pairs, with a line break before text read as one space."""
+    if len(tokens) > 1 and tokens[0].type in _BREAKS and tokens[1].type == "text":
+        first = ("text", " " + tokens[1].content)
+        return (first, *((t.type, t.content) for t in tokens[2:]))
+    return tuple((t.type, t.content) for t in tokens)
 
 
 def references(text: str) -> list[tuple[int, str]]:

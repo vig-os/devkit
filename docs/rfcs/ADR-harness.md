@@ -658,7 +658,11 @@ a dot-separated path of bare TOML keys through nested tables; quoted keys are
 unsupported and say so. A shown default is ``(default `VALUE`)`` right after
 the span in the same paragraph; `VALUE` is parsed as a TOML value and must equal
 the file's value, and a `VALUE` that does not parse fails R8 (ruling on
-[#2121](https://github.com/vig-os/devkit/issues/2121)).
+[#2121](https://github.com/vig-os/devkit/issues/2121)). Any text starting
+`(default` right after a reference must be that exact form (a line break there
+reads as one space), so prose such as `(default behaviour applies)` fails R8
+rather than passing unchecked. R8 reads the settings file from the working
+tree, not the base, as it does every checked file.
 
 **prcheck** (each check runs iff listed in `prcheck.rules`; the PR body is
 cleaned of HTML comments, fenced code and quoted lines before parsing):
