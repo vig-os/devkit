@@ -112,6 +112,7 @@ def test_a_commonmark_closer_closes_the_fence(text):
         "  ```\nx\n     ```\n",
         "- ```\n  x\n      ```\n",
         "```\nx\n\n",
+        "```\nx",
     ],
     ids=[
         "shorter-closer",
@@ -123,6 +124,7 @@ def test_a_commonmark_closer_closes_the_fence(text):
         "closer-indented-4-under-indented-opener",
         "closer-indented-4-in-list-item",
         "trailing-blank-line",
+        "no-final-newline",
     ],
 )
 def test_a_non_closer_leaves_the_fence_open(text):

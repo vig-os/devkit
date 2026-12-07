@@ -15,6 +15,9 @@ where the parser ends one: at ``\\r\\n``, ``\\r`` or ``\\n`` only, never at a fo
 feed, vertical tab or Unicode line separator.
 
 A fence that is never closed runs to the end of the file, as CommonMark says.
+Whether a fence was closed is the parser's own CommonMark decision: a closer
+uses the opener's character, is at least as long, is indented at most 3 spaces
+and has only spaces or tabs after it.
 :func:`unterminated_block` reports where it opened, so refcheck fails on it
 rather than silently skipping the rest of the file. The same holds for an HTML
 block of CommonMark types 1–5 (``<pre``, ``<script``, ``<style``,
@@ -285,11 +288,19 @@ def _lines(text: str) -> list[str]:
     return lines
 
 
-def _unclosed_fence(token: Token, lines: list[str]) -> bool:
+def _unclosed_fence(token: Token) -> bool:
+    """Whether the parser found no closer for this fence.
+
+    markdown-it applies the CommonMark closer rule (same character as the
+    opener, at least as long, at most 3 spaces of indent past the container,
+    nothing but spaces or tabs after it) and spans a closed fence over its
+    opener, its content lines and its closer. So the fence is unclosed exactly
+    when its span is no more than the opener and the content.
+    """
     start, end = token.map
-    marker = re.escape(token.markup[0]) + f"{{{len(token.markup)},}}"
-    last = lines[end - 1] if end - 1 > start else ""
-    return not re.fullmatch(rf"[ \t>]*{marker}[ \t]*", last)
+    content = token.content
+    content_lines = content.count("\n") + (bool(content) and content[-1] != "\n")
+    return end - start < content_lines + 2
 
 
 def _unclosed_html(token: Token) -> str | None:
@@ -322,7 +333,7 @@ def unterminated_block(text: str) -> tuple[int, str] | None:
     for token in _tokens(text):
         if token.map is None or token.map[1] < len(lines):
             continue
-        if token.type == "fence" and _unclosed_fence(token, lines):
+        if token.type == "fence" and _unclosed_fence(token):
             return token.map[0] + 1, "code fence"
         opener = _unclosed_html(token) if token.type == "html_block" else None
         if opener:
