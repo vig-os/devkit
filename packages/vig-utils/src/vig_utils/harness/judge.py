@@ -667,9 +667,12 @@ def run(
     provider = script_provider(judge, env)
     request = prepare(root, type_name, inputs)
     if provider == "self":
-        raise Deferred(
-            request, f"provider self: set {KEY_ENV} and judge.model to use haiku"
+        why = (
+            "judge.provider pins self"
+            if judge["provider"] == "self"
+            else f"set {KEY_ENV} and judge.model to use haiku"
         )
+        raise Deferred(request, f"provider self: {why}; judge the request")
     try:
         labels = haiku.samples(
             request["prompt"],
