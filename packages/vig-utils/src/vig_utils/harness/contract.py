@@ -84,7 +84,8 @@ def _unknown_keys(instance: dict[str, Any], schema: dict[str, Any]) -> str:
     return f"Additional properties are not allowed ({', '.join(unknown)} {verb} unexpected)"
 
 
-def _schema_errors(path: str, doc: Any, schema: dict[str, Any]) -> list[str]:
+def schema_errors(path: str, doc: Any, schema: dict[str, Any]) -> list[str]:
+    """Every finding of ``doc`` against ``schema``, sorted, each prefixed with ``path``."""
     validator = Draft202012Validator(
         schema, format_checker=Draft202012Validator.FORMAT_CHECKER
     )
@@ -116,7 +117,7 @@ def _fill_defaults(schema: dict[str, Any], value: Any, root: dict[str, Any]) -> 
 def _validated(path: str, doc: Any, name: str, major: int) -> Any:
     """Schema-validate ``doc``; return a copy with its defaults filled in."""
     file_schema = schema(name, major)
-    errors = _schema_errors(path, doc, file_schema)
+    errors = schema_errors(path, doc, file_schema)
     if errors:
         raise ConfigError(errors)
     doc = copy.deepcopy(doc)
@@ -213,7 +214,7 @@ def validate_harness(doc: Any, path: str = HARNESS_PATH) -> Harness:
     """Validate a parsed harness.yaml and merge its tracking vocabulary."""
     if not isinstance(doc, dict) or "contract" not in doc:
         raise ConfigError(
-            _schema_errors(path, doc, schema("harness", max(NEWEST_MINOR)))
+            schema_errors(path, doc, schema("harness", max(NEWEST_MINOR)))
         )
     contract = parse_contract(doc["contract"], path)
     warnings = contract_warnings(contract, str(doc["contract"]), path)

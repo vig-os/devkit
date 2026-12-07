@@ -279,7 +279,8 @@ def serialize(
     return f"{text}\n".encode()
 
 
-def _write_all(fd: int, data: bytes) -> None:
+def write_all(fd: int, data: bytes) -> None:
+    """Write all of ``data`` to ``fd``, looping on short writes."""
     view = memoryview(data)
     while view:
         written = os.write(fd, view)
@@ -320,7 +321,7 @@ def _write_record(fd: int, line: bytes) -> None:
     if start and os.pread(fd, 1, start - 1) != b"\n":
         line = b"\n" + line
     try:
-        _write_all(fd, line)
+        write_all(fd, line)
     except BaseException:
         # A failed rollback must not replace the original exception: the
         # fragment it leaves is isolated by the next write's newline check.

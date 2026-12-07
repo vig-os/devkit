@@ -9,11 +9,14 @@ config. A consumer overrides only ``min_confidence``, per type, through
 
 **Calls.** :func:`prepare` checks the inputs against the type (every input
 given, none unknown, none over its ``max_chars``: a longer input is refused,
-never truncated), renders the prompt and stores
+never truncated; an ``@FILE`` input is a regular file, sized before it is read),
+renders the prompt and stores
 ``.harness/judge/<call_id>.prepared.json``. That file holds the type and the
 time, never the inputs: inputs stay in the process that read them. A symlinked
 ``.harness/`` or ``.harness/judge/`` is refused, as the emitter refuses one.
-``record`` and ``verdict`` (slice 2 of #2120) read the call state back.
+The state file is written in one write and fsynced; ``record`` and ``verdict``
+(the next slice of #2120) read it back and must treat a torn or unparsable
+state file as a hard error.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import stat
 import sys
 import time
 import uuid
@@ -34,8 +38,8 @@ from vig_utils.harness import emit
 from vig_utils.harness.config import read_yaml
 from vig_utils.harness.contract import (
     HARNESS_PATH,
-    _schema_errors,
     schema,
+    schema_errors,
     validate_harness,
 )
 from vig_utils.harness.errors import ConfigError, HarnessError, JudgeError
@@ -117,7 +121,7 @@ def _label_errors(doc: dict[str, Any]) -> list[str]:
 
 def type_errors(doc: Any) -> list[str]:
     """Every finding against the meta-schema and the rules it cannot state."""
-    errors = _schema_errors("judgment", doc, schema("judgment", 1))
+    errors = schema_errors("judgment", doc, schema("judgment", 1))
     if errors:
         return errors
     return _label_errors(doc) + _prompt_errors(doc["prompt"], doc["inputs"])
@@ -186,15 +190,25 @@ def _state_dir(root: Path) -> int:
 
 
 def _write_state(root: Path, call_id: str, stage: str, data: dict[str, Any]) -> None:
-    """Create ``<call_id>.<stage>.json``; FileExistsError when it already exists."""
+    """Create ``<call_id>.<stage>.json`` in one write, then fsync it.
+
+    Raises FileExistsError when the file already exists (``O_EXCL``), so a
+    call's state is never overwritten. A process killed mid-write can still
+    leave a torn file; a reader of call state must treat a torn or unparsable
+    file as a hard error, never as an absent call.
+    """
+    content = json.dumps(data).encode()
     directory = _state_dir(root)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
         fd = os.open(f"{call_id}.{stage}.json", flags, 0o644, dir_fd=directory)
     finally:
         os.close(directory)
-    with os.fdopen(fd, "w", encoding="utf-8") as file:
-        json.dump(data, file)
+    try:
+        emit.write_all(fd, content)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 # --- the calls ---------------------------------------------------------------
@@ -205,26 +219,60 @@ def _settings(root: Path) -> tuple[dict[str, Any], dict[str, JudgmentType]]:
     return settings, load_types(settings)
 
 
+def _input_text(name: str, value: str | Path, limit: int) -> str:
+    """The input's text; a file is sized (``stat``) before it is read.
+
+    A UTF-8 character takes at most 4 bytes, so a file over ``4 * limit`` bytes
+    cannot fit and is refused unread. Only regular files are read.
+    """
+    if isinstance(value, str):
+        return value
+    try:
+        info = value.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise JudgeError([f"input {name!r}: {value} is not a regular file"])
+        if info.st_size > 4 * limit:
+            raise JudgeError(
+                [
+                    f"input {name!r}: {value} is {info.st_size} bytes, more than "
+                    f"{limit} characters can take"
+                ]
+            )
+        return value.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise JudgeError([f"input {name!r}: cannot read {value}: {error}"]) from None
+
+
 def prepare(
     root: Path,
     type_name: str,
-    inputs: Mapping[str, str],
+    inputs: Mapping[str, str | Path],
     *,
     now_ns: Callable[[], int] = time.time_ns,
 ) -> dict[str, Any]:
-    """Render one request and store its call state; the inputs are not stored."""
+    """Render one request and store its call state; the inputs are not stored.
+
+    A :class:`~pathlib.Path` input is read here, once its limit is known.
+    """
     settings, types = _settings(root)
     if type_name not in types:
         raise JudgeError([f"unknown judgment type {type_name!r}"])
     jtype = types[type_name]
     errors = [f"missing input {name!r}" for name in jtype.inputs if name not in inputs]
+    texts = {}
     for name, value in inputs.items():
         limit = jtype.inputs.get(name)
         if limit is None:
             errors.append(f"unknown input {name!r}")
-        elif len(value) > limit:
+            continue
+        try:
+            texts[name] = text = _input_text(name, value, limit)
+        except JudgeError as error:
+            errors += error.errors
+            continue
+        if len(text) > limit:
             errors.append(
-                f"input {name!r} is {len(value)} characters; the limit is {limit}"
+                f"input {name!r} is {len(text)} characters; the limit is {limit}"
             )
     if errors:
         raise JudgeError(errors)
@@ -242,15 +290,19 @@ def prepare(
         "kind": jtype.kind,
         "labels": list(jtype.labels),
         "haiku_samples": settings["judge"]["haiku_samples"],
-        "prompt": Template(jtype.prompt).substitute(inputs, labels=labels),
+        "prompt": Template(jtype.prompt).substitute(texts, labels=labels),
     }
 
 
 # --- the CLI side --------------------------------------------------------------
 
 
-def parse_inputs(items: list[str]) -> dict[str, str]:
-    """``name=value`` or ``name=@file`` (read as UTF-8, relative to the cwd)."""
+def parse_inputs(items: list[str]) -> dict[str, str | Path]:
+    """``name=value``, ``name=@file`` or ``name=@@text``.
+
+    ``@file`` becomes a :class:`~pathlib.Path`, relative to the cwd, that
+    :func:`prepare` sizes and reads; ``@@text`` is the literal ``@text``.
+    """
     inputs, errors = {}, []
     for item in items:
         name, sep, value = item.partition("=")
@@ -259,12 +311,12 @@ def parse_inputs(items: list[str]) -> dict[str, str]:
             continue
         if name in inputs:
             errors.append(f"input {name!r} given twice")
-        if value.startswith("@"):
-            try:
-                value = Path(value[1:]).read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as error:
-                errors.append(f"input {name!r}: cannot read {value[1:]}: {error}")
-        inputs[name] = value
+        if value.startswith("@@"):
+            inputs[name] = value[1:]
+        elif value.startswith("@"):
+            inputs[name] = Path(value[1:])
+        else:
+            inputs[name] = value
     if errors:
         raise JudgeError(errors)
     return inputs
