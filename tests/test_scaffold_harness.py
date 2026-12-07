@@ -268,7 +268,7 @@ def test_the_root_justfile_loads_with_and_without_the_recipes(
     tree = _tree(tmp_path, "tree", ENABLED if enabled else PLAIN)
     proc = _just(tree / "justfile", "--list")
     assert proc.returncode == 0, proc.stderr
-    for recipe in ("harness-check", "roadmap", "prcheck", "ci-local"):
+    for recipe in ("harness-check", "roadmap", "prcheck", "ci-local", "deliver"):
         assert (recipe in proc.stdout) == enabled, recipe
 
 
