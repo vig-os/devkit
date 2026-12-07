@@ -71,25 +71,54 @@ def test_an_unclosed_fence_is_reported_only_when_it_runs_to_the_end():
 
 
 @pytest.mark.parametrize(
-    ("opener", "closer"),
+    ("opener", "closer", "canonical"),
     [
-        ("<!-- open", "-->"),
-        ("<pre>", "</pre>"),
-        ("<script>", "</script>"),
-        ("<style>", "</style>"),
-        ("<textarea>", "</textarea>"),
-        ("<?php", "?>"),
-        ("<!DOCTYPE", ">"),
-        ("<![CDATA[", "]]>"),
+        ("<!-- open", "-->", "<!--"),
+        ("<pre class='x'>", "</pre>", "<pre"),
+        ("<SCRIPT>", "</script>", "<script"),
+        ("<style>", "</style>", "<style"),
+        ("<textarea>", "</textarea>", "<textarea"),
+        ("<?php", "?>", "<?"),
+        ("<!DOCTYPE", ">", "<!"),
+        ("<![CDATA[", "]]>", "<![CDATA["),
     ],
 )
-def test_an_unclosed_html_block_is_reported(opener, closer):
+def test_an_unclosed_html_block_is_reported(opener, closer, canonical):
     """Kills: an HTML block of types 1-5 without its end hiding the rest."""
     text = f"text\n\n{opener}\n\n[[hidden]]\n[l](missing.md)\n"
-    assert unterminated_block(text) == (3, f"HTML block {opener.split()[0]}")
+    assert unterminated_block(text) == (3, f"HTML block {canonical}")
     closed = f"text\n\n{opener}\n{closer}\n\n[[seen]]\n"
     assert unterminated_block(closed) is None
     assert references(closed) == [(6, "seen")]
+
+
+@pytest.mark.parametrize(
+    "separator", ["\x0c", "\x0b", "\u2028"], ids=["form-feed", "vertical-tab", "u2028"]
+)
+@pytest.mark.parametrize(
+    ("block", "what"),
+    [("<!--", "HTML block <!--"), ("```", "code fence")],
+    ids=["comment", "fence"],
+)
+def test_only_parser_line_breaks_count_as_lines(separator, block, what):
+    """Kills: str.splitlines() seeing more lines than the parser, so the block
+    seems to end before the file does and the check silently passes."""
+    text = f"{block}\nfoo{separator}bar\n[[a]]\n[x](missing.md)\n"
+    assert unterminated_block(text) == (1, what)
+
+
+def test_a_form_feed_in_a_file_with_closed_blocks_passes():
+    """Kills: a false failure when the odd separator sits between closed blocks."""
+    text = "<!-- a\x0cb -->\n\n```\nc\x0cd\n```\n\n[[seen]] e\x0cf\n"
+    assert unterminated_block(text) is None
+    assert references(text) == [(7, "seen")]
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\r"], ids=["crlf", "cr"])
+def test_cr_line_endings_count_as_the_parser_counts_them(newline):
+    """Kills: a lone CR file read as one line, hiding an unclosed block."""
+    text = newline.join(["text", "", "```", "[[a]]", ""])
+    assert unterminated_block(text) == (3, "code fence")
 
 
 def test_multi_line_code_and_html_spans_keep_later_lines_right():
