@@ -52,12 +52,12 @@ def test_lines_merge_keys_count_once_and_line_numbers_follow_the_source():
         "\r\n"
         "Implements: [[delta]]\r\n"
         "\r\n"
-        "Intro\nImplements: [[x]] oops\n"
+        "Intro <!-- a\nb --> `c\nd`\nImplements: [[x]] oops\n"
     )
     parsed = parse(body)
     assert parsed.keys == ("alpha", "beta", "old-alpha", "gamma", "delta")
     assert parsed.errors == (
-        "body line 7: Implements: holds text other than [[key]] references",
+        "body line 9: Implements: holds text other than [[key]] references",
     )
 
 
@@ -91,6 +91,7 @@ def test_lines_merge_keys_count_once_and_line_numbers_follow_the_source():
         "1. Implements: [[alpha]]",
         "implements: [[alpha]]",
         "IMPLEMENTS :: [[alpha]]",
+        "Implements**: [[alpha]]",
         "-Implements: [[alpha]]",
     ],
 )
