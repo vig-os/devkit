@@ -172,7 +172,11 @@ data-bump:
     NEXT_OUT="$(git tag --list "${PREFIX}*" | uv run data-release version next)"
     NEXT="$(printf '%s\n' "$NEXT_OUT" | awk -F= '$1=="version"{print $2; exit}')"
     if [ -z "$NEXT" ]; then
-        echo "ERROR: could not parse `version=<v>` from `data-release version next` output:" >&2
+        # Single-quoted so the backticks around `version=<v>` and
+        # `data-release version next` stay literal — a double-quoted
+        # string with bare backticks would execute each as a command
+        # substitution and produce the wrong (silently empty) message.
+        echo 'ERROR: could not parse `version=<v>` from `data-release version next` output:' >&2
         printf '%s\n' "$NEXT_OUT" >&2
         exit 1
     fi
@@ -184,19 +188,13 @@ data-bump:
 data-release-status:
     uv run data-release reconcile
 
-# Build the payload tree at <outdir>/payload/ — REPO-OWNED packager stub.
-# Replace this recipe in `justfile.project` (imported after this file, so it
-# shadows). The shipped stub fails loudly so the lane cannot package an
-# empty tree.
-[group('data-release')]
-data-pack version outdir:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "::error::just data-pack is not implemented."
-    echo "This recipe is a repo-owned stub (ADR-data-release-lane §3 / #1754)."
-    echo "Implement it in your justfile.project: write the dataset tree to"
-    echo "  {{ outdir }}/payload/"
-    echo "for version {{ version }}. The devkit's \`data-release package\`"
-    echo "then produces the archive, manifest and signature in {{ outdir }}/."
-    exit 1
+# NOTE: `data-pack` is a REPO-OWNED recipe (ADR-data-release-lane §3 / #1754).
+# It is not defined here because `just` errors on duplicate recipes imported
+# from justfile.gh and justfile.project — a stub would permanently shadow the
+# consumer's own implementation, which is the opposite of what the ADR asks.
+# Define it in your justfile.project so the data-release workflow's
+# `just data-pack <version> <outdir>` probe passes; the recipe must stage the
+# dataset tree at <outdir>/payload/ for <version>. The devkit's
+# `data-release package` then produces the archive, manifest and signature
+# in <outdir>/. See docs/DATA_RELEASE.md for the full contract.
 # <<< devkit:data-release
