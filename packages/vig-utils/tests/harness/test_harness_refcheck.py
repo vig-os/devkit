@@ -292,6 +292,17 @@ def test_an_unclosed_fence_fails_instead_of_hiding_the_rest(tmp_path, capsys):
     ]
 
 
+def test_an_unclosed_html_comment_fails_instead_of_hiding_the_rest(tmp_path, capsys):
+    """Kills: an unterminated <!-- block silently exempting the rest of the file."""
+    text = "text\n\n<!-- open\n\n[[hidden1]]\n[l](missing.md)\n"
+    make(tmp_path, "R1, R2", **{"docs/a.md": text})
+    message = "HTML block <!-- is never closed; the rest of the file is not checked"
+    assert failures(tmp_path, capsys) == [
+        f"R1: docs/a.md:3: {message}",
+        f"R2: docs/a.md:3: {message}",
+    ]
+
+
 def test_crlf_files_close_fences_and_keep_their_anchors(tmp_path, capsys):
     """Kills: a CRLF fence never closing (hiding the file) or headings lost."""
     text = "```sh\r\n[[gone]]\r\n```\r\n## Top\r\n[t](#top) [[missing]]\r\n"

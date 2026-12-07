@@ -7,7 +7,13 @@ looser reader masks, so a dangling reference or link silently passes.
 from __future__ import annotations
 
 import pytest
-from vig_utils.harness.markdown import anchors, links, references, unclosed_fence
+from vig_utils.harness.markdown import (
+    Link,
+    anchors,
+    links,
+    references,
+    unterminated_block,
+)
 
 
 @pytest.mark.parametrize(
@@ -59,9 +65,38 @@ def test_links_and_images_carry_the_line_they_are_on():
 
 def test_an_unclosed_fence_is_reported_only_when_it_runs_to_the_end():
     """Kills: a missing closer hiding the file; a false hit when a quote ends it."""
-    assert unclosed_fence("x\n\n```sh\n[[a]]\n") == 3
-    assert unclosed_fence("```\na\n```\n") is None
-    assert unclosed_fence("> ```\n> a\n\nafter\n") is None
+    assert unterminated_block("x\n\n```sh\n[[a]]\n") == (3, "code fence")
+    assert unterminated_block("```\na\n```\n") is None
+    assert unterminated_block("> ```\n> a\n\nafter\n") is None
+
+
+@pytest.mark.parametrize(
+    ("opener", "closer"),
+    [
+        ("<!-- open", "-->"),
+        ("<pre>", "</pre>"),
+        ("<script>", "</script>"),
+        ("<style>", "</style>"),
+        ("<textarea>", "</textarea>"),
+        ("<?php", "?>"),
+        ("<!DOCTYPE", ">"),
+        ("<![CDATA[", "]]>"),
+    ],
+)
+def test_an_unclosed_html_block_is_reported(opener, closer):
+    """Kills: an HTML block of types 1-5 without its end hiding the rest."""
+    text = f"text\n\n{opener}\n\n[[hidden]]\n[l](missing.md)\n"
+    assert unterminated_block(text) == (3, f"HTML block {opener.split()[0]}")
+    closed = f"text\n\n{opener}\n{closer}\n\n[[seen]]\n"
+    assert unterminated_block(closed) is None
+    assert references(closed) == [(6, "seen")]
+
+
+def test_multi_line_code_and_html_spans_keep_later_lines_right():
+    """Kills: line drift after a code span or inline tag that spans lines."""
+    assert references("a `code\nspan` b\n[[after]]\n") == [(3, "after")]
+    assert references("a <span\nid='x'> b\n[[after]]\n") == [(3, "after")]
+    assert links("a ``x\ny\nz`` [l](b.md)\n") == [Link(3, "b.md")]
 
 
 def test_heading_anchors_use_the_rendered_text():
