@@ -48,7 +48,7 @@ These are decided and are not open questions in this ADR:
 
 | Date | Decision | Where |
 |---|---|---|
-| 2026-12-06 | The guards and gates are extracted now, as devkit mechanism, behind the off-by-default `harness` group | §1, §5 |
+| 2026-12-06 | The guards and gates are extracted now, as devkit mechanism, behind the off-by-default `harness` group. This overrides the "freezing too early" pitfall of #2117, which deferred extraction until a second consumer ran the harness (rule of three) and limited phase 0 to the event schema and skill skeletons | §1, §5 |
 | 2026-12-06 | The 33 issue-workflow skills retire with harness; there is no legacy flag | §6 |
 | 2026-12-06 | Context layout is a first-class part of the harness ([#2124](https://github.com/vig-os/devkit/issues/2124)) | §7 |
 | 2026-12-07 | Telemetry aligns with vigil: OTLP/JSON Lines files plus a Collector. There is no native OTLP push in v1, and none is planned | §3 |
@@ -63,8 +63,8 @@ These are decided and are not open questions in this ADR:
 Consumers that run an agent-driven delivery process switch devkit's skills off
 (`DEVKIT_FEATURES_DISABLED=…,skills,worktree,…`) and carry the process
 themselves: the tracking YAML, the guards and the gate recipes. Two reference
-consumers already do this. The second one ported the first one's tracking
-tooling, and the two copies then diverged. That is the copy-and-drift failure
+consumers already do this. The first one ported its tracking tooling from the
+second, and the two copies then diverged. That is the copy-and-drift failure
 SSOT exists to prevent, and it repeats for every repo that adopts the process
 ([#2117](https://github.com/vig-os/devkit/issues/2117)).
 
@@ -77,6 +77,12 @@ mechanism and leave the procedure free to move.
 ## Decisions
 
 ### 1. Opt-in mechanism
+
+**Mechanism now.** The owner's decision of 2026-12-06 overrides #2117's
+"freezing too early" pitfall: the guards, gates and tracking move into devkit in
+this release train, not after a rule-of-three wait, and phase 0 is not limited
+to the event schema and the skill skeletons. The rule of three still governs
+everything **beyond** the shared mechanism (§8, "Absorbing churn").
 
 **Chosen: one feature-group registry with a default per group, and one new
 key.** `VALID_FEATURES` in `assets/init-workspace.sh` gains a default per
@@ -208,13 +214,14 @@ tracking:   {dir: docs/tracking, now_source: docs/tracking/now.yaml, sync_issues
              vocabulary: {kinds: {add: []}, statuses: {add: []}, severities: {add: []}, methods: {add: []}}}
 adr:        {dir: docs/adr, name_pattern: '^(\d{4})-[a-z0-9-]+\.md$', ref_prefix: "ADR-",
              index: docs/adr/README.md, amendment_heading: "## Amendment"}
-refcheck:   {rules: [R1, R2, R3, R4, R6, R7, R9, R10],
+refcheck:   {rules: [R1, R2, R3, R4, R6, R9, R10],   # the seed omits R7; §7 says when to list it
              markdown: {include: ["**/*.md"], exclude: ["CHANGELOG.md"]},
              source_roots: [src, tests, docs],
              probe_index: null,   # {file: docs/probes.md, glob: "probes/**"}; required when R5 is listed
              settings: null}      # {file: config/settings.toml, ref_prefix: "setting:"}; required when R8 is listed
 prcheck:    {rules: [scope, edge_items, size_cap, open_pr_cap, context_marker],
-             repro_globs: ["tests/**/test_*.py"], repro_markers: [xfail]}
+             repro_globs: ["tests/**/test_*.py"], repro_markers: [xfail], owners: []}
+land:       {head_types: [feature, bugfix, chore]}
 context:    {extra_dirs: [], root_max_lines: 90, nested_max_lines: 120, path_max_bytes: null,
              volatile: [docs/NOW.md, docs/tracking/briefs/**], prefix_files: [],
              approval_marker: "Owner-approved-context:"}
@@ -259,11 +266,16 @@ default set). Contract 1 ships these names, and a consumer extends an axis with
 |---|---|---|
 | `kinds` | `need`, `requirement`, `decision`, `spike`, `story`, `feature`, `gap`, `bug`, `guardrail` | Role **`edge`** = `gap`, `bug`: edge fields and the filing rules apply (§5), and an edge PR may not touch the surface. Render order follows list order. |
 | `statuses` | `idea`, `evidence`, `decided`, `in-progress`, `done`, `rejected` | Role **`closed`** = `done`, `rejected`; every other status is open. Only open items can be implemented or used as an escape. |
-| `severities` | `deferred`, `attached`, `blocking` | Ordered lowest first. `deferred` is the default. `attached` and `blocking` read as the triage urgencies of the same name. |
+| `severities` | `deferred`, `attached`, `blocking` | Ordered lowest first. `deferred` is the default. Each severity maps to a triage urgency: `deferred` → *derived* (`backlog` in a backlog milestone, `next` otherwise), `attached` → `attached`, `blocking` → `blocking`. |
 | `methods` | `test`, `analysis`, `inspection`, `demonstration` | `test` is the only method whose `ref` must resolve to an existing test path (R3). The MATRIX view has one column per method. |
 
 - An added name is a plain name unless it claims a role:
   `add: [{name: incident, role: edge}]`. Only the roles above exist.
+- An added **severity** must declare its urgency, a member of
+  `triage.urgency` or `derived`: `add: [{name: critical, urgency: blocking}]`.
+  The field is required, so the floor rule (§5) never meets a severity without
+  an urgency. Added severities order by their urgency, after the defaults with
+  the same urgency.
 - Defaults cannot be removed or renamed in contract 1. A consumer that does not
   use a name simply never uses it; removing one would change the meaning of
   items already written against it.
@@ -386,7 +398,9 @@ pattern of vigil's `scripts/conformance.py`:
 
 1. emit a fixture covering every event type across two resources;
 2. run the Collector pinned by the dev shell, with an `otlpjsonfile` receiver
-   on the fixture and a `file` exporter;
+   on the fixture and a `file` exporter. devkit's dev shell has no Collector
+   today: #2119 adds `opentelemetry-collector-contrib` (which carries the
+   `otlpjsonfile` receiver) to it, pinned through `flake.lock` as vigil does;
 3. wait for the output to stabilise;
 4. compare the records as a multiset (resource, scope and record, including
    nested `kvlistValue` attributes), allowing protobuf default omission and
@@ -402,31 +416,43 @@ This ADR names the test; #2119 builds it.
 | `harness.refcheck` | `harness refcheck` | `outcome`, `failures` (R1…R10 → count), `rules_enabled`, `files_checked`, `duration_ms` |
 | `harness.ci_local` | `just ci-local` | `pr`, `head_sha`, `outcome`, `steps` (step id → `{outcome, duration_ms}`), `duration_ms` |
 | `harness.land` | `just land` | `pr`, `head_sha`, `merge_sha`, `outcome` (`merged`, `gate_red`, `head_moved`, `refused`), `refusal` (`base`, `head_type`, `release_train`, or absent), `base`, `gate_wait_ms` |
-| `harness.deliver` | `just deliver` | `sha`, `outcome` (`green`, `red`, `skipped`, `error`), `exit_code`, `duration_ms`, plus numeric fields from the hook report (§5) |
+| `harness.deliver` | `just deliver` | `sha`, `outcome` (`green`, `red`, `skipped`, `error`), `exit_code`, `duration_ms`, `report` (the hook's numeric fields, §5) |
 | `harness.triage` | `harness triage record` | `round`, `findings_in`, `deduped`, `filed`, `notes`, `cells` (concern × urgency → count), `floor_held` |
 | `harness.judge` / `harness.judge.verdict` | `harness judge` | see §4 |
 | `context.prefix_changed` | `harness-context.yml`, on every push to the trunk (§7) | `merge_sha`, `pr` (absent for a direct push), `files` (context-file id → `{bytes_before, bytes_after}`), `root_changed`, `approved` |
 
-Maps (`failures`, `steps`, `cells`, `files`) are `kvlistValue`s whose keys are
-closed ids and whose values are integers or nested closed maps.
+Maps (`failures`, `steps`, `cells`, `files`, `report`) are `kvlistValue`s.
+Their keys are closed ids, except `report`, whose keys match
+`^[a-z][a-z0-9_]{0,31}$` (at most 32 keys); every value is an integer, a double
+or a nested closed map.
 
 **Forbidden, and enforced in code:**
 
 - free text of any kind: titles, bodies, commit messages, branch names, review
   findings, prompts, judge inputs and outputs, rationales;
 - **every** file path, inside or outside the repo, absolute or relative. The
-  only exception is the context-file id of `context.prefix_changed`. It is a
-  repo-relative path that matches `^([a-z0-9._-]+/)*(AGENTS|CLAUDE)\.md$`, and it
-  must be a member of the auto-loaded set that §7 derives from config. It names
-  structure, not content;
+  only exception is the context-file id of `context.prefix_changed`: a
+  repo-relative path matching `^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){0,15}$` (at
+  most 255 bytes) that is a member of the **measured set** of §7, which is
+  derived from config (the auto-loaded files plus `context.prefix_files`). The
+  emitter drops any id outside that set. It names structure, not content;
 - personal data: user names, logins, emails, hostnames, IPs;
 - environment values beyond the allowlisted resource keys.
 
 Each event type has a JSON Schema over its attributes with
 `additionalProperties: false`. String attributes are limited to enums, SHAs,
-item keys (`[a-z0-9][a-z0-9-]*`), rule ids and step ids. A devkit test asserts
-that **no** event schema contains an unconstrained string. Item keys and PR
-numbers are repo identifiers, not content.
+item keys (`[a-z0-9][a-z0-9-]*`), rule ids, step ids and the identifier patterns
+of §4. An attribute with no value is **absent**, never `null`.
+
+A devkit test walks every event schema and asserts that:
+
+- every string has an `enum`, a `const` or a `pattern`;
+- every `pattern` is anchored (`^…$`) and bounds its length;
+- every map is a kvlist whose keys have an `enum` or a bounded pattern and whose
+  values are typed;
+- no attribute allows `null`.
+
+Item keys and PR numbers are repo identifiers, not content.
 
 **Sink and atomicity.** The emitter appends to `.harness/events.jsonl` at the
 repo root (the worktree root, for a linked worktree). `O_APPEND` alone is not
@@ -526,7 +552,7 @@ callers resolve `auto` differently, and both are explicit:
 |---|---|---|
 | `s1` | the probability of the returned label | `p_yes` for `yes_no` (or `1 − p_yes` for the no label), `p` for `choice`, the probability of `most_likely` for `score` |
 | `haiku` | the share of `judge.haiku_samples` (default 3) independent samples that agree with the majority label | `record` computes it from `--samples a,a,b`; a caller cannot pass a number. With 3 samples only unanimity reaches 0.85. |
-| `self` | `null` | Uncalibrated. Confidence escalation does not apply; stakes and owner-only escalation still do. |
+| `self` | absent | Uncalibrated. The attribute is left out of the event; confidence escalation does not apply, and stakes and owner-only escalation still do. |
 
 **Escalation**, applied in this order by `record`:
 
@@ -535,6 +561,7 @@ callers resolve `auto` differently, and both are explicit:
 2. A label in `high_stakes`, or a type marked `always`, escalates to the calling
    agent's own judgment, regardless of confidence.
 3. `confidence < min_confidence` escalates to the calling agent's own judgment.
+   A result with no confidence (`self`) skips this step.
 
 **Two invocation paths, one decision core.** The schema check, the confidence
 computation, the escalation logic and the event live in
@@ -558,9 +585,16 @@ computation, the escalation logic and the event live in
 **Events:**
 
 - `harness.judge` carries `type`, `use_case`, `provider`, `model`, `call_id`,
-  `provider_call_id`, `latency_ms`, `confidence` (null for `self`), `samples`
-  (for `haiku`), `label` (a value of the closed enum), `escalated` and
-  `escalation_reason` (`owner_only`, `high_stakes`, `low_confidence`).
+  `provider_call_id`, `latency_ms`, `confidence`, `samples` (for `haiku`),
+  `label` (a value of the closed enum), `escalated` and `escalation_reason`
+  (`owner_only`, `high_stakes`, `low_confidence`). The identifiers are
+  constrained:
+  - `call_id`: generated by `prepare`, a UUIDv4,
+    `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`;
+  - `model`: `^[a-z0-9][a-z0-9._-]{0,63}$`, absent for `self`;
+  - `provider_call_id`: `^[A-Za-z0-9_-]{1,64}$`, absent when the provider
+    returns none;
+  - `confidence`: a double in [0, 1], **absent** for `self`.
 - When the truth is known, `harness judge verdict <call_id> right|wrong|unsure`
   emits `harness.judge.verdict`. In an agent session with s1, the skill also
   issues `s1_rate` with `provider_call_id`.
@@ -600,14 +634,21 @@ and full events with no MCP, no key and no Collector.
 cleaned of HTML comments, fenced code and quoted lines before parsing):
 
 - `scope`:
-  - **`Implements:`** is a line, optionally bulleted with `-` or `*`, reading
-    `Implements: [[key]], [[key]]`. Each key must be an **open item on the
-    base**. Items minted by the PR itself, and closed items, confer no scope.
+  - **`Implements:`** is a line, optionally indented and bulleted with `-` or
+    `*`, starting with the case-sensitive keyword `Implements:`. After the
+    colon the line holds only `[[key]]` references, separated by commas,
+    whitespace or both; any other text on the line is an error, so a typo fails
+    instead of silently dropping a key. Several `Implements:` lines merge into
+    one set, and a key named twice counts once. Each key must be an **open item
+    on the base**. Items minted by the PR itself, and closed items, confer no
+    scope.
   - The PR may change the globs owned by the areas of its implemented items,
     plus `always_allowed`, `shared` and the repro tests it files.
   - **`Cross-scope:`** is one line per escape:
     `Cross-scope: [[key]] <reason>` or `Cross-scope: <adr.ref_prefix><number>
-    <reason>`. The reason must be non-empty. A key must be open on the base and
+    <reason>`. The reason must be non-empty. The ADR number must be written
+    exactly as the file name spells it (`ADR-0007`, not `ADR-7`); a short form
+    fails with a hint naming the full one. A key must be open on the base and
     not implemented by this PR, and it unlocks only its item's area globs. An
     ADR must exist on the base and be live, and it unlocks only its `Scope` plus
     the paired tests.
@@ -636,8 +677,16 @@ cleaned of HTML comments, fenced code and quoted lines before parsing):
   `batch.uncounted` globs, wholly generated views and spliced generated blocks
   are not counted.
 - `open_pr_cap`: at most `batch.open_prs_max` open implementation PRs (PRs with
-  an `Implements:` line), including this one. Planning and owner PRs do not
-  count. It needs `gh` and fails closed without it.
+  an `Implements:` line), including this one. Two kinds of PR neither count nor
+  are held:
+  - a **planning PR** (above);
+  - an **owner PR**: its author's GitHub login is in `prcheck.owners`, read at
+    the base. There is no label or body marker, which anyone could add. An
+    owner PR with an `Implements:` line still gets every other prcheck rule;
+    only the cap skips it. With `owners: []` there are no owner PRs.
+
+  The check needs `gh` and fails closed without it. The logins stay in config
+  and are never written to an event.
 - `context_marker`: §7.
 
 **Invariants**, carried over from the reference consumers:
@@ -693,8 +742,18 @@ render. It decides by **base and head-branch type together**:
 
 | Model | Lands | Refuses (`refusal`) |
 |---|---|---|
-| `trunk` | head `feature/*` or `bugfix/*` into base `main` | any other base (`base`); head `release/*` (`release_train`); any other head type (`head_type`) |
-| `gitflow` | head `feature/*` or `bugfix/*` into base `dev` | any other base, including `main` and `release/*` (`base`); head `release/*`, `chore/sync-main-to-dev-*` or any hotfix-lane branch (`release_train`); any other head type (`head_type`) |
+| `trunk` | a head whose type is in `land.head_types` (default `feature`, `bugfix`, `chore`) into base `main` | any other base (`base`); head `release/*` or `chore/sync-main-to-dev-*` (`release_train`); any other head type (`head_type`) |
+| `gitflow` | a head whose type is in `land.head_types` into base `dev` | any other base, including `main` and `release/*` (`base`); head `release/*` (the regular train and the hotfix lane, which both cut `release/X.Y.Z`) or `chore/sync-main-to-dev-*` (`release_train`); any other head type (`head_type`) |
+
+- The default head types are the topic types of
+  [RELEASE_CYCLE.md](../RELEASE_CYCLE.md#topic-branch-naming-and-workflow),
+  which merge `feature/`, `bugfix/` and `chore/` branches to the trunk.
+- The `release_train` refusals are hard-coded and win over `land.head_types`:
+  `release` is not accepted in that list, and `chore/sync-main-to-dev-*` is
+  refused even though `chore` is listed.
+- **Planning PRs** (§5 prcheck) use `chore/<short-summary>` branches. They
+  implement no item, so they need no issue-tied type, and `land` accepts them
+  under the default head types.
 
 Release-train PRs are **never** landed by `land`: they keep the train's human
 approval and its own merge ([RELEASE_CYCLE.md](../RELEASE_CYCLE.md)). The
@@ -728,7 +787,9 @@ integration head. Release artifacts remain the release train's.
 - Exit 0 is green, 1 is red (an unexpected artifact diff), and anything else is
   an error.
 - The command may write a JSON object of **numeric** fields to the report path.
-  The fields are validated and merged into the `harness.deliver` event.
+  The fields are validated against the `report` key pattern (§3) and written
+  as the event's `report` kvlist; a non-numeric value or a bad key drops the
+  report with a warning and leaves the delivery verdict unchanged.
 - `deliver.settings` is passed to the command as JSON, uninterpreted.
 - With `command: null`, the recipe prints that no hook is configured and emits
   `outcome: skipped`. It is visible, not silent.
@@ -790,15 +851,42 @@ its CHANGELOG entry, as a minor.
 
 **What a consumer's upgrade does:**
 
-- `retired_paths()` gains one `2.0.0 <path>` line per retired skill directory
-  (generated from one list in #2123, not hand-typed 33 times) and
-  `2.0.0 .claude/agent-models.toml` and `2.0.0 .claude/worktrees.json`. The
-  upgrade prunes them. They are managed files, so nothing the consumer was
-  promised to keep is lost.
-- `.devcontainer/justfile.worktree` is **not** a `retired_paths()` entry. Like
-  `.devcontainer/justfile.base`, its prune is mode-guarded: it is pruned in
-  container modes only, and a direnv or bare consumer's own `.devcontainer/` is
-  never touched. It joins the dedicated block that `justfile.base` uses.
+- **The retired skill and worktree paths are not plain `retired_paths()`
+  entries.** `retired_prune_paths()` deletes a retired path whenever the
+  previous pin predates the retirement, the path exists and the template no
+  longer ships it. It never asks whether the path's feature group was active.
+  A consumer that listed `skills` or `worktree` in `DEVKIT_FEATURES_DISABLED`
+  was never shipped those paths at its previous pin, so a
+  `.claude/skills/<name>/` or `.devcontainer/justfile.worktree` in its tree is
+  the consumer's own file, even when the name matches a retired one. A plain
+  entry would delete it.
+- They therefore go into a **dedicated, group-guarded block**, the same
+  precedent as the mode-guarded `.devcontainer/justfile.base` block:
+  - one list, written once in #2123 and not hand-typed 33 times, of
+    `2.0.0 <group> <path>` rows: every retired skill directory under group
+    `skills` or `worktree` (the `worktree_*` directories are `worktree`), plus
+    `.devcontainer/justfile.worktree` under `worktree`;
+  - a row is pruned only when the previous pin predates 2.0.0 **and its group
+    was active at that pin**, that is, absent from the
+    `DEVKIT_FEATURES_DISABLED` value in the tree's `.vig-os` before the upgrade
+    rewrites it. A tree with no readable pre-upgrade manifest prunes nothing;
+  - `.devcontainer/justfile.worktree` is additionally mode-guarded like
+    `justfile.base`: pruned in container modes only, so a direnv or bare
+    consumer's own `.devcontainer/` is never touched;
+  - `--preview` reports the block's deletions from the same function as the
+    prune, so the report cannot differ from the run.
+- `.claude/agent-models.toml` and `.claude/worktrees.json` belong to no
+  feature group (every consumer was shipped them), so they are plain
+  `2.0.0 <path>` entries in `retired_paths()`.
+- **Test #2123 must add**, in `tests/test_scaffold_retired_paths.py`: from a
+  1.x pin, a consumer with `skills` and `worktree` disabled that holds its own
+  files at retired skill paths and at `.devcontainer/justfile.worktree` keeps
+  every one of them after the 2.0.0 upgrade (and `--preview` lists none), while
+  a consumer with both groups active has the same paths pruned. The test must
+  fail against a plain `retired_paths()` entry.
+- With the guard, the prune deletes only files devkit shipped to that tree as
+  managed files. It never deletes a file the consumer wrote itself, including
+  one whose name matches a retired path.
 - The managed root `justfile` is regenerated without the import line.
 - `skills` and `worktree` **stay valid group names, as tombstones**: they
   enumerate no paths and print a notice. Removing the names would make every
@@ -854,7 +942,8 @@ whose pin predates the guard.
 >   - The 33 `.claude/skills` (`issue_*`, `pr_*`, `worktree_*`, …),
 >     `just worktree-start` with `.devcontainer/justfile.worktree`,
 >     `.claude/agent-models.toml` and `.claude/worktrees.json` are no longer
->     scaffolded and are pruned on upgrade. **Breaking.**
+>     scaffolded and are pruned on upgrade wherever devkit shipped them;
+>     files in a group you had disabled are yours and are kept. **Breaking.**
 >     `DEVKIT_FEATURES_DISABLED=skills,worktree` stays valid as a no-op.
 >     Enable `harness` for the role and pass skills, or pin the last 1.x
 >     devkit to keep the old set.
@@ -867,7 +956,8 @@ CHANGELOG carries a `### Deprecated` entry that announces the retirement.
 > 2.0.0 removes the issue-workflow skills and the worktree pipeline
 > (`just worktree-start`, `.devcontainer/justfile.worktree`,
 > `.claude/agent-models.toml`, `.claude/worktrees.json`). Your upgrade prunes
-> them. If you used them, either adopt `harness` (see "Adopting the harness") or
+> them where devkit shipped them; if you had disabled `skills` or `worktree`,
+> files of yours at those paths are kept. If you used them, either adopt `harness` (see "Adopting the harness") or
 > stay on 1.x: pin `DEVKIT_VERSION` to the last 1.x release and do not merge the
 > 2.0.0 adoption PR. A 1.x pin at or after the release that ships the
 > devkit-upgrade major guard never gets a scheduled 2.0.0 PR; an older pin
@@ -919,8 +1009,16 @@ it. R7 requires every `CLAUDE.md` in the auto-loaded set to **import**
 `@AGENTS.md` as its first non-blank line; other content may follow, and it
 counts towards the same line budget as the `AGENTS.md` beside it. A `CLAUDE.md`
 without the import fails R7 with the migration step: move its content into
-`AGENTS.md` and leave the shim, or add the import line. Since R7 runs only when
-listed, the consumer chooses when to take that step.
+`AGENTS.md` and leave the shim, or add the import line.
+
+**R7 is not in the seeded `refcheck.rules`.** Enabling `harness` must never
+fail a consumer's gate at once, and the seed cannot know whether an existing
+root `CLAUDE.md` is a shim, whether the root `AGENTS.md` fits its budget, or
+whether every context directory has its files. So the seed lists every rule
+except R7, and the seeded `harness.yaml` names R7 in a comment. Listing R7 is
+the last step of the context layout in the MIGRATION "Adopting the harness"
+section, after the root files are converted and the folder files exist. A fresh
+consumer whose seeds were all written can list it in the adoption PR itself.
 
 **Which files are auto-loaded:** the root `AGENTS.md` and `CLAUDE.md`, plus
 every `AGENTS.md` and `CLAUDE.md` in each **context directory**. The context
@@ -930,7 +1028,10 @@ directories are the union of:
 - `context.extra_dirs`.
 
 Prefix files are the root pair plus `context.prefix_files`, for example a
-shared skill list.
+shared skill list. The **measured set** is the auto-loaded files plus
+`context.prefix_files`: every file whose change costs cache, whether or not its
+name is `AGENTS.md` or `CLAUDE.md`. `context.prefix_changed` reports changes to
+any member of it.
 
 **Guards** extend R7, which owns agent docs, so no new rule number is needed.
 They are mutation-tested like the other guards (§8). R7 checks that:
@@ -962,9 +1063,10 @@ change that reaches the trunk, whoever merged it: the managed
 - It triggers on `push` to `main` and `dev`. The job reads `DEVKIT_WORKFLOW`
   and exits 0 at once when the pushed branch is not the trunk (§5), so no
   branch literal is rendered at scaffold time.
-- It runs `harness context diff <before> <after>`, which derives the
-  auto-loaded set from the config at each side and compares the byte sizes of
-  the union. It emits one event when any of those files changed.
+- It runs `harness context diff <before> <after>`, which derives the measured
+  set from the config at each side and compares the byte sizes of the union.
+  It emits one event when any of those files changed, so a change to a
+  `context.prefix_files` entry is measured like a change to the root pair.
 - `pr` and `approved` come from the PR associated with the pushed commit
   (`approved` is whether its body carries the marker). A direct push has no `pr`
   and `approved: false`.
@@ -992,7 +1094,9 @@ MIGRATION adoption section, covers:
 
 ### 8. Rollout, migration and acceptance
 
-**Landing order** (one PR per row; rows in the same wave run in parallel):
+**Landing order.** Each row is **one or more PRs, each at most about 900
+changed lines**; rows in the same wave run in parallel, and the slices of a row
+land in the order listed below the table.
 
 | Wave | Issue | Delivers | Depends on |
 |---|---|---|---|
@@ -1005,6 +1109,21 @@ MIGRATION adoption section, covers:
 | 3 | #2122 | The group registry and `DEVKIT_FEATURES_ENABLED`, `justfile.harness`, seeds, the unconditional `.harness/` line, `ci-local`/`land`/`deliver` | #2119, #2121 |
 | 4 | #2124 | Context seeds, the R7 layout guards, the `context_marker` rule, `harness-context.yml` and `harness context diff`, `docs/HARNESS_CONTEXT.md` | #2119, #2121, #2122 (seeds go through its group paths) |
 | 4 | #2123 | `harness_*` skills, retirement of the 33 and the worktree pipeline (§6), the MIGRATION "Adopting the harness" section and the 2.0.0 note, the key-table row | #2122; in the same wave as #2124, landing order free |
+
+**Slice plan** (one PR per slice, same wave order as the table):
+
+| Row | Slices, in landing order |
+|---|---|
+| #2121 part 1 | one PR (schemas, vocabulary, loader, `harness check`); split schemas from the loader if it is over the limit |
+| #2119 | (1) event schemas and the no-free-string test; (2) the emitter, directory lock and resource merge; (3) the Collector in the dev shell and the round-trip test |
+| #2121 part 2 | (1) tracking: items, validate and the views; (2) refcheck R1–R5; (3) refcheck R6–R10; (4) prcheck; (5) the mutation-testing CI job and its baseline |
+| #2120 | (1) the judgment types, meta-schema and `prepare`/`record`/`verdict`; (2) `run` and the Haiku API path |
+| #2122 | (1) the group registry and `DEVKIT_FEATURES_ENABLED`; (2) seeds, `justfile.harness` and the `.harness/` ignore line; (3) `ci-local`; (4) `land` and `deliver` |
+| #2124 | one PR if it fits; otherwise (1) seeds, R7 guards and the marker, (2) `harness-context.yml`, `harness context diff` and the guidance doc |
+| #2123 | (1) the role and pass skills; (2) retirement of the 33 and the worktree pipeline, with the group-guarded prune and its test (§6); (3) the MIGRATION "Adopting the harness" section and the 2.0.0 note |
+
+A slice that would still exceed the limit is split again by its implementer,
+along the same seams, before review.
 
 Waves 1–4 ship in **2.0.0**, because #2123 removes the 33 and harness must not
 ship without its skills. The skill drafts for #2123 can be written from wave 1
