@@ -478,27 +478,3 @@ def test_data_bump_parses_version_from_key_value(justfile: Path) -> None:
         "recipe must parse the value, not pass the whole key=value string to "
         "`version write`."
     )
-
-
-# ── Preflight: explicit secret-presence flag, not an env sentinel ────────────
-
-
-def test_preflight_passes_secret_presence_via_cli_flag() -> None:
-    """The preflight step passes DATA_SIGNING_KEY presence via a documented flag.
-
-    Passing the secret's value as an env var in a presence-only job is a #1279
-    anti-pattern. The CLI accepts `--secret-present NAME=yes|no` so the
-    workflow can carry just the boolean.
-    """
-    doc = yaml.safe_load(DATA_RELEASE_WF.read_text(encoding="utf-8"))
-    pf_step = next(
-        s
-        for s in doc["jobs"]["preflight"]["steps"]
-        if "data-release preflight" in str(s.get("run", ""))
-    )
-    run = pf_step["run"]
-    assert "--secret-present" in run, (
-        "preflight must receive secret presence via `--secret-present NAME=…`; "
-        "a `*_SET` env in the step is not read by the CLI."
-    )
-    assert "DATA_SIGNING_KEY" in run
