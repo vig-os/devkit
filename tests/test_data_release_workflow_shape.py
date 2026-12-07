@@ -12,6 +12,22 @@ edit cannot silently flip any of them:
 - the reconcile tracking-issue step carries ``if: always()``
 - ``data-release-mirror.yml`` declares ``workflow_call``
 - ``ci.yml`` gained a ``workflow_call`` trigger
+- caller's ``permissions:`` on ``uses: ci.yml`` is a superset of every ci job
+- the publish job uploads only MANIFEST.json / its signature / the signed
+  archives (never the raw payload tree or stray files)
+- the data tag is pushed with ``git push`` + the Release App token; the tag
+  existence probe and the draft-release lookup classify by HTTP 404 only
+- every actions/checkout is called with ``persist-credentials: false``
+- minisign is installed via the ``setup-minisign`` composite action, not three
+  copy-pasted inline blocks
+- ``package``/``publish`` carry ``if: github.ref == 'refs/heads/main'`` and
+  bind to a deployment environment (ADR §4)
+- ``package`` splits the signing key material into its own step (ADR §3);
+  the pack step sees no signing secrets
+- ``package`` rebuilds from the tag's commit on resume and passes it with
+  ``--commit`` so the manifest records the source SHA
+- ``landed`` runs ``data-release reconcile --tag`` after the offline verify
+- a ``mirror`` job calls ``data-release-mirror.yml`` after ``landed``
 
 Refs: #1754
 """
@@ -234,3 +250,343 @@ def test_ci_concurrency_stays_per_workflow_and_ref() -> None:
     group = conc.get("group", "")
     assert "github.workflow" in group
     assert "github.ref" in group
+
+
+# ── Strengthened parsed-YAML invariants (T2) ─────────────────────────────────
+
+
+def _collect_called_permissions(doc: dict) -> dict[str, str]:
+    """Union of every job-level ``permissions:`` declared in ``doc``'s jobs.
+
+    When two jobs disagree on a scope's level (``read`` vs. ``write``),
+    ``write`` wins — the caller must grant the highest level any called job
+    requires.
+    """
+    rank = {"none": 0, "read": 1, "write": 2}
+    out: dict[str, str] = {}
+    for job in jobs(doc).values():
+        perms = job.get("permissions") or {}
+        if isinstance(perms, str):
+            # String form (`read-all`/`write-all`); skip — these jobs don't
+            # pose a mismatch risk for the data lane today, and the shape
+            # test's intent is the explicit scope list.
+            continue
+        for scope, level in perms.items():
+            if not isinstance(level, str):
+                continue
+            if rank.get(level, 0) > rank.get(out.get(scope, "none"), 0):
+                out[scope] = level
+    return out
+
+
+def test_verify_caller_permissions_cover_every_called_job() -> None:
+    """The verify job's permissions ⊇ every called ci.yml job's permissions.
+
+    GitHub's reusable-workflow rules refuse a call that cannot vouch for any
+    permission a called job requests (ADR §4 step 3, F W1). The caller must
+    grant the union, even when a given job's ``if:`` would skip it on the
+    data lane's push event.
+    """
+    js = jobs(_doc(DATA_RELEASE))
+    verify_perms = js["verify"].get("permissions") or {}
+    assert isinstance(verify_perms, dict), (
+        "the verify job must declare an explicit permissions block"
+    )
+    required = _collect_called_permissions(_doc(CI))
+    rank = {"none": 0, "read": 1, "write": 2}
+    missing: list[str] = []
+    for scope, level in required.items():
+        have = verify_perms.get(scope, "none")
+        if rank.get(have, 0) < rank.get(level, 0):
+            missing.append(f"{scope}: {level} (have {have})")
+    assert not missing, (
+        "verify.permissions must be a superset of every ci.yml job's "
+        f"permissions; missing / insufficient: {missing}"
+    )
+
+
+def test_every_checkout_in_the_lane_disables_persist_credentials() -> None:
+    """``actions/checkout`` must not leave the Release App token in .git/config.
+
+    The tag push and release creation already read the token from an env var;
+    a persisted credential is the #1754 W7 widening the step's blast radius
+    to every later `git …` the job runs.
+    """
+    offenders: list[tuple[str, str]] = []
+    for wf in (DATA_RELEASE, DATA_RECONCILE):
+        doc = _doc(wf)
+        for job_name, job in jobs(doc).items():
+            for step in job.get("steps") or []:
+                uses = str(step.get("uses", ""))
+                if not uses.startswith("actions/checkout@"):
+                    continue
+                with_block = step.get("with") or {}
+                if with_block.get("persist-credentials") is not False:
+                    offenders.append((wf.name, job_name))
+    assert not offenders, (
+        f"actions/checkout steps must set persist-credentials: false "
+        f"(ADR §3 W7); offenders: {offenders}"
+    )
+
+
+def test_publish_uploads_only_manifest_signature_and_archives() -> None:
+    """``gh release upload`` lists MANIFEST.json, its .minisig, and *.tar.zst.
+
+    A wildcard over the pack directory would publish the raw ``payload/`` tree
+    (unsigned bytes, F W2) and any debris the pack step wrote. The upload
+    list must be the signed manifest + its signature + the archive files
+    MANIFEST.json declares — never ``"$OUTDIR"/*``.
+    """
+    text = run_text_of_job(_doc(DATA_RELEASE)["jobs"]["publish"])
+    assert "gh release upload" in text, "publish must upload the assets"
+    assert "MANIFEST.json" in text and "MANIFEST.json.minisig" in text, (
+        "the upload list must name MANIFEST.json and MANIFEST.json.minisig"
+    )
+    assert ".tar.zst" in text, (
+        "the upload list must include the signed archive(s) by name/glob"
+    )
+    # A bare `"$OUTDIR"/*` glob or `${OUTDIR}/*` would publish payload/ too.
+    bad_patterns = ('"$OUTDIR"/*', "${OUTDIR}/*", '"$OUTDIR"/**', "$OUTDIR/*")
+    for pattern in bad_patterns:
+        upload_line = next(
+            (
+                ln
+                for ln in text.splitlines()
+                if "gh release upload" in ln and pattern in ln
+            ),
+            None,
+        )
+        assert upload_line is None, (
+            f"gh release upload used the catch-all {pattern!r}; it would publish "
+            "the raw payload/ tree alongside the signed archive (ADR §3 W2)"
+        )
+
+
+def test_tag_push_uses_git_push_not_gh_api_post() -> None:
+    """The data tag is created with ``git push`` + the Release App token.
+
+    ``gh api -X POST repos/.../git/refs`` creates a ref via the REST API,
+    which has different ruleset-bypass semantics than ``git push`` and
+    diverges from the ADR §4 contract (tag-ruleset bypass actor).
+    """
+    publish = _doc(DATA_RELEASE)["jobs"]["publish"]
+    push_step = next(
+        s for s in publish["steps"] if "push" in str(s.get("name", "")).lower()
+    )
+    run = str(push_step.get("run", ""))
+    assert "git push" in run, (
+        "the tag push must use `git push <remote> refs/tags/<tag>` (ADR §4 W6)"
+    )
+    assert "git/refs" not in run, (
+        "the tag push must not create the ref via `gh api .../git/refs` (ADR §4 W6)"
+    )
+
+
+def test_tag_existence_probe_classifies_by_http_404() -> None:
+    """The resume-path tag probe must distinguish 404 from 403/5xx/network.
+
+    A ``gh api --silent`` swallows every non-200 as "no tag" and would push
+    a duplicate on transient API errors (F W6).
+    """
+    publish = _doc(DATA_RELEASE)["jobs"]["publish"]
+    push_step = next(
+        s for s in publish["steps"] if "push" in str(s.get("name", "")).lower()
+    )
+    run = str(push_step.get("run", ""))
+    assert "--silent" not in run or "404)" in run, (
+        "the tag existence probe must switch on HTTP 404 specifically"
+    )
+
+
+def test_draft_release_lookup_uses_gh_release_view_404() -> None:
+    """Draft adoption uses ``gh release view`` with 404-specific handling.
+
+    ``gh release list --limit 200`` misses a draft past page 1 and swallows
+    API errors via ``|| true``, minting a second draft (F W9).
+    """
+    publish = _doc(DATA_RELEASE)["jobs"]["publish"]
+    draft_step = next(
+        s for s in publish["steps"] if "draft" in str(s.get("name", "")).lower()
+    )
+    run = str(draft_step.get("run", ""))
+    assert "gh release view" in run, (
+        "draft adoption must use `gh release view` (not `gh release list`)"
+    )
+    assert "gh release list" not in run, (
+        "`gh release list --limit 200` misses drafts past page 1 and swallows "
+        "errors (ADR §4 W9)"
+    )
+    assert "404" in run, "draft adoption must distinguish 404 from other errors"
+
+
+def test_minisign_is_installed_via_setup_minisign_composite() -> None:
+    """A single setup-minisign composite replaces the three inline install blocks (W11)."""
+    offenders: list[str] = []
+    seen_composite = 0
+    for wf in (DATA_RELEASE, DATA_RECONCILE):
+        doc = _doc(wf)
+        for job_name, job in jobs(doc).items():
+            uses = str(job.get("uses", ""))
+            if uses:  # workflow_call reuses are not steps
+                continue
+            for step in job.get("steps") or []:
+                step_uses = str(step.get("uses", ""))
+                if "setup-minisign" in step_uses:
+                    seen_composite += 1
+                    continue
+                run = str(step.get("run", ""))
+                if "nix profile install nixpkgs#minisign" in run or (
+                    "apt-get install" in run and "minisign" in run
+                ):
+                    offenders.append(f"{wf.name}:{job_name}:{step.get('name')}")
+    assert not offenders, (
+        "minisign must be installed via the ./.github/actions/setup-minisign "
+        f"composite action (W11); inline install blocks found: {offenders}"
+    )
+    assert seen_composite >= 2, (
+        f"setup-minisign composite is used in only {seen_composite} job(s); "
+        "every job that needs minisign (package, landed, reconcile) must call it"
+    )
+
+
+def test_package_and_publish_are_main_only() -> None:
+    """``if: github.ref == 'refs/heads/main'`` gates publish/package (W4)."""
+    js = jobs(_doc(DATA_RELEASE))
+    for name in ("package", "publish"):
+        cond = str(js[name].get("if", ""))
+        assert "refs/heads/main" in cond, (
+            f"{name}.if must guard on github.ref == 'refs/heads/main' so "
+            "workflow_dispatch from a topic branch never signs or publishes "
+            "(ADR §4 W4)"
+        )
+
+
+def test_publish_binds_to_a_deployment_environment() -> None:
+    """The publish job binds to a GitHub deployment environment (ADR §4 W4).
+
+    The environment restricts the signing/Release-App secrets to main and lets
+    repo owners add an approval. The scaffolded workflow carries the binding
+    unconditionally; a consumer who does not configure the environment keeps
+    the default protection semantics.
+    """
+    js = jobs(_doc(DATA_RELEASE))
+    env = js["publish"].get("environment")
+    assert env is not None, (
+        "publish.environment must be set (an environment with a branch "
+        "policy = main is the second half of the ADR §4 W4 guard)"
+    )
+
+
+def test_package_pack_step_has_no_signing_secrets_in_env() -> None:
+    """The pack step runs ``just data-pack`` with NO signing secret in its env (W3).
+
+    ``DATA_SIGNING_KEY`` / ``DATA_SIGNING_KEY_PASSWORD`` must appear only on
+    the sign step that writes the key file to RUNNER_TEMP and shreds it; a
+    consumer ``just data-pack`` recipe has no business reading signing
+    material (ADR §3).
+    """
+    pkg = _doc(DATA_RELEASE)["jobs"]["package"]
+    for step in pkg["steps"]:
+        run = str(step.get("run", ""))
+        if "just data-pack" not in run:
+            continue
+        if "data-release sign" in run:
+            raise AssertionError(
+                "the pack step and the sign step must be separate (ADR §3 W3)"
+            )
+        env = step.get("env") or {}
+        for secret in ("DATA_SIGNING_KEY", "DATA_SIGNING_KEY_PASSWORD"):
+            assert secret not in env, (
+                f"the pack step must not expose {secret} (ADR §3 W3)"
+            )
+        return
+    raise AssertionError("no package-step runs `just data-pack`")
+
+
+def test_package_resume_path_checks_out_tag_commit_and_passes_commit() -> None:
+    """On resume, ``package`` rebuilds from the tag's commit (W5).
+
+    Scaffold-side invariant: there is an explicit resume branch in the
+    checkout logic (ref: tag or SHA output) and ``data-release package`` is
+    called with ``--commit`` so MANIFEST.json records the source SHA.
+    """
+    pkg = _doc(DATA_RELEASE)["jobs"]["package"]
+    checkouts = [
+        s
+        for s in pkg["steps"]
+        if str(s.get("uses", "")).startswith("actions/checkout@")
+    ]
+    assert checkouts, "package must check out the repo at the source commit"
+    # Any of three legitimate shapes in the first checkout:
+    #   1. `ref: ${{ needs.resolve.outputs.tag }}` (always the tag) or the
+    #      tag's commit sha,
+    #   2. `ref: ${{ ... resume … || github.sha }}` (an expression that
+    #      resolves to the tag on resume),
+    #   3. a preceding/trailing resume-branch step that `git checkout <tag>`s
+    #      explicitly.
+    first = checkouts[0]
+    with_block = first.get("with") or {}
+    ref = str(with_block.get("ref", ""))
+    run_text = run_text_of_job(pkg)
+    has_ref_resume = (
+        "resume" in ref or "resolve.outputs.tag" in ref or "resolve.outputs.sha" in ref
+    )
+    has_run_resume = "git checkout" in run_text and "resume" in run_text
+    assert has_ref_resume or has_run_resume, (
+        "package must switch to the tag's commit on resume (ADR §4 W5)"
+    )
+    # --commit <sha> on the package call records the source SHA in MANIFEST.json.
+    assert "--commit" in run_text, (
+        "`data-release package … --commit $SHA` is required so MANIFEST.json "
+        "records the source commit (ADR §3 C5 / W5)"
+    )
+
+
+def test_landed_runs_reconcile_tag_after_verify() -> None:
+    """``landed`` calls ``data-release reconcile --tag`` (W12).
+
+    The reconcile checks asset state and digest/signature equality for the
+    just-published tag, not just the offline verify the previous step ran.
+    """
+    landed = _doc(DATA_RELEASE)["jobs"]["landed"]
+    run = run_text_of_job(landed)
+    assert "data-release reconcile" in run and "--tag" in run, (
+        "`landed` must call `data-release reconcile --tag $TAG` (ADR §4 W12)"
+    )
+
+
+def test_landed_passes_gh_token_so_private_repos_work() -> None:
+    """``landed`` passes GH_TOKEN so a private repo can download the assets.
+
+    The CLI reads GH_TOKEN for its downloads; omitting it would always 404
+    against a private release (brief: "pass GH_TOKEN to landed/reconcile").
+    """
+    landed = _doc(DATA_RELEASE)["jobs"]["landed"]
+    verify_step = next(
+        s for s in landed["steps"] if "data-release" in str(s.get("run", ""))
+    )
+    env = verify_step.get("env") or {}
+    assert "GH_TOKEN" in env, (
+        "landed must pass GH_TOKEN so private repos can authenticate the "
+        "asset download (CLI contract)"
+    )
+
+
+def test_mirror_job_calls_data_release_mirror_after_landed() -> None:
+    """A ``mirror`` job runs after ``landed`` and calls the mirror seam (W10)."""
+    js = jobs(_doc(DATA_RELEASE))
+    assert "mirror" in js, "data-release.yml must declare a `mirror` job (W10)"
+    mirror = js["mirror"]
+    assert mirror.get("uses") == "./.github/workflows/data-release-mirror.yml", (
+        "the mirror job must use the data-release-mirror.yml seam"
+    )
+    assert "landed" in needs_of(mirror), "mirror must run AFTER landed"
+    with_block = mirror.get("with") or {}
+    assert "tag" in with_block, "mirror must forward the data tag"
+    # Least privilege: no blanket secrets: inherit unless the mirror seam
+    # requires a declared secret the stock no-op does not.
+    secrets = mirror.get("secrets")
+    assert secrets != "inherit", (
+        "`secrets: inherit` on the mirror call blanket-forwards every org/repo "
+        "secret; least privilege keeps the stock no-op without inherited secrets"
+    )
