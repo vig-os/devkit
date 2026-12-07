@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `vig_utils.harness` ships the six fast-judge judgment types of contract 1 as data (`judgments/<type>.json`), each validated by the meta-schema `judgment.v1.schema.json`; `triage.concern_urgency` derives its labels and high-stakes labels from the `triage` config
   - `harness judge prepare <type> --input NAME=VALUE|NAME=@FILE` checks the inputs against the type (an `@FILE` is a regular file, sized before it is read; `@@text` passes a literal `@text`), prints a UUIDv4 `call_id`, the rendered prompt and the labels, and stores the call's type (never its inputs) under `.harness/judge/`
   - A `judge.types` override that names no judgment type is a config error
+- **harness: `harness refcheck` with rules R1–R5** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `harness refcheck [--root PATH] [--base REF]` runs each rule listed in `refcheck.rules`, prints `Rn: disabled` for the others and fails (exit 1) on a listed rule this devkit does not implement yet
+  - R1 `[[key]]` references resolve to an item key or alias; R2 relative links and their heading anchors resolve; R3 item sources and `test` verify refs exist; R4 ADR file names, unique numbers, status values and one index row per ADR; R5 the probe index lists exactly the files matching the probe glob
+  - With `--base`, the rules and their inputs are read at that ref and the working tree's files are judged by them; a bad base or an unreadable file fails closed. The checked files are those git tracks or would track, so file names with spaces or Unicode and renames are seen as they are
+  - Fenced code, inline code and HTML comments are not references or links
+  - The `tracking.views` path rule also refuses a `*.yaml` view under `tracking.dir`, a view file matching `harness_files`, and a briefs directory inside a file view
 
 ### Changed
 

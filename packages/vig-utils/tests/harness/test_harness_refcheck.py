@@ -167,6 +167,11 @@ def test_a_symlinked_markdown_file_is_not_followed(tmp_path, capsys):
     (tmp_path / "docs/x.md").write_text("x\n")
     (tmp_path / "CLAUDE.md").symlink_to("AGENTS.md")
     assert failures(tmp_path, capsys) == []
+    (tmp_path / "docs/x.md").write_text("[c](../CLAUDE.md#top) [d](../nope.md)\n")
+    assert failures(tmp_path, capsys) == [
+        "R2: docs/x.md:1: anchor #top points into a symlink, not followed",
+        "R2: docs/x.md:1: link target nope.md does not exist",
+    ]
 
 
 # --- R1 -----------------------------------------------------------------------
@@ -290,12 +295,14 @@ def test_r4_markdown_names_must_match_the_pattern(tmp_path, capsys):
 
 def test_r4_numbers_are_unique_and_statuses_valid(tmp_path, capsys):
     """Kills: two ADR-0001s, a typo'd status, a supersession pointing nowhere."""
-    rows = "".join(f"- [{n}]({n}.md)\n" for n in ("0001-b", "0002-c", "0003-d"))
+    names = ("0001-b", "0002-c", "0003-d", "0004-e")
+    rows = "".join(f"- [{n}]({n}.md)\n" for n in names)
     files = {
         INDEX: ONE_ROW + rows,
         "docs/adr/0001-b.md": "# B\n- Status: accepted\n",
         "docs/adr/0002-c.md": "# C\n- Status: Accepted\n",
         "docs/adr/0003-d.md": "# D\n- Status: superseded by 0009\n",
+        "docs/adr/0004-e.md": "# E\n- Status: superseded by 0002\n",
     }
     make(tmp_path, "R4", **files)
     assert failures(tmp_path, capsys) == [

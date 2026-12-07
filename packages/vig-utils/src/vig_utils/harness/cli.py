@@ -1,4 +1,5 @@
-"""The ``harness`` command: ``check``, ``validate``, ``render [--check]`` and ``judge``."""
+"""The ``harness`` command: ``check``, ``validate``, ``render [--check]``, ``refcheck``
+and ``judge``."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ from pathlib import Path
 
 from vig_utils.harness import judge
 from vig_utils.harness.check import run_check, run_validate
+from vig_utils.harness.refcheck import run_refcheck
 from vig_utils.harness.views import run_render
 
 
@@ -69,7 +71,17 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument(
         "--check", action="store_true", help="write nothing; exit 1 on any drift"
     )
-    for command in (check, validate, render):
+    refcheck = commands.add_parser(
+        "refcheck",
+        help="run the reference rules listed in refcheck.rules",
+        description="Exit 0 when every listed rule passes, 1 otherwise.",
+    )
+    refcheck.add_argument(
+        "--base",
+        help="read the config (rules and their inputs) at this git ref; the "
+        "files checked stay the working tree's",
+    )
+    for command in (check, validate, render, refcheck):
         _root(command)
     for command in (check, validate):
         _ref(command)
@@ -79,5 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         return judge.run_judge(args)
     if args.command == "render":
         return run_render(args.root, args.check)
+    if args.command == "refcheck":
+        return run_refcheck(args.root, args.base)
     runner = run_check if args.command == "check" else run_validate
     return runner(args.root, args.ref)
