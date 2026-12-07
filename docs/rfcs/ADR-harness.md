@@ -646,6 +646,14 @@ followed by a link), added together with `Status: superseded by NNNN`; any other
 changed body line fails R10 and is reported with its line (ruling on
 [#2121](https://github.com/vig-os/devkit/issues/2121)).
 
+R8's settings file is TOML only (`refcheck.settings.file` ends in `.toml`). A
+reference is an inline code span whose whole content is `<ref_prefix><dotted.key>`,
+a dot-separated path of bare TOML keys through nested tables; quoted keys are
+unsupported and say so. A shown default is ``(default `VALUE`)`` right after
+the span in the same paragraph; `VALUE` is parsed as a TOML value and must equal
+the file's value, and a `VALUE` that does not parse fails R8 (ruling on
+[#2121](https://github.com/vig-os/devkit/issues/2121)).
+
 **prcheck** (each check runs iff listed in `prcheck.rules`; the PR body is
 cleaned of HTML comments, fenced code and quoted lines before parsing):
 

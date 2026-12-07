@@ -141,3 +141,21 @@ def test_r8_the_settings_file_must_exist_parse_and_be_toml(tmp_path, capsys):
     assert failures(tmp_path, capsys) == [
         "docs/process/harness.yaml: refcheck.settings.file must be a .toml file"
     ]
+
+
+def test_r8_a_default_must_close_right_after_its_value(tmp_path, capsys):
+    """Kills: `` (default `1` or `2`)`` read as a default of 1."""
+    with_settings(tmp_path, "`setting:batch.size` (default `400` or `500`)\n")
+    assert failures(tmp_path, capsys) == [
+        "R8: docs/a.md:1: setting:batch.size: write a shown default as "
+        "(default `VALUE`)"
+    ]
+
+
+def test_r8_an_unclosed_fence_fails_instead_of_hiding_the_rest(tmp_path, capsys):
+    """Kills: one unclosed fence exempting every later settings reference."""
+    with_settings(tmp_path, "text\n\n```\n`setting:batch.gone`\n")
+    assert failures(tmp_path, capsys) == [
+        "R8: docs/a.md:3: code fence is never closed; the rest of the file is not "
+        "checked"
+    ]

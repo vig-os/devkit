@@ -59,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `harness judge run <type> --input …` prepares the call, asks the Anthropic Messages API `judge.haiku_samples` independent times and records the samples as a `haiku` call, so the confidence and escalation are `record`'s; it prints the decision with its `call_id`
   - `auto` resolves to `haiku` when `ANTHROPIC_API_KEY` and `judge.model` are set, else to `self`, which prints the request and exits 3 for the calling agent to judge; a `haiku` pin without them, an `s1` pin, or a `judge.model` the event cannot carry is a config error
   - A timeout, network error, non-2xx status or a reply that is not a label stops the sampling with no retry: under `auto` the request is handed back (exit 3), under a `haiku` pin it is an error; nothing is decided or emitted. The key is read from the environment only, sent only over verified TLS, and never printed or stored; a key with whitespace, control or non-ASCII characters is a config error that never quotes it
+- **harness: refcheck rule R8 and the `harness.refcheck` event** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - R8: every inline code span `<refcheck.settings.ref_prefix><dotted.key>` resolves to a key of the TOML settings file, and a shown default ``(default `VALUE`)`` right after it equals the file's value, type included; an unparsable or malformed default fails. The bodies of accepted ADRs are skipped, their header lines are not
+  - `refcheck.settings.file` must be a `.toml` file
+  - Every `harness refcheck` run appends one `harness.refcheck` event (outcome, failures per rule, enabled rules, files checked, duration) to `.harness/events.jsonl`, stamped from the same source as the config; `outcome` is `error` when the config or a rule's inputs cannot be read. A failed record is a warning and never changes the verdict
 
 ### Changed
 

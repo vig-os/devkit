@@ -2,7 +2,7 @@
 
 A rule runs iff it is listed in ``refcheck.rules``; an unlisted rule prints
 ``Rn: disabled``. A listed rule this devkit does not implement yet (R7, the
-context guards of #2124; R8) fails, so a rule never silently passes.
+context guards of #2124) fails, so a rule never silently passes.
 Implemented so far:
 
 - **R1**: every ``[[key]]`` in a checked Markdown file resolves to an item key or
@@ -27,6 +27,18 @@ Implemented so far:
 - **R6** (needs ``--base``): every item key and alias on the base still
   resolves in the working tree, as a key or an alias. Renaming a key means
   keeping the old one in ``aliases``;
+- **R8**: in every checked Markdown file, an inline code span whose whole
+  content is ``<refcheck.settings.ref_prefix><key>`` names a key of the TOML
+  file ``refcheck.settings.file``: ``key`` is a dot-separated path of bare
+  TOML keys (``A-Za-z0-9_-``) through nested tables, and may name a table.
+  Quoted keys are unsupported and fail. A shown default is the text
+  `` (default `VALUE`)`` right after the span in the same paragraph; ``VALUE``
+  is parsed as a TOML value and must equal the file's value, type included
+  (``1`` is neither ``true`` nor ``1.0``). A ``VALUE`` that does not parse, or
+  text starting `` (default`` that is not written that way, fails. The body of
+  an ADR whose status is ``accepted`` in the config (on the base, with
+  ``--base``) is frozen and skipped; its header lines are checked. A missing or
+  invalid settings file fails closed;
 - **R9**: every ADR (a file in ``adr.dir`` matching ``adr.name_pattern``) has a
   ``- Scope:`` header line holding ``—`` or backticked globs, and an
   ``- Areas:`` line holding ``—`` or area names. Whether the areas are in the
@@ -43,6 +55,17 @@ Implemented so far:
   body line fails, reported with its line in the working tree (trailing blank
   lines are ignored). The changed files come from ``git diff --name-status -z
   -M`` against the base, so renames are reported as renames.
+
+**Telemetry.** Every run appends one ``harness.refcheck`` event (ADR-harness
+§3) with :func:`vig_utils.harness.emit.emit`: ``outcome`` (``error`` when the
+config or a listed rule's inputs cannot be read, else ``fail`` or ``pass``),
+``failures`` (rule id to count, on ``fail`` only), ``rules_enabled``,
+``files_checked`` and ``duration_ms``. When the config cannot be read,
+``rules_enabled`` is empty. It is stamped with
+:meth:`~vig_utils.harness.emit.Stamp.from_config` from the source the config
+came from, so with ``--base`` a change never stamps its own harness version. A
+record that cannot be stamped or written is a warning and never changes the
+exit code.
 
 The checked Markdown files are those matching ``refcheck.markdown.include`` and
 no ``exclude`` glob (:mod:`.globs`); :mod:`.markdown` says what counts as a
@@ -66,6 +89,8 @@ from __future__ import annotations
 import posixpath
 import re
 import sys
+import time
+import tomllib
 from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -74,7 +99,9 @@ from urllib.parse import unquote
 
 from vig_utils.harness import markdown
 from vig_utils.harness.check import fail
-from vig_utils.harness.config import load_config, parse_adr, split_adr
+from vig_utils.harness.config import load_config, parse_adr, read_yaml, split_adr
+from vig_utils.harness.contract import HARNESS_PATH, validate_harness
+from vig_utils.harness.emit import Stamp, emit
 from vig_utils.harness.errors import ConfigError
 from vig_utils.harness.globs import match, match_any
 from vig_utils.harness.source import GitRef, WorkTree
@@ -84,7 +111,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
-    from vig_utils.harness.config import AdrText, Config
+    from vig_utils.harness.config import AdrText, Config, Source
     from vig_utils.harness.source import Tree
     from vig_utils.harness.tracking import Tracking
 
@@ -100,6 +127,10 @@ _NEEDS_BASE = "compares against the base; run harness refcheck with --base <ref>
 _SCOPE = re.compile(r"—|`[^`]+`(?:[,\s]+`[^`]+`)*")
 _AREAS = re.compile(r"—|`?[^\s,`]+`?(?:[,\s]+`?[^\s,`]+`?)*")
 _ATX = re.compile(r"(#{1,6})\s")
+_BARE_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
+_DEFAULT = re.compile(r" \(default\b")
+_MISSING = object()
+EVENT = "harness.refcheck"
 # After the ADR reference, a note may carry one link, bare or in parentheses.
 _NOTE_LINK = r"(?:\s+\(?\[[^\]]*\]\([^)\s]+\)\)?)?"
 
@@ -485,6 +516,103 @@ def r10_frozen(ctx: Context) -> list[str]:
     return failures
 
 
+def _settings(ctx: Context) -> tuple[str, dict]:
+    """The settings file's path and parsed TOML; missing or invalid fails closed."""
+    path = ctx.refcheck["settings"]["file"]
+    text = ctx.text(path)
+    if text is None:
+        raise ConfigError([f"{path}: not found"])
+    try:
+        return path, tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError([f"{path}: invalid TOML: {error}"]) from error
+
+
+def _lookup(data: dict, key: str) -> object:
+    """The value at a dotted key path through nested tables, else ``_MISSING``."""
+    node: object = data
+    for part in key.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
+
+
+def _same(a: object, b: object) -> bool:
+    """TOML equality: the type counts too, so ``1`` is not ``true`` or ``1.0``."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(map(_same, a, b, strict=True))
+    return a == b
+
+
+def _shown_default(span: markdown.CodeSpan) -> tuple[str | None, bool]:
+    """The ``VALUE`` of `` (default `VALUE`)`` right after ``span``, and whether
+    the text there starts like a default but is not written that way."""
+    after = span.after
+    if not after or after[0][0] != "text" or not _DEFAULT.match(after[0][1]):
+        return None, False
+    kinds = [kind for kind, _ in after]
+    if (
+        kinds == ["text", "code_inline", "text"]
+        and after[0][1] == " (default "
+        and after[2][1].startswith(")")
+    ):
+        return after[1][1], False
+    return None, True
+
+
+def _settings_failure(span: markdown.CodeSpan, prefix: str, file: str, data: dict):
+    """What is wrong with one ``<prefix><key>`` span, or None."""
+    ref, key = span.content, span.content[len(prefix) :]
+    if '"' in key or "'" in key:
+        return f"{ref}: quoted keys are unsupported"
+    if not _BARE_PATH.fullmatch(key):
+        return f"{ref} is not a dotted path of bare TOML keys"
+    value = _lookup(data, key)
+    if value is _MISSING:
+        return f"{ref} resolves to no key of {file}"
+    shown, malformed = _shown_default(span)
+    if malformed:
+        return f"{ref}: write a shown default as (default `VALUE`)"
+    if shown is None:
+        return None
+    try:
+        parsed = tomllib.loads(f"v = {shown}")["v"]
+    except tomllib.TOMLDecodeError:
+        return f"{ref} default `{shown}` is not a TOML value"
+    if not _same(parsed, value):
+        return f"{ref} shows default {shown}, but {file} has {value!r}"
+    return None
+
+
+def r8_settings(ctx: Context) -> list[str]:
+    """R8: settings references resolve and their shown defaults are current.
+
+    The body of an ADR accepted in the config (on the base, with ``--base``) is
+    frozen and skipped; its header lines are still checked.
+    """
+    file, data = _settings(ctx)
+    prefix = ctx.refcheck["settings"]["ref_prefix"]
+    frozen = {adr.path for adr in ctx.config.adrs if adr.status == _ACCEPTED}
+    failures = []
+    for path in ctx.markdown_files():
+        text = ctx.text(path) or ""
+        if path in frozen:
+            adr = split_adr(text)
+            text = "\n".join(adr.lines[: adr.body]) + "\n"
+        failures += _unterminated(path, text)
+        for span in markdown.code_spans(text):
+            if span.content.startswith(prefix):
+                failure = _settings_failure(span, prefix, file, data)
+                if failure:
+                    failures.append(f"{path}:{span.line}: {failure}")
+    return failures
+
+
 RULES: dict[str, Callable[[Context], list[str]]] = {
     "R1": r1_references,
     "R2": r2_links,
@@ -492,43 +620,97 @@ RULES: dict[str, Callable[[Context], list[str]]] = {
     "R4": r4_adrs,
     "R5": r5_probe_index,
     "R6": r6_keys,
+    "R8": r8_settings,
     "R9": r9_scope_and_areas,
     "R10": r10_frozen,
 }
 
 
-def load_context(root: Path, base: str | None) -> Context:
-    """Config from ``base`` (else the working tree); content from the working tree."""
+def load_context(root: Path, ref: GitRef | None) -> Context:
+    """Config from ``ref`` (else the working tree); content from the working tree."""
     head = WorkTree(root)
-    ref = GitRef(root, base) if base else None
     config = load_config(ref or head)
     for warning in config.warnings:
-        print(f"{PROG}: warning: {warning}", file=sys.stderr)
+        _warn(warning)
     return Context(config, head, head.tree(), load_tracking(head, config), ref)
 
 
-def _run_rule(rule: str, ctx: Context) -> list[str]:
+def _warn(message: str) -> None:
+    print(f"{PROG}: warning: {message}", file=sys.stderr)
+
+
+def _run_rule(rule: str, ctx: Context) -> tuple[list[str], bool]:
+    """The rule's failures, and whether it could not read its inputs."""
     check = RULES.get(rule)
     if check is None:
-        return ["listed but not implemented yet"]
+        return ["listed but not implemented yet"], False
     try:
-        return check(ctx)
+        return check(ctx), False
     except ConfigError as error:
-        return error.errors
+        return error.errors, True
+
+
+def _record(
+    root: Path, source: Source | None, config: Config | None, attributes: dict
+) -> None:
+    """Emit the ``harness.refcheck`` event; a failure is a warning, never a verdict.
+
+    The stamp and lanes come from the same source as the config (the base, with
+    ``--base``), so a change never stamps its own telemetry.
+    """
+    try:
+        if source is None:
+            raise ConfigError(["the base cannot be read"])
+        stamp = Stamp.from_config(source)
+        harness = config.harness if config else _harness(source)
+    except ConfigError as error:
+        _warn(f"{EVENT} not recorded: {'; '.join(error.errors)}")
+        return
+    emit(root, EVENT, attributes, stamp, harness["events"]["lanes"], warn=_warn)
+
+
+def _harness(source: Source) -> dict:
+    return validate_harness(read_yaml(source, HARNESS_PATH)).settings
 
 
 def run_refcheck(root: Path, base: str | None) -> int:
-    """Run every listed rule; exit 0 when all pass, 1 on any failure or bad input."""
+    """Run every listed rule; exit 0 when all pass, 1 on any failure or bad input.
+
+    Every run records one ``harness.refcheck`` event (ADR-harness §3):
+    ``outcome`` is ``error`` when the config or a rule's inputs cannot be read,
+    else ``fail`` or ``pass``.
+    """
+    started, ref = time.monotonic(), None
+
+    def elapsed() -> int:
+        return int((time.monotonic() - started) * 1000)
+
     try:
-        ctx = load_context(root, base)
+        ref = GitRef(root, base) if base else None
+        ctx = load_context(root, ref)
     except ConfigError as error:
+        source = ref if base else WorkTree(root)
+        attributes = {"outcome": "error", "rules_enabled": [], "duration_ms": elapsed()}
+        _record(root, source, None, attributes)
         return fail(error.errors, PROG)
-    listed, failures = ctx.refcheck["rules"], []
+    listed, failures, counts, errored = ctx.refcheck["rules"], [], {}, False
     for rule in RULE_IDS:
-        found = _run_rule(rule, ctx) if rule in listed else []
+        found, broken = _run_rule(rule, ctx) if rule in listed else ([], False)
+        errored |= broken
         state = "disabled" if rule not in listed else "failed" if found else "ok"
         print(f"{rule}: {state}")
         failures += [f"{rule}: {message}" for message in found]
+        if found:
+            counts[rule] = len(found)
+    outcome = "error" if errored else "fail" if failures else "pass"
+    attributes = {
+        "outcome": outcome,
+        "failures": counts if outcome == "fail" else None,
+        "rules_enabled": [rule for rule in RULE_IDS if rule in listed],
+        "files_checked": len(ctx.markdown_files()),
+        "duration_ms": elapsed(),
+    }
+    _record(root, ref or ctx.source, ctx.config, attributes)
     if failures:
         return fail(failures, PROG)
     print(

@@ -116,17 +116,48 @@ def _covered_newlines(child: Token) -> int:
     return child.content.count("\n") if child.type == "html_inline" else 0
 
 
-def _inline(text: str) -> Iterator[tuple[int, Token]]:
-    """Every inline child token of prose, with the 1-based line it is on."""
+def _paragraphs(text: str) -> Iterator[list[tuple[int, Token]]]:
+    """The inline children of each prose block, with the 1-based line each is on."""
     for block in _tokens(text):
         if block.type != "inline" or block.map is None:
             continue
-        line = block.map[0] + 1
+        line, children = block.map[0] + 1, []
         for child in block.children or []:
             if child.type in _BREAKS:
                 line += 1
-            yield line, child
+            children.append((line, child))
             line += _covered_newlines(child)
+        yield children
+
+
+def _inline(text: str) -> Iterator[tuple[int, Token]]:
+    """Every inline child token of prose, with the 1-based line it is on."""
+    for children in _paragraphs(text):
+        yield from children
+
+
+@dataclass(frozen=True)
+class CodeSpan:
+    """An inline code span: its line, its content, and the inline siblings after it.
+
+    ``after`` holds up to three following tokens of the same block as
+    (type, content) pairs, such as ``("text", " (default ")``.
+    """
+
+    line: int
+    content: str
+    after: tuple[tuple[str, str], ...]
+
+
+def code_spans(text: str) -> list[CodeSpan]:
+    """Every inline code span in prose, in file order (never code blocks)."""
+    found = []
+    for children in _paragraphs(text):
+        for n, (line, child) in enumerate(children):
+            if child.type == "code_inline":
+                after = tuple((t.type, t.content) for _, t in children[n + 1 : n + 4])
+                found.append(CodeSpan(line, child.content, after))
+    return found
 
 
 def references(text: str) -> list[tuple[int, str]]:
