@@ -299,23 +299,27 @@ def prepare_args(root: Path, *inputs: str) -> list[str]:
     return ["prepare", "findings.dedupe", *inputs, "--root", str(root)]
 
 
-def test_an_input_file_is_sized_before_it_is_read(capsys, root, monkeypatch):
-    """Guards the stat check: a file over 4 bytes per allowed character is never read."""
+def test_an_input_file_is_read_through_one_bounded_handle(capsys, root, monkeypatch):
+    """Guards the bound: at most 4 * max_chars + 1 bytes are read, even from a huge file.
+
+    The bound binds on the bytes read from the open handle, not on an earlier
+    ``stat``, so a file that grows after it was sized still cannot be read whole.
+    """
     big = root / "big.txt"
-    big.write_text("x" * (4 * 4000 + 1))
+    big.write_text("x" * 100_000)
     read = []
-    original = judge.Path.read_text
+    original = judge.os.read
     monkeypatch.setattr(
-        judge.Path,
-        "read_text",
-        lambda self, *args, **kw: read.append(self) or original(self, *args, **kw),
+        judge.os,
+        "read",
+        lambda fd, n: read.append(len(data := original(fd, n))) or data,
     )
     code, out, err = run(
         capsys, *prepare_args(root, f"--input=finding=@{big}", "--input=candidate=y")
     )
     assert (code, out) == (2, None)
-    assert "16001 bytes" in err
-    assert big not in read
+    assert "more than 16000 bytes" in err
+    assert sum(read) == 4 * 4000 + 1
 
 
 def test_a_multibyte_file_within_max_chars_is_accepted(capsys, root):
@@ -365,11 +369,22 @@ def test_a_symlinked_state_directory_is_refused(capsys, root, tmp_path_factory):
 
 
 def test_the_call_state_is_fsynced(capsys, root, monkeypatch):
-    """Guards durability: the state file is fsynced before prepare reports its call_id."""
+    """Guards durability: the state is written whole, then fsynced, before prepare returns."""
     synced = []
     original = judge.os.fsync
+    calls = []
+    write_all = judge.emit.write_all
     monkeypatch.setattr(
-        judge.os, "fsync", lambda fd: synced.append(os.fstat(fd).st_ino) or original(fd)
+        judge.emit,
+        "write_all",
+        lambda fd, data: calls.append("write_all") or write_all(fd, data),
+    )
+    monkeypatch.setattr(
+        judge.os,
+        "fsync",
+        lambda fd: (
+            calls.append("fsync") or synced.append(os.fstat(fd).st_ino) or original(fd)
+        ),
     )
     code, request, _ = run(
         capsys, *prepare_args(root, "--input=finding=a", "--input=candidate=b")
@@ -377,6 +392,7 @@ def test_the_call_state_is_fsynced(capsys, root, monkeypatch):
     assert code == 0
     state = root / ".harness/judge" / f"{request['call_id']}.prepared.json"
     assert synced == [state.stat().st_ino]
+    assert calls == ["write_all", "fsync"]
 
 
 @pytest.mark.parametrize(
@@ -838,3 +854,10 @@ def test_a_torn_call_state_is_a_hard_error(capsys, root):
     assert (code, out) == (1, None)
     assert "not valid JSON" in err
     assert emitted(root) == []
+
+
+def test_a_repeated_input_name_is_an_error_naming_it():
+    """Guards --input: a repeated name is refused by name, never silently overwritten."""
+    with pytest.raises(judge.JudgeError) as error:
+        judge.parse_inputs(["finding=a", "candidate=b", "finding=c"])
+    assert error.value.errors == ["input 'finding' given twice"]
