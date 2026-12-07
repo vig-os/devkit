@@ -1589,6 +1589,12 @@ pin, the run logs a notice and the adoption PR body opens with a **Major version
 crossing** line. Read that release's notes and its section of this guide before
 merging.
 
+Outside the workflow, cross with an explicit
+`install.sh --version 2.0.0 --force` on an upgrade branch. Without
+`--version`, the container path scaffolds the GHCR `:latest` image, which
+follows the newest release of any major, so always pass the version when
+upgrading.
+
 **When the guard takes effect.** Scheduled runs always use your **default
 branch's** copy of `devkit-upgrade.yml`, so the guard applies from the first
 scheduled run whose default-branch workflow contains it. Under trunk that is
@@ -1597,9 +1603,11 @@ gitflow the adoption PR lands on `dev`, and `main` keeps the old copy, which
 still resolves the newest release of any major, until your own next release
 from `dev` to `main`. To stay on the current major until then, set
 `DEVKIT_AUTO_UPGRADE=false`, and remove it only once `main` carries the guarded
-workflow. As a backstop for copies without the guard, devkit plans to publish
-2.x releases without marking them "latest" for a transition period
-([#2135](https://github.com/vig-os/devkit/issues/2135)).
+workflow. As a backstop for copies without the guard, devkit publishes 2.x
+releases without the GitHub "Latest" mark, so `releases/latest` stays on the
+newest 1.x until those copies are gone
+([#2135](https://github.com/vig-os/devkit/issues/2135); the exit criterion is in
+[RELEASE_CYCLE.md](RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling)).
 
 ### Upgrade preflight guard and preview
 
