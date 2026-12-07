@@ -283,7 +283,7 @@ when it is a final release whose major is **at or below
 
    ```bash
    gh api "repos/<owner>/<repo>/contents/.github/workflows/devkit-upgrade.yml" \
-     --jq .content | base64 -d | grep -c devkit-upgrade-target.sh
+     --jq .content | base64 -d | grep -c devkit-upgrade-target.sh || true
    ```
 
 2. At least 8 weeks have passed since 1.20.0 was published, so consumers devkit

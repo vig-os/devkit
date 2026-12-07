@@ -348,6 +348,8 @@ def make_latest(version: str, ceiling: str) -> bool:
     True only for a final ``X.Y.Z`` whose major is at or below ``ceiling``;
     a pre-release is never "Latest". Raises ``ReleaseVersionError`` on a
     malformed version or ceiling, so a caller cannot publish on a guess.
+    Only the major is compared: keeping "Latest" from moving backwards is the
+    promote workflow's backwards guard (#1626), not this function's job.
     """
     if not _CEILING_RE.match(ceiling):
         raise ReleaseVersionError(
