@@ -151,3 +151,42 @@ reset-changelog:
 [group('release')]
 pull version="latest":
     podman pull "ghcr.io/vig-os/devcontainer:{{ version }}"
+
+# >>> devkit:data-release — excised from the scaffold when the data-release lane is not opted into (#1754)
+# -------------------------------------------------------------------------------
+# DATA RELEASE LANE HELPERS (#1754, docs/rfcs/ADR-data-release-lane.md)
+# -------------------------------------------------------------------------------
+
+# Bump DEVKIT_DATA_VERSION_SOURCE to the next CalVer data version.
+# Thin forward to `data-release version write $(data-release version next ...)`.
+[group('data-release')]
+data-bump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PREFIX="$(grep -E '^DEVKIT_DATA_TAG_PREFIX=' .vig-os | cut -d= -f2- | tr -d '"' || true)"
+    PREFIX="${PREFIX:-data-}"
+    NEXT="$(git tag --list "${PREFIX}*" | sed "s|^${PREFIX}||" | uv run data-release version next)"
+    uv run data-release version write "$NEXT"
+    echo "✓ $NEXT written to DEVKIT_DATA_VERSION_SOURCE. Commit the change — merging it to main is the release."
+
+# Reconcile the lane: version claimed on the default branch is published, complete and verified.
+[group('data-release')]
+data-release-status:
+    uv run data-release reconcile
+
+# Build the payload tree at <outdir>/payload/ — REPO-OWNED packager stub.
+# Replace this recipe in `justfile.project` (imported after this file, so it
+# shadows). The shipped stub fails loudly so the lane cannot package an
+# empty tree.
+[group('data-release')]
+data-pack version outdir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "::error::just data-pack is not implemented."
+    echo "This recipe is a repo-owned stub (ADR-data-release-lane §3 / #1754)."
+    echo "Implement it in your justfile.project: write the dataset tree to"
+    echo "  {{ outdir }}/payload/"
+    echo "for version {{ version }}. The devkit's \`data-release package\`"
+    echo "then produces the archive, manifest and signature in {{ outdir }}/."
+    exit 1
+# <<< devkit:data-release

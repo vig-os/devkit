@@ -55,7 +55,17 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       prerelease: ${{ steps.release.outputs.prerelease }}
+      skip: ${{ steps.release.outputs.skip }}
     steps:
+      - name: Checkout .vig-os for data-prefix guard
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: |
+            .vig-os
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: .devkit-manifest
+
       # Both triggers resolve through the Release object itself, so a
       # workflow_dispatch retry reaches exactly the state the release event did
       # — and a retry can never publish from a draft or a missing Release.
@@ -75,6 +85,35 @@ jobs:
             echo "::error::No release tag in the $EVENT_NAME payload (workflow_dispatch needs the 'tag' input)"
             exit 1
           fi
+
+          # Belt to the brace that the data lane's GITHUB_TOKEN undraft already
+          # provides (ADR-data-release-lane §4): GITHUB_TOKEN publishes do not
+          # fire release: published, but a workflow_dispatch retry on a data
+          # tag would still land here. Skip (green, notice) when the tag does
+          # not carry the code prefix (DEVKIT_TAG_PREFIX) but DOES carry the
+          # data prefix (DEVKIT_DATA_TAG_PREFIX) — the publish-release-extension
+          # seam only ever publishes code artefacts (#1754).
+          CODE_PREFIX=""
+          DATA_PREFIX=""
+          if [ -f .devkit-manifest/.vig-os ]; then
+            while IFS='=' read -r k v || [ -n "$k" ]; do
+              case "$k" in
+                DEVKIT_TAG_PREFIX) CODE_PREFIX="${v//\"/}" ;;
+                DEVKIT_DATA_TAG_PREFIX) DATA_PREFIX="${v//\"/}" ;;
+              esac
+            done < .devkit-manifest/.vig-os
+          fi
+          if [ -n "$DATA_PREFIX" ] && [ "${TAG#"$DATA_PREFIX"}" != "$TAG" ]; then
+            if [ -z "$CODE_PREFIX" ] || [ "${TAG#"$CODE_PREFIX"}" = "$TAG" ]; then
+              echo "::notice::Tag $TAG carries DEVKIT_DATA_TAG_PREFIX ($DATA_PREFIX); publish-release-extension skipped (#1754)."
+              {
+                echo "skip=true"
+                echo "tag=$TAG"
+                echo "prerelease=false"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           # `--` ends gh's flags: a dispatch input like `--repo=x/y` stays a tag name.
           if ! RELEASE_JSON=$(gh release view --json tagName,isDraft,isPrerelease -- "$TAG"); then
             echo "::error::No GitHub Release found for tag $TAG"
@@ -93,6 +132,7 @@ jobs:
   publish:
     name: Publish Extension Hook (Default No-op)
     needs: resolve
+    if: ${{ needs.resolve.outputs.skip != 'true' }}
     runs-on: ${{ (github.event.pull_request && (github.event.pull_request.head.repo.fork || github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-26.04') || vars.CI_RUNNER_SMALL || 'ubuntu-26.04' }}
     # Gate the irreversible step behind an environment with a required
     # reviewer (one per registry, e.g. `crates-io`, `pypi`):

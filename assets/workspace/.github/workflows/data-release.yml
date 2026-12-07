@@ -1,0 +1,460 @@
+# Managed by vigOS devkit — regenerated on upgrade; local edits are lost.
+# Customize in justfile.project. Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# Data Release Lane (#1754)
+#
+# Opt-in second release train for dataset artefacts, scaffolded when
+# DEVKIT_DATA_RELEASE=true. It runs beside the code train — its own tag
+# namespace (DEVKIT_DATA_TAG_PREFIX), its own concurrency group, no changelog
+# freeze, no release branch, no release PR. Merging a change to
+# DEVKIT_DATA_VERSION_SOURCE on main IS the release; the PR review is the
+# human gate. See docs/rfcs/ADR-data-release-lane.md.
+#
+# Jobs, in order:
+#   1. preflight — version source readable, pubkey committed, secrets present
+#   2. resolve   — reads claimed version; green-with-no-outputs when there is
+#                  nothing to do (tag+release); refuses tag-missing+release
+#   3. verify    — uses: ./.github/workflows/ci.yml (no bytes published that CI
+#                  has not passed)
+#   4. package   — just data-pack <v> <out>, data-release package, data-release
+#                  sign (key in RUNNER_TEMP under umask 077 with shred trap),
+#                  then data-release verify --offline
+#   5. publish   — push tag with Release App token; create draft, upload,
+#                  attest; undraft with GITHUB_TOKEN + --latest=false
+#                  (GITHUB_TOKEN fires no release: published workflows, so
+#                  code publish lanes never run on a data tag)
+#   6. landed    — data-release verify <tag>, unauthenticated where public
+#
+# There is no `paths:` filter: paths only evaluates 300 changed files; the
+# resolve job compares versions and exits green when nothing changed.
+
+name: Data Release
+
+on:  # yamllint disable-line rule:truthy
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: data-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  resolve-toolchain:
+    name: Resolve toolchain
+    runs-on: ${{ (github.event.pull_request && (github.event.pull_request.head.repo.fork || github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-26.04') || vars.CI_RUNNER_SMALL || vars.DEVKIT_CI_RESOLVE_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 2
+    outputs:
+      mode: ${{ steps.resolve.outputs.mode }}
+      image: ${{ steps.resolve.outputs.image }}
+      image-tag: ${{ steps.resolve.outputs.image-tag }}
+      runners: ${{ steps.resolve.outputs.runners }}
+      runner-sources: ${{ steps.resolve.outputs.runner-sources }}
+      runner-json: ${{ steps.resolve.outputs.runner-json }}
+      data-tag-prefix: ${{ steps.resolve.outputs.data-tag-prefix }}
+      data-version-source: ${{ steps.resolve.outputs.data-version-source }}
+      data-pubkey: ${{ steps.resolve.outputs.data-pubkey }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: |
+            .vig-os
+            .github/actions/resolve-toolchain
+          sparse-checkout-cone-mode: false
+          path: .devkit-resolve
+
+      - name: Resolve toolchain
+        id: resolve
+        uses: ./.devkit-resolve/.github/actions/resolve-toolchain
+        with:
+          runner-small: ${{ vars.CI_RUNNER_SMALL }}
+          runner-large: ${{ vars.CI_RUNNER_LARGE }}
+          runner-xlarge: ${{ vars.CI_RUNNER_XLARGE }}
+          legacy-resolve-runner: ${{ vars.DEVKIT_CI_RESOLVE_RUNNER }}
+          working-directory: .devkit-resolve
+          registry-token: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+          registry-username: ${{ github.actor }}
+
+  preflight:
+    name: Preflight
+    needs: [resolve-toolchain]
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      - name: Preflight — version source, pubkey, secret presence
+        env:
+          DEVKIT_DATA_VERSION_SOURCE: ${{ needs.resolve-toolchain.outputs.data-version-source }}
+          DEVKIT_DATA_PUBKEY: ${{ needs.resolve-toolchain.outputs.data-pubkey }}
+          # Presence-only (no value exposure, #1279): base64-wrap the length so
+          # the gate can tell empty from set without printing the secret.
+          MINISIGN_PRIVATE_KEY_SET: ${{ secrets.MINISIGN_PRIVATE_KEY != '' }}
+          MINISIGN_PASSWORD_SET: ${{ secrets.MINISIGN_PASSWORD != '' }}
+          RELEASE_APP_CLIENT_ID_SET: ${{ secrets.RELEASE_APP_CLIENT_ID != '' }}
+          RELEASE_APP_PRIVATE_KEY_SET: ${{ secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          data-release preflight
+
+  resolve:
+    name: Resolve data version state
+    needs: [resolve-toolchain, preflight]
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      action: ${{ steps.state.outputs.action }}
+      version: ${{ steps.state.outputs.version }}
+      tag: ${{ steps.state.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      - name: Read claimed version
+        id: ver
+        env:
+          DEVKIT_DATA_VERSION_SOURCE: ${{ needs.resolve-toolchain.outputs.data-version-source }}
+        run: |
+          set -euo pipefail
+          VERSION=$(data-release version get)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Compute (tag x release) state
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG_PREFIX: ${{ needs.resolve-toolchain.outputs.data-tag-prefix }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG_PREFIX}${VERSION}"
+
+          # Tag existence: a direct refs/tags lookup is boolean-cheap.
+          TAG_EXISTS=false
+          if gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" --silent 2>/dev/null; then
+            TAG_EXISTS=true
+          fi
+
+          # Release existence: HTTP 404 specifically. A command failure for
+          # any other reason (403, 5xx, network) must NOT be classified as
+          # "no release" — that would resume publishing over a release that
+          # already exists (ADR §4 resolve table).
+          RELEASE_HTTP=$(gh api -i "repos/${GH_REPO}/releases/tags/${TAG}" 2>/dev/null \
+            | head -n1 | awk '{print $2}' || true)
+          case "$RELEASE_HTTP" in
+            200) RELEASE_EXISTS=true ;;
+            404) RELEASE_EXISTS=false ;;
+            *)
+              echo "::error::unexpected HTTP $RELEASE_HTTP from releases/tags/$TAG"
+              exit 1
+              ;;
+          esac
+
+          # (yes, yes) no-op; (no, yes) refuse; (yes, no) resume; (no, no) release.
+          if [ "$TAG_EXISTS" = true ] && [ "$RELEASE_EXISTS" = true ]; then
+            ACTION=noop
+          elif [ "$TAG_EXISTS" = false ] && [ "$RELEASE_EXISTS" = true ]; then
+            echo "::error::release present without a tag for $TAG — refusing"
+            exit 1
+          elif [ "$TAG_EXISTS" = true ] && [ "$RELEASE_EXISTS" = false ]; then
+            ACTION=resume
+            data-release version check --tag "$TAG"
+          else
+            ACTION=release
+            data-release version check --tag "$TAG"
+          fi
+          {
+            echo "action=$ACTION"
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: Verify (CI)
+    needs: [resolve]
+    if: ${{ needs.resolve.outputs.action != 'noop' }}
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      packages: read
+    secrets: inherit
+
+  package:
+    name: Package and sign
+    needs: [resolve-toolchain, resolve, verify]
+    if: ${{ needs.resolve.outputs.action != 'noop' }}
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      outdir: ${{ steps.pack.outputs.outdir }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      # minisign is called as a binary (ADR §5): vig-utils adds no crypto dep.
+      # Installed via Nix for direnv/both/devcontainer (the image ships nix) and
+      # apt for bare — both routes are consumer-visible and SHA-free.
+      - name: Install minisign
+        env:
+          MODE: ${{ needs.resolve-toolchain.outputs.mode }}
+        run: |
+          set -euo pipefail
+          if command -v minisign >/dev/null 2>&1; then
+            echo "minisign already present: $(minisign -v 2>&1 | head -n1)"
+            exit 0
+          fi
+          if command -v nix >/dev/null 2>&1; then
+            nix profile install nixpkgs#minisign
+          else
+            sudo apt-get update
+            sudo apt-get install -y minisign
+          fi
+
+      # Signing key material in RUNNER_TEMP under umask 077 with a shred trap
+      # (ADR §3). The key is written with `printf` from an env var (no echo of
+      # the value anywhere) and the file lives only for the pack step.
+      - name: Pack, sign, and verify offline
+        id: pack
+        env:
+          DEVKIT_DATA_VERSION_SOURCE: ${{ needs.resolve-toolchain.outputs.data-version-source }}
+          DEVKIT_DATA_PUBKEY: ${{ needs.resolve-toolchain.outputs.data-pubkey }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          REPO: ${{ github.repository }}
+          MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/minisign.key"
+          OUTDIR="$RUNNER_TEMP/data-release-out"
+          mkdir -p "$OUTDIR"
+          # Shred on exit no matter how the step ends (success, failure, cancel).
+          trap 'shred -u "$KEY_FILE" 2>/dev/null || rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$MINISIGN_PRIVATE_KEY" > "$KEY_FILE"
+
+          just data-pack "$VERSION" "$OUTDIR"
+          data-release package "$OUTDIR" --version "$VERSION" --tag "$TAG" --repo "$REPO"
+          MINISIGN_PASSWORD_PASSED=1 \
+            data-release sign "$OUTDIR" --key "$KEY_FILE"
+          data-release verify "$OUTDIR" --offline
+
+          echo "outdir=$OUTDIR" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artefacts for publish
+        uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
+        with:
+          name: data-release-${{ needs.resolve.outputs.tag }}
+          path: ${{ steps.pack.outputs.outdir }}/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish data release
+    needs: [resolve-toolchain, resolve, package]
+    if: ${{ needs.resolve.outputs.action != 'noop' }}
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      release_url: ${{ steps.undraft.outputs.release_url }}
+    steps:
+      - name: Generate release app token
+        id: release_app_token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ steps.release_app_token.outputs.token }}
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      - name: Download packaged artefacts
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16  # v4.1.8
+        with:
+          name: data-release-${{ needs.resolve.outputs.tag }}
+          path: ${{ runner.temp }}/data-release-out
+
+      # Tag push with the Release App token — the tag-ruleset bypass actor
+      # (docs/RELEASE_CYCLE.md). A lightweight ref, so no tagger identity to
+      # sign (same reasoning as release-publish.yml #1378).
+      - name: Push data tag
+        env:
+          GH_TOKEN: ${{ steps.release_app_token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" --silent 2>/dev/null; then
+            echo "Tag ${TAG} already exists (resume path); skipping push."
+            exit 0
+          fi
+          gh api -X POST "repos/${GH_REPO}/git/refs" \
+            -f "ref=refs/tags/${TAG}" \
+            -f "sha=${SHA}"
+
+      - name: Create draft release and upload assets
+        id: draft
+        env:
+          GH_TOKEN: ${{ steps.release_app_token.outputs.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          OUTDIR: ${{ runner.temp }}/data-release-out
+        run: |
+          set -euo pipefail
+          # Adopt a pre-existing draft (resume path) instead of minting a second.
+          EXISTING=$(gh release list --limit 200 --json tagName,isDraft \
+            --jq ".[] | select(.tagName == \"$TAG\" and .isDraft) | .tagName" || true)
+          if [ -z "$EXISTING" ]; then
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes "Data release $VERSION. Verify with \`data-release verify $TAG\`." \
+              --target "$GITHUB_SHA" \
+              --draft
+          fi
+          gh release upload "$TAG" "$OUTDIR"/* --clobber
+
+      # Attestation is a SEPARATE provenance claim (ADR §3). The payload
+      # already carries a signed manifest; attest-build-provenance adds a
+      # sigstore attestation keyed on the archive bytes.
+      - name: Attest archive provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/data-release-out/*.tar.zst
+
+      # Undraft with GITHUB_TOKEN + --latest=false (ADR §4):
+      # - GITHUB_TOKEN fires NO `release: published` workflows, so the code
+      #   train's publish-release-extension.yml never runs on a data tag.
+      # - --latest=false keeps /releases/latest pointing at the code train's
+      #   most recent published release.
+      - name: Undraft release (GITHUB_TOKEN)
+        id: undraft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false --latest=false
+          echo "release_url=${GITHUB_SERVER_URL}/${GH_REPO}/releases/tag/${TAG}" >> "$GITHUB_OUTPUT"
+
+  landed:
+    name: Landed probe
+    needs: [resolve-toolchain, resolve, publish]
+    if: ${{ needs.resolve.outputs.action != 'noop' }}
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      - name: Verify published release (unauthenticated where public)
+        env:
+          DEVKIT_DATA_PUBKEY: ${{ needs.resolve-toolchain.outputs.data-pubkey }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          data-release verify "$TAG"

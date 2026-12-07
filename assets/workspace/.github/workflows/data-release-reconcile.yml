@@ -1,0 +1,172 @@
+# Managed by vigOS devkit — regenerated on upgrade; local edits are lost.
+# Customize in justfile.project. Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# Data Release Reconcile (#1754)
+#
+# Weekly invariant check for the data lane. Runs `data-release reconcile
+# --report` (ADR §5): the version claimed on the default branch is published,
+# complete and verified. Files/updates/closes a tracking issue labelled
+# `data-release-reconcile` under `if: always()`, then goes red when the
+# invariant failed. Uses GITHUB_TOKEN; the `issues: write` scope is the only
+# privilege above read it needs.
+#
+# Schedule: weekly at Sunday 03:17 UTC (minute-17 avoids the hosted-runner
+# top-of-hour queue). Also dispatchable.
+
+name: Data Release Reconcile
+
+on:  # yamllint disable-line rule:truthy
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: data-release-reconcile
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  resolve-toolchain:
+    name: Resolve toolchain
+    runs-on: ${{ (github.event.pull_request && (github.event.pull_request.head.repo.fork || github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-26.04') || vars.CI_RUNNER_SMALL || vars.DEVKIT_CI_RESOLVE_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 2
+    outputs:
+      mode: ${{ steps.resolve.outputs.mode }}
+      image: ${{ steps.resolve.outputs.image }}
+      image-tag: ${{ steps.resolve.outputs.image-tag }}
+      runners: ${{ steps.resolve.outputs.runners }}
+      runner-sources: ${{ steps.resolve.outputs.runner-sources }}
+      runner-json: ${{ steps.resolve.outputs.runner-json }}
+      data-tag-prefix: ${{ steps.resolve.outputs.data-tag-prefix }}
+      data-version-source: ${{ steps.resolve.outputs.data-version-source }}
+      data-pubkey: ${{ steps.resolve.outputs.data-pubkey }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: |
+            .vig-os
+            .github/actions/resolve-toolchain
+          sparse-checkout-cone-mode: false
+          path: .devkit-resolve
+
+      - name: Resolve toolchain
+        id: resolve
+        uses: ./.devkit-resolve/.github/actions/resolve-toolchain
+        with:
+          runner-small: ${{ vars.CI_RUNNER_SMALL }}
+          runner-large: ${{ vars.CI_RUNNER_LARGE }}
+          runner-xlarge: ${{ vars.CI_RUNNER_XLARGE }}
+          legacy-resolve-runner: ${{ vars.DEVKIT_CI_RESOLVE_RUNNER }}
+          working-directory: .devkit-resolve
+          registry-token: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+          registry-username: ${{ github.actor }}
+
+  reconcile:
+    name: Reconcile data lane
+    needs: [resolve-toolchain]
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      report_path: ${{ steps.reconcile.outputs.report_path }}
+      status: ${{ steps.reconcile.outputs.status }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      - name: Run reconcile --report
+        id: reconcile
+        continue-on-error: true
+        env:
+          DEVKIT_DATA_VERSION_SOURCE: ${{ needs.resolve-toolchain.outputs.data-version-source }}
+          DEVKIT_DATA_PUBKEY: ${{ needs.resolve-toolchain.outputs.data-pubkey }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          REPORT="$RUNNER_TEMP/reconcile.md"
+          echo "report_path=$REPORT" >> "$GITHUB_OUTPUT"
+          if data-release reconcile --report "$REPORT"; then
+            echo "status=ok" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      # if: always() per the ADR — the tracking issue must open/update even
+      # when reconcile exited non-zero; the job itself goes red at the final
+      # step. Deduped by label (data-release-reconcile), one issue at a time.
+      - name: File or update tracking issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STATUS: ${{ steps.reconcile.outputs.status }}
+          REPORT: ${{ steps.reconcile.outputs.report_path }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          LABEL="data-release-reconcile"
+          # Ensure the label exists (idempotent).
+          gh label create "$LABEL" --description "Data release reconcile tracker (#1754)" --color BFD4F2 2>/dev/null || true
+
+          EXISTING=$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number' || true)
+
+          if [ "$STATUS" = "ok" ]; then
+            if [ -n "$EXISTING" ]; then
+              gh issue comment "$EXISTING" --body "Reconcile now passes ($RUN_URL). Closing."
+              gh issue close "$EXISTING" --reason completed
+            fi
+            echo "Reconcile ok; no tracker needed."
+            exit 0
+          fi
+
+          BODY_FILE="$RUNNER_TEMP/issue-body.md"
+          {
+            echo "Data-release reconcile FAILED on $(date -u +%Y-%m-%dT%H:%M:%SZ)."
+            echo
+            echo "Run: $RUN_URL"
+            echo
+            echo "Report:"
+            echo
+            echo '```'
+            if [ -f "$REPORT" ]; then cat "$REPORT"; else echo '(no report emitted)'; fi
+            echo '```'
+          } > "$BODY_FILE"
+
+          if [ -n "$EXISTING" ]; then
+            gh issue edit "$EXISTING" --body-file "$BODY_FILE"
+            gh issue comment "$EXISTING" --body "Reconcile still failing — updated at $RUN_URL."
+          else
+            gh issue create \
+              --title "data-release reconcile is failing" \
+              --label "$LABEL" \
+              --body-file "$BODY_FILE"
+          fi
+
+      - name: Fail job when reconcile failed
+        if: ${{ steps.reconcile.outputs.status != 'ok' }}
+        run: |
+          echo "::error::data-release reconcile failed — see the tracking issue."
+          exit 1

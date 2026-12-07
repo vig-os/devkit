@@ -310,3 +310,34 @@ DEVKIT_LANGUAGES=
 # Required release PR approvals when rulesets return HTTP 403 (plan limit).
 # Empty defaults to 1; solo consumers may set 0. Real rulesets take precedence.
 DEVKIT_RELEASE_REQUIRED_APPROVALS=
+
+# Data release lane (#1754, docs/rfcs/ADR-data-release-lane.md): true | false.
+# Empty (default) => `false`: no change for devkit or existing consumers. `true`
+# scaffolds the opt-in data release lane — a SECOND release train for dataset
+# artefacts that runs beside the code train on its own CalVer tag namespace
+# (DEVKIT_DATA_TAG_PREFIX), its own concurrency group, no changelog freeze and
+# no release PR. Merging a change to DEVKIT_DATA_VERSION_SOURCE on main IS the
+# release; the PR review is the human gate. Realized at scaffold time (the
+# three data-release workflows and the devkit:data-release recipe block ship
+# only when this is `true`); the lane is its OWN scaffold feature group, so
+# `release` in DEVKIT_FEATURES_DISABLED does not strip it from a data-only
+# repo.
+DEVKIT_DATA_RELEASE=
+
+# Data tag namespace, used only when DEVKIT_DATA_RELEASE=true. Empty (default)
+# => `data-`, e.g. `data-2026.12.0`. Must be non-empty and must NOT equal
+# DEVKIT_TAG_PREFIX (validated at scaffold time; a prefix the code train also
+# publishes would reuse the code tag's single approval).
+DEVKIT_DATA_TAG_PREFIX=
+
+# Data version source: `<repo-relative path>#<RFC 6901 JSON pointer>`, e.g.
+# `data/catalog.json#/data_version`. Required when DEVKIT_DATA_RELEASE=true;
+# the file shape stays consumer-owned. `data-release version get|write` reads
+# and rewrites exactly the pointed-at scalar.
+DEVKIT_DATA_VERSION_SOURCE=
+
+# Committed minisign public key used to verify data releases. Empty (default)
+# => `docs/security/data-signing-key.pub`. The key is COMMITTED — `data-release
+# verify` fails before upload when the archive's signature does not verify
+# against this key.
+DEVKIT_DATA_PUBKEY=
