@@ -280,7 +280,7 @@ def test_package_rejects_oversized_archive(
     _sample_payload(tmp_path)
     # Push the ceiling under the real archive size so the gate fires on a
     # tiny fixture; the real production ceiling stays at 2 GiB.
-    monkeypatch.setattr(dr, "ARCHIVE_SIZE_CEILING", 4)
+    monkeypatch.setattr(dr.package, "ARCHIVE_SIZE_CEILING", 4)
     with pytest.raises(dr.DataReleaseError, match="sharding"):
         dr.build_package(
             tmp_path, version="2026.12.0", tag="data-2026.12.0", repo="o/r"
@@ -447,7 +447,7 @@ def test_cli_sign_skips_when_binary_missing(
 ) -> None:
     _sample_payload(tmp_path)
     dr.build_package(tmp_path, version="2026.12.0", tag="data-2026.12.0", repo="o/r")
-    monkeypatch.setattr(dr, "_which_minisign", lambda: None)
+    monkeypatch.setattr(dr.minisign, "_which_minisign", lambda: None)
     code, _, stderr = _invoke(
         [
             "sign",

@@ -127,7 +127,7 @@ def _install_gh_mock(
             args=argv, returncode=0, stdout=body, stderr=""
         )
 
-    monkeypatch.setattr(dr, "_run_gh_api", fake_run)
+    monkeypatch.setattr(dr.github, "_run_gh_api", fake_run)
     return calls
 
 
@@ -141,7 +141,7 @@ def _install_download_mock(monkeypatch: pytest.MonkeyPatch, source_dir: Path) ->
             raise dr.DataReleaseError(f"Download failed for {url}: HTTP 404 Not Found")
         target.write_bytes(source.read_bytes())
 
-    monkeypatch.setattr(dr, "_download", fake_download)
+    monkeypatch.setattr(dr.github, "_download", fake_download)
 
 
 def _invoke(argv: list[str]) -> tuple[int, str, str]:
@@ -427,7 +427,7 @@ def test_preflight_checks_workflow_state(
             stderr="",
         )
 
-    monkeypatch.setattr(dr, "_run_gh_api", fake_gh)
+    monkeypatch.setattr(dr.github, "_run_gh_api", fake_gh)
     code, stdout, _ = _invoke(["preflight", "--repo", "vig-os/sample"])
     assert code == 0
     pairs = dict(
