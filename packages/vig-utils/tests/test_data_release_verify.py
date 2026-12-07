@@ -155,30 +155,22 @@ def test_verify_detects_flipped_manifest_byte(
 def test_verify_detects_replay_with_old_tag(
     tmp_path: Path, minisign_keypair: dict[str, str]
 ) -> None:
-    """A valid signature over a different tag must not pass as this tag."""
-    # Build one release, swap only the trusted comment's tag claim by
-    # re-signing an older version's manifest and pointing verify at the
-    # requested newer tag.
+    """A valid signature over an older release must not pass as a newer tag.
+
+    Exercises the ``expected_tag`` check directly through
+    :func:`verify_release`: the trusted comment names the manifest's own
+    (older) tag, but the caller wants a newer tag -- the replay case
+    fails here instead of silently accepting the bundle.
+    """
     _build_sample(tmp_path, minisign_keypair)
-    # Verify asking for a NEWER tag than the manifest claims.
-    code, _, stderr = _invoke(
-        [
-            "verify",
-            "data-2026.12.5",
-            "--pubkey",
-            minisign_keypair["public"],
-            "--offline",
-            "--extracted",
-            str(tmp_path / "payload"),
-            "--repo",
-            "vig-os/sample",
-        ]
-    )
-    # The signature is good, but the requested tag doesn't match the
-    # manifest/comment -- this is the replay-of-older-release case.
-    # We expect exit 1.
-    assert code == 1
-    assert "tag" in stderr.lower()
+    with pytest.raises(dr.DataReleaseError, match="tag"):
+        dr.verify_release(
+            manifest_path=tmp_path / "MANIFEST.json",
+            sig_path=tmp_path / "MANIFEST.json.minisig",
+            archive_dir=tmp_path,
+            pubkey=minisign_keypair["public"],
+            expected_tag="data-2027.1.0",
+        )
 
 
 def test_verify_detects_trusted_comment_tampering(

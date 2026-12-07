@@ -53,6 +53,8 @@ import stat as stat_mod
 import subprocess
 import sys
 import tarfile
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -966,6 +968,400 @@ def sign_manifest(
 
 
 # ────────────────────────────────────────────────────────────────────────────
+# Verify: the one reader for packaging, landing, reconcile and consumers
+# ────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    """The outcome of :func:`verify_release`.
+
+    ``status`` is one of ``ok`` (exit 0), ``tampered`` (exit 1) or
+    ``incomplete`` (exit 3, only possible under ``--partial``).
+    """
+
+    status: str
+    tag: str
+    version: str
+    manifest_sha256: str
+    files_verified: tuple[str, ...]
+    missing: tuple[str, ...] = ()
+    tampered: tuple[str, ...] = ()
+    reason: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+
+_TAG_RE = re.compile(r"\Adata-\d{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)\Z")
+
+
+def _parse_trusted_comment(sig_text: str) -> dict[str, str]:
+    """Extract ``key=value`` pairs from the signature's trusted-comment line.
+
+    minisign writes ``trusted comment: repo=… tag=… version=… manifest_sha256=…``
+    as the third non-blank line. We do not enforce the full set here --
+    :func:`verify_release` does -- just parse everything after ``:``.
+    """
+    for line in sig_text.splitlines():
+        prefix = "trusted comment: "
+        if line.startswith(prefix):
+            body = line[len(prefix) :]
+            out: dict[str, str] = {}
+            for pair in body.split():
+                if "=" in pair:
+                    k, v = pair.split("=", 1)
+                    out[k] = v
+            return out
+    raise DataReleaseError("Signature file has no 'trusted comment:' line")
+
+
+def _verify_signature(manifest_path: Path, sig_path: Path, pubkey: Path) -> None:
+    """Run ``minisign -V`` and raise on failure."""
+    binary = _which_minisign()
+    if binary is None:
+        raise ConfigError(
+            "minisign binary not found on PATH; install it to verify "
+            "signatures (nix: `nix shell nixpkgs#minisign -c data-release verify …`)"
+        )
+    if not sig_path.is_file():
+        raise DataReleaseError(f"Signature file not found: {sig_path}")
+    if not pubkey.is_file():
+        raise ConfigError(f"Public key file not found: {pubkey}")
+    result = _run_minisign(
+        [
+            binary,
+            "-V",
+            "-m",
+            str(manifest_path),
+            "-x",
+            str(sig_path),
+            "-p",
+            str(pubkey),
+            "-q",
+        ]
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise DataReleaseError(
+            f"minisign signature does not verify against {pubkey}: {detail}"
+        )
+
+
+def _load_manifest(path: Path) -> tuple[dict[str, object], bytes]:
+    """Load ``MANIFEST.json`` and return ``(parsed, raw_bytes)``."""
+    if not path.is_file():
+        raise DataReleaseError(f"Manifest file not found: {path}")
+    raw = path.read_bytes()
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except json.JSONDecodeError as error:
+        raise DataReleaseError(f"{path}: not valid JSON ({error.msg})") from error
+    if not isinstance(parsed, dict):
+        raise DataReleaseError(f"{path}: top-level value must be an object")
+    return parsed, raw
+
+
+def _check_identity(
+    manifest: dict[str, object],
+    manifest_sha: str,
+    trusted: dict[str, str],
+    expected_tag: str | None,
+) -> None:
+    """Enforce manifest ↔ trusted comment ↔ requested-tag identity."""
+    required = ("repo", "tag", "version", "manifest_sha256")
+    for key in required:
+        if key not in trusted:
+            raise DataReleaseError(f"Trusted comment is missing {key!r}: {trusted}")
+    if trusted["manifest_sha256"] != manifest_sha:
+        raise DataReleaseError(
+            "Trusted-comment manifest_sha256 does not match the actual "
+            f"manifest bytes ({trusted['manifest_sha256']} vs {manifest_sha})"
+        )
+    for key in ("repo", "tag", "version"):
+        mval = manifest.get(key)
+        if mval != trusted[key]:
+            raise DataReleaseError(
+                f"Manifest {key}={mval!r} disagrees with trusted "
+                f"comment {key}={trusted[key]!r}"
+            )
+    if expected_tag is not None and trusted["tag"] != expected_tag:
+        raise DataReleaseError(
+            f"Tag mismatch: trusted comment says tag={trusted['tag']!r} "
+            f"but caller requested {expected_tag!r} (looks like a replay of "
+            "an older release)"
+        )
+
+
+def _check_archives(manifest: dict[str, object], archive_dir: Path) -> None:
+    """Hash each archive and compare to the manifest's declared digests + size."""
+    archives = manifest.get("archives")
+    if not isinstance(archives, list) or not archives:
+        raise DataReleaseError("Manifest 'archives' list is missing or empty")
+    for entry in archives:
+        if not isinstance(entry, dict):
+            raise DataReleaseError(f"Manifest archive entry is not a dict: {entry!r}")
+        name = entry.get("name")
+        want_sha = entry.get("sha256")
+        want_size = entry.get("size")
+        if not isinstance(name, str):
+            raise DataReleaseError("Archive entry missing string 'name'")
+        archive_path = archive_dir / name
+        if not archive_path.is_file():
+            raise DataReleaseError(f"Archive asset not found: {archive_path}")
+        got_sha, got_size = _sha256_file(archive_path)
+        if got_sha != want_sha:
+            raise DataReleaseError(
+                f"Archive sha256 mismatch for {name}: expected {want_sha}, "
+                f"got {got_sha}"
+            )
+        if got_size != want_size:
+            raise DataReleaseError(
+                f"Archive size mismatch for {name}: expected {want_size}, "
+                f"got {got_size}"
+            )
+
+
+def _check_archive_members(
+    manifest: dict[str, object], archive_dir: Path
+) -> tuple[str, ...]:
+    """Check every member inside every archive: equal to manifest + right sha256."""
+    files = manifest.get("files")
+    if not isinstance(files, dict):
+        raise DataReleaseError("Manifest 'files' map is missing")
+    archives = manifest["archives"]
+    expected = set(files)
+    seen: set[str] = set()
+    tampered: list[str] = []
+    for entry in archives:  # type: ignore[union-attr]
+        archive_path = archive_dir / entry["name"]  # type: ignore[index]
+        with (
+            compression.zstd.open(archive_path, "rb") as zfh,
+            tarfile.open(fileobj=zfh, mode="r|") as tar,
+        ):
+            for member in tar:
+                if member.isdir():
+                    continue
+                if not member.isreg():
+                    raise DataReleaseError(
+                        f"Archive member {member.name!r} is not a regular file"
+                    )
+                seen.add(member.name)
+                want = files.get(member.name)
+                if not isinstance(want, dict):
+                    raise DataReleaseError(
+                        f"Archive member {member.name!r} not declared in manifest"
+                    )
+                reader = tar.extractfile(member)
+                if reader is None:
+                    raise DataReleaseError(
+                        f"Cannot read member {member.name!r} from archive"
+                    )
+                hasher = hashlib.sha256()
+                size = 0
+                while chunk := reader.read(1024 * 1024):
+                    hasher.update(chunk)
+                    size += len(chunk)
+                if hasher.hexdigest() != want["sha256"] or size != want["size"]:
+                    tampered.append(member.name)
+    missing = expected - seen
+    if tampered:
+        raise DataReleaseError(
+            f"Archive members tampered: {', '.join(sorted(tampered))}"
+        )
+    if missing or (seen - expected):
+        raise DataReleaseError(_format_set_diff(seen, expected))
+    return tuple(sorted(expected))
+
+
+def _check_extracted_tree(
+    manifest: dict[str, object], extracted: Path, *, partial: bool
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """Hash each file in ``extracted`` and compare to the manifest.
+
+    Returns ``(verified, missing, tampered)``. With ``partial=False``, a
+    non-empty ``missing`` must raise. ``tampered`` always raises.
+    """
+    files = manifest.get("files")
+    if not isinstance(files, dict):
+        raise DataReleaseError("Manifest 'files' map is missing")
+    verified: list[str] = []
+    missing: list[str] = []
+    tampered: list[str] = []
+    for relpath, entry in sorted(files.items()):
+        target = extracted / relpath
+        if not target.is_file():
+            missing.append(relpath)
+            continue
+        got_sha, got_size = _sha256_file(target)
+        if got_sha != entry["sha256"] or got_size != entry["size"]:  # type: ignore[index]
+            tampered.append(relpath)
+        else:
+            verified.append(relpath)
+    if tampered:
+        raise DataReleaseError(
+            f"Extracted files tampered: {', '.join(sorted(tampered))}"
+        )
+    if missing and not partial:
+        raise DataReleaseError(
+            f"Extracted tree missing files: {', '.join(sorted(missing))}"
+        )
+    if missing and partial:
+        raise IncompleteError(
+            f"Extracted tree missing files (--partial): {', '.join(sorted(missing))}"
+        )
+    return tuple(verified), tuple(missing), tuple(tampered)
+
+
+def verify_release(
+    *,
+    manifest_path: Path,
+    sig_path: Path,
+    archive_dir: Path,
+    pubkey: str | Path,
+    expected_tag: str | None = None,
+    extracted: Path | None = None,
+    partial: bool = False,
+) -> VerifyResult:
+    """Verify a built release against its signature and manifest.
+
+    Order (strict):
+
+    1. minisign signature against ``pubkey``.
+    2. Trusted-comment identity: ``manifest_sha256`` matches, and the
+       ``repo``/``tag``/``version`` fields equal the manifest's; if
+       ``expected_tag`` is given, the trusted comment's ``tag`` equals it
+       (replay of older release fails here).
+    3. Each archive's sha256 and size equal the manifest.
+    4. Members: with ``extracted=None`` the archive is walked; with a
+       directory, that tree is hashed instead. ``partial`` only affects
+       the extracted-tree case.
+    """
+    pubkey_path = Path(pubkey)
+    _verify_signature(manifest_path, sig_path, pubkey_path)
+    manifest, raw = _load_manifest(manifest_path)
+    manifest_sha = _sha256_bytes(raw)
+    trusted = _parse_trusted_comment(sig_path.read_text("utf-8"))
+    _check_identity(manifest, manifest_sha, trusted, expected_tag)
+    _check_archives(manifest, archive_dir)
+    missing: tuple[str, ...] = ()
+    if extracted is None:
+        verified = _check_archive_members(manifest, archive_dir)
+    else:
+        verified, missing, _ = _check_extracted_tree(
+            manifest, extracted, partial=partial
+        )
+    return VerifyResult(
+        status="ok" if not missing else "incomplete",
+        tag=str(manifest["tag"]),
+        version=str(manifest["version"]),
+        manifest_sha256=manifest_sha,
+        files_verified=verified,
+        missing=missing,
+    )
+
+
+# ── verify: tag → download helper ───────────────────────────────────────────
+
+
+def _github_asset_url(repo: str, tag: str, name: str) -> str:
+    return f"https://github.com/{repo}/releases/download/{tag}/{name}"
+
+
+def _download(url: str, target: Path, *, chunk: int = 1024 * 1024) -> None:
+    """Fetch ``url`` to ``target`` streaming in 1 MiB chunks (unauthenticated).
+
+    ADR §6: consumers verify a published release over the public
+    ``https://github.com/.../releases/download/...`` URL. The scheme is
+    pinned by :func:`_github_asset_url`.
+    """
+    if not url.startswith("https://"):  # defence-in-depth against injected URLs
+        raise ConfigError(f"Refusing to fetch non-https URL: {url!r}")
+    try:
+        with (
+            urllib.request.urlopen(url) as response,  # noqa: S310 - https pinned above # nosec B310
+            target.open("wb") as fh,
+        ):
+            while True:
+                buf = response.read(chunk)
+                if not buf:
+                    break
+                fh.write(buf)
+    except urllib.error.HTTPError as error:
+        raise DataReleaseError(
+            f"Download failed for {url}: HTTP {error.code} {error.reason}"
+        ) from error
+    except urllib.error.URLError as error:
+        raise DataReleaseError(f"Download failed for {url}: {error.reason}") from error
+
+
+def _resolve_repo(flag: str | None) -> str:
+    """Resolve ``owner/name`` from ``--repo`` > ``GITHUB_REPOSITORY`` > git remote."""
+    if flag:
+        return flag
+    env = os.environ.get("GITHUB_REPOSITORY")
+    if env:
+        return env
+    try:
+        result = subprocess.run(  # noqa: S603, S607 -- git on PATH
+            ["git", "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError as error:
+        raise ConfigError(
+            "Could not resolve repo: pass --repo or export GITHUB_REPOSITORY"
+        ) from error
+    if result.returncode != 0:
+        raise ConfigError(
+            "Could not resolve repo: pass --repo or export GITHUB_REPOSITORY"
+        )
+    url = result.stdout.strip()
+    match = re.search(r"[:/]([^:/]+/[^:/]+?)(?:\.git)?\Z", url)
+    if not match:
+        raise ConfigError(
+            f"Could not parse owner/name from git remote {url!r}: pass --repo"
+        )
+    return match.group(1)
+
+
+def verify_tag_via_download(
+    tag: str,
+    *,
+    repo: str,
+    pubkey: str | Path,
+    workdir: Path,
+) -> VerifyResult:
+    """Download ``MANIFEST.json``, ``.minisig`` and archives, then verify."""
+    manifest_url = _github_asset_url(repo, tag, "MANIFEST.json")
+    sig_url = _github_asset_url(repo, tag, "MANIFEST.json.minisig")
+    manifest_path = workdir / "MANIFEST.json"
+    sig_path = workdir / "MANIFEST.json.minisig"
+    _download(manifest_url, manifest_path)
+    _download(sig_url, sig_path)
+    manifest, _ = _load_manifest(manifest_path)
+    archives = manifest.get("archives", [])
+    if not isinstance(archives, list):
+        raise DataReleaseError("Manifest 'archives' is not a list")
+    for entry in archives:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            raise DataReleaseError(f"Bad archive entry: {entry!r}")
+        _download(
+            _github_asset_url(repo, tag, entry["name"]),
+            workdir / entry["name"],
+        )
+    return verify_release(
+        manifest_path=manifest_path,
+        sig_path=sig_path,
+        archive_dir=workdir,
+        pubkey=pubkey,
+        expected_tag=tag,
+    )
+
+
+# ────────────────────────────────────────────────────────────────────────────
 # CLI
 # ────────────────────────────────────────────────────────────────────────────
 
@@ -984,6 +1380,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_version_group(subparsers)
     _add_package_parser(subparsers)
     _add_sign_parser(subparsers)
+    _add_verify_parser(subparsers)
 
     return parser
 
@@ -1105,6 +1502,64 @@ def _add_sign_parser(subparsers: argparse._SubParsersAction) -> None:
     )
 
 
+def _add_verify_parser(subparsers: argparse._SubParsersAction) -> None:
+    """``data-release verify <target>``."""
+    p = subparsers.add_parser(
+        "verify",
+        help=(
+            "Verify a release bundle (dir, archive or data-tag) against the "
+            "manifest, archives and committed public key"
+        ),
+    )
+    p.add_argument(
+        "target",
+        help=(
+            "A directory holding the built assets, a path to an archive "
+            "(assets looked up beside it), or a data tag (e.g. "
+            "'data-2026.12.0') to resolve via GitHub"
+        ),
+    )
+    p.add_argument(
+        "--pubkey",
+        default=None,
+        help=(
+            "Public key to verify against (overrides "
+            f"${PUBKEY_ENV}; default: {DEFAULT_PUBKEY_PATH})"
+        ),
+    )
+    p.add_argument(
+        "--repo",
+        default=None,
+        help=(
+            "owner/name; required for a tag target when no git remote and "
+            "no $GITHUB_REPOSITORY is set"
+        ),
+    )
+    p.add_argument(
+        "--offline",
+        action="store_true",
+        help="Never attempt a network fetch; a tag target then fails fast",
+    )
+    p.add_argument(
+        "--extracted",
+        default=None,
+        help="Verify this extracted tree against the manifest instead of the archive",
+    )
+    p.add_argument(
+        "--partial",
+        action="store_true",
+        help=(
+            "With --extracted, missing files exit 3 (incomplete) rather "
+            "than 1 (tampered); tampered files always exit 1"
+        ),
+    )
+    p.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit a JSON result on stdout instead of key=value lines",
+    )
+
+
 def _today() -> str:
     return datetime.now(UTC).strftime("%Y%m%d")
 
@@ -1222,6 +1677,99 @@ def _cmd_sign(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_verify_target(
+    target: str, workdir: Path
+) -> tuple[Path, Path, Path, str | None]:
+    """Turn ``target`` into ``(manifest, sig, archive_dir, expected_tag)``.
+
+    A directory holds every asset; an archive path pairs with its
+    sibling ``MANIFEST.json`` / ``.minisig``; a ``data-…`` tag triggers
+    a download into ``workdir``.
+    """
+    path = Path(target)
+    if path.is_dir():
+        return (
+            path / "MANIFEST.json",
+            path / "MANIFEST.json.minisig",
+            path,
+            None,
+        )
+    if path.is_file():
+        parent = path.parent
+        return (
+            parent / "MANIFEST.json",
+            parent / "MANIFEST.json.minisig",
+            parent,
+            None,
+        )
+    if _TAG_RE.match(target):
+        return (Path(), Path(), workdir, target)
+    raise ConfigError(
+        f"verify target not found and is not a 'data-YYYY.M.MICRO' tag: {target}"
+    )
+
+
+def _format_verify_result(result: VerifyResult, use_json: bool) -> str:
+    if use_json:
+        return (
+            json.dumps(
+                {
+                    "status": result.status,
+                    "tag": result.tag,
+                    "version": result.version,
+                    "manifest_sha256": result.manifest_sha256,
+                    "files_verified": list(result.files_verified),
+                    "missing": list(result.missing),
+                },
+                sort_keys=True,
+                indent=2,
+            )
+            + "\n"
+        )
+    return (
+        f"status={result.status}\n"
+        f"tag={result.tag}\n"
+        f"version={result.version}\n"
+        f"manifest_sha256={result.manifest_sha256}\n"
+        f"files_verified={len(result.files_verified)}\n"
+    )
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    manifest_path, sig_path, archive_dir, expected_tag = _resolve_verify_target(
+        args.target, Path(args.target).parent or Path.cwd()
+    )
+    pubkey_path = Path(args.pubkey) if args.pubkey else _resolve_pubkey(None)
+    if expected_tag is not None:
+        if args.offline:
+            raise ConfigError(
+                f"--offline forbids a tag target ({expected_tag}); point "
+                "verify at a directory or archive instead"
+            )
+        repo = _resolve_repo(args.repo)
+        import tempfile
+
+        workdir = Path(tempfile.mkdtemp(prefix="data-release-verify-"))
+        try:
+            result = verify_tag_via_download(
+                expected_tag, repo=repo, pubkey=pubkey_path, workdir=workdir
+            )
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+    else:
+        result = verify_release(
+            manifest_path=manifest_path,
+            sig_path=sig_path,
+            archive_dir=archive_dir,
+            pubkey=pubkey_path,
+            expected_tag=None,
+            extracted=Path(args.extracted) if args.extracted else None,
+            partial=args.partial,
+        )
+    print(_format_verify_result(result, args.json), end="")
+    return 0
+
+
 # Groups with a single action pass through ``action=None`` from argparse;
 # the lookup key uses an empty string so the table stays uniform.
 _ACTIONS = {
@@ -1231,6 +1779,7 @@ _ACTIONS = {
     ("version", "check"): _cmd_check,
     ("package", None): _cmd_package,
     ("sign", None): _cmd_sign,
+    ("verify", None): _cmd_verify,
 }
 
 
