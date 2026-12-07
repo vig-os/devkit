@@ -95,6 +95,37 @@ def test_the_closed_object_walk_catches_an_opened_section():
     )
 
 
+@pytest.mark.parametrize(
+    ("mutate", "flagged"),
+    [
+        (
+            lambda s: s["properties"]["judge"]["properties"]["types"][
+                "additionalProperties"
+            ].update(additionalProperties={}),
+            "properties/judge/properties/types/additionalProperties",
+        ),
+        (
+            lambda s: s["properties"]["context"].update(additionalProperties=True),
+            "properties/context",
+        ),
+        (
+            lambda s: s["properties"]["gate"].update(patternProperties={".*": {}}),
+            "properties/gate/patternProperties/.*",
+        ),
+        (
+            lambda s: s["properties"]["batch"].update(
+                patternProperties={"^x-": {"type": "object"}}
+            ),
+            "properties/batch/patternProperties/^x-",
+        ),
+    ],
+)
+def test_the_walk_flags_untyped_extras_and_unlisted_patterns(mutate, flagged: str):
+    mutated = copy.deepcopy(schema("harness", 1))
+    mutate(mutated)
+    assert flagged in open_objects(mutated)
+
+
 def test_defaults_equal_the_adr_sketch():
     expected = yaml.safe_load(ADR_SKETCH)
     expected["changelog"] = []
