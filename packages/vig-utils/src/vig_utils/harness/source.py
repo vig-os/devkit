@@ -26,6 +26,7 @@ the commit a PR forked from (prcheck).
 
 from __future__ import annotations
 
+import re
 import subprocess
 from dataclasses import dataclass
 from functools import cached_property
@@ -85,7 +86,8 @@ def parse_name_status(output: bytes) -> list[Change]:
 class Stat:
     """One changed path with its line counts; ``new`` differs only for a rename.
 
-    ``added`` and ``deleted`` are None for a binary file, which has no lines.
+    ``added`` and ``deleted`` are None only in :func:`parse_numstat`'s result,
+    for a file git calls binary; :meth:`GitRef.numstat` always fills them in.
     """
 
     path: str
@@ -94,19 +96,31 @@ class Stat:
     deleted: int | None
 
 
+_NUMSTAT = re.compile(r"(?:(\d+)\t(\d+)|-\t-)\t(.*)", re.DOTALL)
+_HUNK = re.compile(rb"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
 def parse_numstat(output: bytes) -> list[Stat]:
-    """Parse ``git diff --numstat -z``: a rename's two paths follow an empty one."""
+    """Parse ``git diff --numstat -z``: a rename's two paths follow an empty one.
+
+    git's ``-`` counts (a binary file) read as None; a malformed record is a
+    :class:`ConfigError`, never a traceback.
+    """
     fields = output.decode(errors="surrogateescape").split("\0")
     stats, at = [], 0
     while at < len(fields) and fields[at]:
-        added, deleted, path = fields[at].split("\t", 2)
-        counts = (None, None) if added == "-" else (int(added), int(deleted))
-        if path:
-            stats.append(Stat(path, path, *counts))
-            at += 1
-        else:
+        record = fields[at]
+        match = _NUMSTAT.fullmatch(record)
+        renamed = match is not None and not match[3]
+        if match is None or (renamed and not all(fields[at + 1 : at + 3])):
+            raise ConfigError([f"malformed numstat record {record!r}"])
+        counts = (None, None) if match[1] is None else (int(match[1]), int(match[2]))
+        if renamed:
             stats.append(Stat(fields[at + 1], fields[at + 2], *counts))
             at += 3
+        else:
+            stats.append(Stat(match[3], match[3], *counts))
+            at += 1
     return stats
 
 
@@ -270,14 +284,35 @@ class GitRef:
         """The paths that differ from this commit to ``head``, with line counts.
 
         Renames are detected (``-M``) and paths come NUL-separated, as for
-        :meth:`changes`. A diff git cannot produce is a :class:`ConfigError`.
+        :meth:`changes`. A file git calls binary (``-`` counts) is counted as
+        text from its ``--text`` patch, so it never reads as zero lines. A diff
+        git cannot produce is a :class:`ConfigError`.
         """
         flags = ("--numstat", "-z", "-M", "--no-ext-diff", "--no-textconv")
-        result = self._git("diff", *flags, self.sha, head.sha, "--")
+        output = self._diff(head, flags)
+        return [
+            self._text_counts(head, stat) if stat.added is None else stat
+            for stat in parse_numstat(output)
+        ]
+
+    def _diff(self, head: GitRef, flags: tuple[str, ...], paths: tuple = ()) -> bytes:
+        """``git diff <flags> <this> <head> -- <paths>``; a failure is a ConfigError."""
+        result = self._git("diff", *flags, self.sha, head.sha, "--", *paths)
         if result.returncode:
             message = " ".join(result.stderr.decode(errors="replace").split())
             raise ConfigError([f"cannot diff {self.sha} against {head.sha}: {message}"])
-        return parse_numstat(result.stdout)
+        return result.stdout
+
+    def _text_counts(self, head: GitRef, stat: Stat) -> Stat:
+        """Count a binary-looking file's lines from the hunk headers of its text patch."""
+        flags = ("--text", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv")
+        patch = self._diff(head, flags, tuple(dict.fromkeys((stat.path, stat.new))))
+        added = deleted = 0
+        for line in patch.split(b"\n"):
+            if hunk := _HUNK.match(line):
+                deleted += int(hunk[1] or 1)
+                added += int(hunk[2] or 1)
+        return Stat(stat.path, stat.new, added, deleted)
 
     def merge_base(self, head: GitRef) -> GitRef:
         """The best common ancestor of this commit and ``head``; none is a ConfigError."""

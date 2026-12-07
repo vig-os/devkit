@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import json
 
-import pytest
 from harness_fixtures import git
-from prcheck_fixtures import change, failures, last_event, make, run
+from prcheck_fixtures import advance_base, change, failures, last_event, make, run
 from vig_utils.harness import events
 from vig_utils.harness.cli import main
 
@@ -63,11 +62,9 @@ def test_a_missing_body_file_fails_closed(tmp_path, capsys):
     assert "none.md: cannot read" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(
-    "rule", ["edge_items", "size_cap", "open_pr_cap", "context_marker"]
-)
-def test_a_listed_rule_not_implemented_yet_fails_closed(tmp_path, capsys, rule):
-    """Kills: a listed rule this devkit lacks (#2121 4c, #2124) silently passing."""
+def test_context_marker_listed_fails_until_it_ships(tmp_path, capsys):
+    """Kills: the §7 rule (#2124) listed but silently passing."""
+    rule = "context_marker"
     make(tmp_path, rule)
     change(tmp_path)
     code, out, found = run(tmp_path, capsys, "")
@@ -92,6 +89,7 @@ def test_every_run_records_a_valid_prcheck_event(tmp_path, capsys):
         "head_sha": {"stringValue": head},
         "outcome": {"stringValue": "pass"},
         "changed_files": {"intValue": "2"},
+        "counted_lines": {"intValue": "2"},
         "implements": {"intValue": "1"},
         "cross_scope": {"intValue": "1"},
         "new_edge_items": {"intValue": "0"},
@@ -102,3 +100,12 @@ def test_every_run_records_a_valid_prcheck_event(tmp_path, capsys):
     assert last_event(tmp_path)["failures"] == {
         "kvlistValue": {"values": [{"key": "scope", "value": {"intValue": "1"}}]}
     }
+
+
+def test_the_diff_starts_at_the_merge_base_not_the_moved_base(tmp_path, capsys):
+    """Kills: diffing against the base tip, so base-only changes read as the PR's."""
+    make(tmp_path)
+    change(tmp_path, **{"src/core/x.py": "x\n"})
+    advance_base(tmp_path, **{"src/tools/later.py": "later\n"})
+    assert failures(tmp_path, capsys, "Implements: [[alpha]]") == []
+    assert last_event(tmp_path)["changed_files"] == {"intValue": "1"}

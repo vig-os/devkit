@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from harness_fixtures import git
 from vig_utils.harness.errors import ConfigError
-from vig_utils.harness.source import GitRef, WorkTree
+from vig_utils.harness.source import GitRef, Stat, WorkTree, parse_numstat
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -69,3 +69,43 @@ def test_symlinks_are_refused_alike_on_disk_and_at_a_ref(tmp_path: Path):
                 source.read(path)
         with pytest.raises(ConfigError, match="docs/linked: is a symlink"):
             source.list_files("docs/linked")
+
+
+def test_numstat_parses_plain_changes_renames_and_binary_records():
+    """Kills: a rename's two paths misread, counts swapped, or ``-`` read as 0."""
+    output = b"3\t1\ta b.py\x00" + b"0\t0\t\x00old.py\x00n\xc3\xbc.py\x00"
+    output += b"-\t-\tlogo.png\x00-\t-\t\x00a.bin\x00b.bin\x00"
+    assert parse_numstat(output) == [
+        Stat("a b.py", "a b.py", 3, 1),
+        Stat("old.py", "nü.py", 0, 0),
+        Stat("logo.png", "logo.png", None, None),
+        Stat("a.bin", "b.bin", None, None),
+    ]
+
+
+def test_numstat_counts_a_binary_looking_file_as_text(tmp_path: Path):
+    """Kills: a NUL byte making a changed file count zero lines."""
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "b.dat").write_bytes(b"\x00\nx\ny\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "a")
+    (tmp_path / "b.dat").write_bytes(b"\x00\nx\nz\n")
+    git(tmp_path, "mv", "b.dat", "c.dat")
+    git(tmp_path, "commit", "-q", "-am", "b")
+    base, head = GitRef(tmp_path, "HEAD~1"), GitRef(tmp_path, "HEAD")
+    assert base.numstat(head) == [Stat("b.dat", "c.dat", 1, 1)]
+
+
+@pytest.mark.parametrize(
+    ("output", "message"),
+    [
+        (b"x\t1\ta.py\x00", "malformed numstat record 'x\\t1\\ta.py'"),
+        (b"nonsense\x00", "malformed numstat record 'nonsense'"),
+        (b"1\t2\t\x00old.py\x00", "malformed numstat record '1\\t2\\t'"),
+    ],
+)
+def test_numstat_without_line_counts_or_malformed_is_a_config_error(output, message):
+    """Kills: a binary or garbled record read as zero lines, or a ValueError crash."""
+    with pytest.raises(ConfigError) as caught:
+        parse_numstat(output)
+    assert caught.value.errors == [message]

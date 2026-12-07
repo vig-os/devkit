@@ -1,10 +1,9 @@
 """``harness prcheck``: the PR rules of ADR-harness §5.
 
 A rule runs iff it is listed in ``prcheck.rules``; an unlisted rule prints
-``<rule>: disabled``. ``scope`` is implemented; ``edge_items``, ``size_cap`` and
-``open_pr_cap`` land in the next slice of #2121 part 2 and ``context_marker``
-(§7) with #2124. Until then each fails when listed with ``listed but not
-implemented yet``, so a rule never silently passes.
+``<rule>: disabled``. ``context_marker`` (§7) lands with #2124; until then it
+fails when listed with ``listed but not implemented yet``, so a rule never
+silently passes.
 
 **Inputs.** ``--base <ref>`` is the PR's base branch, ``--head <ref>`` (default
 ``HEAD``) its head commit, ``--body-file`` the PR body (``-`` reads stdin) and
@@ -21,7 +20,8 @@ count. A ref, diff, body or item file that cannot be read fails closed.
   mints and closed items confer no scope. A key and its alias count once;
 - a changed path (both paths of a rename) must match ``always_allowed``,
   ``shared``, a glob an implemented item's area owns, a glob an escape
-  unlocks, or be a repro test of an edge item the PR files. An area owns the
+  unlocks, or be a repro test the PR files: a new file (absent at the merge
+  base) that a new edge item names as its repro. An area owns the
   ``Scope`` globs of the live ADRs naming it, plus its ``area_paths``;
 - **paired tests**: a ``Scope`` glob of the form ``<dir>/**`` (no wildcard in
   ``<dir>``) is a whole module, ``<dir>``'s last segment, and also owns every
@@ -43,19 +43,56 @@ count. A ref, diff, body or item file that cannot be read fails closed.
   turned into a link (by a link reference definition ``[key]: url``) or that
   carries other markup is an error, never a silent drop.
 
+**edge_items**, for every item at the head whose kind has the ``edge`` role
+(the existing ones too, so a PR cannot break an open bug's repro): ``concern``,
+``found_in`` and ``repro`` are required (``severity`` defaults); ``repro``
+matches ``prcheck.repro_globs`` and, while the item is open, exists at the head
+with one line holding both a ``prcheck.repro_markers`` word and ``[[key]]``;
+the concern's ``triage.floor`` holds. At most ``batch.edge_items_max_per_pr``
+**new** edge items, counted by item: an edge item is new when neither its key
+nor an alias names an edge item on the base, so aliases and renames never
+count and reclassifying an item as an edge kind does. A PR that implements an
+edge item (by its kind on the base) touches no ``ownership.yaml: surface`` path.
+
+**size_cap**: added plus deleted lines of the diff, at most
+``batch.pr_max_changed_lines``. Not counted: paths (the new path of a rename)
+matching ``batch.uncounted``; the wholly generated views ``tracking.views.matrix``,
+``tracking.views.now`` and ``<views.briefs>/<milestone id>.md`` (``harness render
+--check`` keeps them generated); in ``views.roadmap``, the lines between the
+generated-block markers. Every file is counted as text, so a file git would
+call binary counts its lines too (list such paths in ``batch.uncounted`` to
+exempt them); a pure rename counts no lines.
+
+**open_pr_cap**: at most ``batch.open_prs_max`` open implementation PRs,
+including this one, from ``gh pr list`` on ``.vig-os`` ``DEVKIT_REPO`` (read at
+the base). A planning PR is not held and needs no ``gh``. An **owner PR**, whose
+author (from ``gh``, never from the body or a label) is in ``prcheck.owners``
+at the base, is not held and never counts; every other rule still applies to it.
+Another open PR counts when its raw body holds Implements-like text: ``gh``
+gives no changed files to tell a planning PR apart, so the looser detection
+counts it, failing closed. Without ``--pr`` (a local run before the PR exists)
+the PR is not looked up and counts as one more, never as an owner. ``gh``
+missing, failing, or listing 1000 open PRs or more fails closed.
+
 **Telemetry.** Every run whose base and head resolve appends one
 ``harness.prcheck`` event (ADR-harness §3), stamped from the base: ``outcome``
 (``error`` when an input cannot be read), ``failures`` (rule id to count, on
-``fail``), ``changed_files``, ``implements`` (implemented items),
+``fail``), ``changed_files``, ``counted_lines`` (absent when a view cannot be
+read), ``implements`` (implemented items),
 ``cross_scope`` (escape lines), ``new_edge_items`` (edge items at the head that
 are not edge items on the base) and ``duration_ms``. Body text is never
-recorded. A record that cannot be written is a
+recorded, and neither are the owner logins. A record that cannot be written is a
 warning and never changes the exit code.
 """
 
 from __future__ import annotations
 
+import contextlib
+import difflib
+import json
 import re
+import shutil
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -65,12 +102,14 @@ from typing import TYPE_CHECKING
 
 from vig_utils.harness.check import fail
 from vig_utils.harness.config import load_config
-from vig_utils.harness.emit import Stamp, emit
+from vig_utils.harness.emit import record
 from vig_utils.harness.errors import ConfigError
 from vig_utils.harness.globs import match_any
-from vig_utils.harness.prbody import parse_body
+from vig_utils.harness.prbody import implements_like, parse_body
 from vig_utils.harness.source import GitRef
-from vig_utils.harness.tracking import Tracking, load_tracking
+from vig_utils.harness.stamp import manifest_value
+from vig_utils.harness.tracking import Tracking, floor_failure, load_tracking
+from vig_utils.harness.views import BEGIN, END
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -84,6 +123,7 @@ PROG = "harness prcheck"
 EVENT = "harness.prcheck"
 UNIMPLEMENTED = "listed but not implemented yet"
 RULE_IDS = ("scope", "edge_items", "size_cap", "open_pr_cap", "context_marker")
+GH_LIMIT = 1000
 _MODULE = re.compile(r"(?:[^*]*/)?([^*/]+)/\*\*")
 OUT = "{} is outside the scope of this PR"
 NO_LINE = (
@@ -155,19 +195,34 @@ class Pr:
 
     @cached_property
     def filed_repros(self) -> set[str]:
-        """The repro tests of the edge items this PR files."""
+        """The repro tests the PR files: new files named by the new edge items.
+
+        A test that exists at the merge base is never a filed repro, so a new
+        edge item cannot claim another area's existing test to edit it.
+        """
         globs = self.config.harness["prcheck"]["repro_globs"]
         new = set(self.new_edge)
         return {
             i.repro
             for i in self.new.items
-            if i.key in new and i.repro and match_any(i.repro, globs)
+            if i.key in new
+            and i.repro
+            and match_any(i.repro, globs)
+            and self.fork.read(i.repro) is None
         }
 
     def planning_allowed(self, path: str) -> bool:
         return match_any(path, self.config.ownership.always_allowed) or (
             path in self.filed_repros
         )
+
+    @cached_property
+    def planning(self) -> bool:
+        """No Implements line or Implements-like text; only planning paths."""
+        body = self.body
+        if body.declared or body.loose:
+            return False
+        return all(self.planning_allowed(path) for path in self.paths)
 
 
 # --- scope ----------------------------------------------------------------------
@@ -251,7 +306,177 @@ def scope(pr: Pr) -> list[str]:
     ]
 
 
-RULES: dict[str, Callable[[Pr], list[str]]] = {"scope": scope}
+# --- edge_items -------------------------------------------------------------------
+
+
+def _marked(text: str, key: str, markers: list[str]) -> bool:
+    words = [re.compile(rf"\b{re.escape(marker)}\b") for marker in markers]
+    return any(
+        f"[[{key}]]" in line and any(word.search(line) for word in words)
+        for line in text.splitlines()
+    )
+
+
+def _repro_failure(pr: Pr, item: Item) -> str | None:
+    settings = pr.config.harness["prcheck"]
+    if not match_any(item.repro, settings["repro_globs"]):
+        return f"repro {item.repro} does not match prcheck.repro_globs"
+    if not Tracking.is_open(item, pr.config.vocabulary):
+        return None
+    text = pr.head.read(item.repro)
+    if text is None:
+        return f"repro {item.repro} does not exist"
+    markers = settings["repro_markers"]
+    if not _marked(text, item.key, markers):
+        return (
+            f"repro {item.repro} has no line with a prcheck.repro_markers marker "
+            f"({', '.join(markers)}) citing [[{item.key}]]"
+        )
+    return None
+
+
+def _edge_item_failures(pr: Pr, item: Item) -> list[str]:
+    where = f"{item.path}: {item.key}"
+    missing = [f for f in ("concern", "found_in", "repro") if getattr(item, f) is None]
+    failures = [f"{where}: missing {field}" for field in missing]
+    if item.repro is not None and (failure := _repro_failure(pr, item)):
+        failures.append(f"{where}: {failure}")
+    if item.concern is not None and (failure := floor_failure(item, pr.config)):
+        failures.append(failure)
+    return failures
+
+
+def edge_items(pr: Pr) -> list[str]:
+    failures = []
+    for item in pr.new.items:
+        if pr.edge(item):
+            failures += _edge_item_failures(pr, item)
+    cap = pr.config.harness["batch"]["edge_items_max_per_pr"]
+    if len(pr.new_edge) > cap:
+        failures.append(
+            f"{len(pr.new_edge)} new edge items ({', '.join(pr.new_edge)}), above "
+            f"batch.edge_items_max_per_pr {cap}"
+        )
+    edge = sorted(key for key, item in pr.implemented[0].items() if pr.edge(item))
+    if edge:
+        named = ", ".join(f"[[{key}]]" for key in edge)
+        failures += [
+            f"{path} is in ownership.yaml surface, and this PR implements edge item {named}"
+            for path in pr.paths
+            if match_any(path, pr.config.ownership.surface)
+        ]
+    return failures
+
+
+# --- size_cap ---------------------------------------------------------------------
+
+
+def _outside_block(text: str | None) -> list[str]:
+    """The roadmap's lines without its generated block (all of them if malformed)."""
+    lines = (text or "").splitlines()
+    stripped = [line.rstrip() for line in lines]
+    if stripped.count(BEGIN) != 1 or stripped.count(END) != 1:
+        return lines
+    begin, end = stripped.index(BEGIN), stripped.index(END)
+    return lines if end < begin else lines[:begin] + lines[end + 1 :]
+
+
+def _spliced_lines(pr: Pr, stat: Stat) -> int:
+    old = _outside_block(pr.fork.read(stat.path))
+    new = _outside_block(pr.head.read(stat.new))
+    opcodes = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    return sum(i2 - i1 + j2 - j1 for tag, i1, i2, j1, j2 in opcodes if tag != "equal")
+
+
+def _generated(config: Config) -> set[str]:
+    views = config.harness["tracking"]["views"]
+    briefs = {f"{views['briefs']}/{m.id}.md" for m in config.milestones}
+    return {views["matrix"], views["now"], *briefs}
+
+
+def counted_lines(pr: Pr) -> int:
+    uncounted = pr.config.harness["batch"]["uncounted"]
+    generated = _generated(pr.config)
+    roadmap = pr.config.harness["tracking"]["views"]["roadmap"]
+    total = 0
+    for stat in pr.stats:
+        if match_any(stat.new, uncounted) or stat.new in generated:
+            continue
+        if stat.new == roadmap:
+            total += _spliced_lines(pr, stat)
+        else:
+            total += stat.added + stat.deleted
+    return total
+
+
+def size_cap(pr: Pr) -> list[str]:
+    cap, lines = pr.config.harness["batch"]["pr_max_changed_lines"], counted_lines(pr)
+    if lines <= cap:
+        return []
+    return [f"{lines} counted changed lines, above batch.pr_max_changed_lines {cap}"]
+
+
+# --- open_pr_cap ------------------------------------------------------------------
+
+
+def _open_prs(pr: Pr) -> list[tuple[int, str | None, str]]:
+    """(number, author login, body) of every open PR, from ``gh``; fails closed."""
+    gh = shutil.which("gh")
+    if gh is None:
+        raise ConfigError(["needs gh, which is not on PATH"])
+    repo = manifest_value(pr.base, "DEVKIT_REPO")
+    command = [gh, "pr", "list", "--repo", repo, "--state", "open"]
+    command += ["--limit", str(GH_LIMIT), "--json", "number,author,body"]
+    result = subprocess.run(command, capture_output=True, check=False)
+    if result.returncode:
+        message = " ".join(result.stderr.decode(errors="replace").split())
+        raise ConfigError([f"gh pr list failed (exit {result.returncode}): {message}"])
+    try:
+        rows = json.loads(result.stdout)
+        prs = [
+            (row["number"], (row["author"] or {}).get("login"), row["body"] or "")
+            for row in rows
+        ]
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise ConfigError([f"gh pr list returned malformed JSON: {error}"]) from error
+    if len(prs) >= GH_LIMIT:
+        raise ConfigError(
+            [f"gh pr list returned {len(prs)} PRs; cannot count them all"]
+        )
+    return prs
+
+
+def open_pr_cap(pr: Pr) -> list[str]:
+    if pr.planning:
+        return []
+    prs = _open_prs(pr)
+    owners = set(pr.config.harness["prcheck"]["owners"])
+    if pr.number is not None:
+        this = [author for number, author, _ in prs if number == pr.number]
+        if not this:
+            raise ConfigError([f"PR #{pr.number} is not among the open PRs"])
+        if this[0] in owners:
+            return []
+    others = [
+        number
+        for number, author, body in prs
+        if number != pr.number and author not in owners and implements_like(body)
+    ]
+    cap, total = pr.config.harness["batch"]["open_prs_max"], len(others) + 1
+    if total <= cap:
+        return []
+    return [
+        f"{total} open implementation PRs including this one, above "
+        f"batch.open_prs_max {cap}"
+    ]
+
+
+RULES: dict[str, Callable[[Pr], list[str]]] = {
+    "scope": scope,
+    "edge_items": edge_items,
+    "size_cap": size_cap,
+    "open_pr_cap": open_pr_cap,
+}
 
 
 # --- runner -----------------------------------------------------------------------
@@ -287,25 +512,17 @@ def _warn(message: str) -> None:
     print(f"{PROG}: warning: {message}", file=sys.stderr)
 
 
-def _record(root: Path, base: GitRef, config: Config | None, attributes: dict) -> None:
-    """Emit the ``harness.prcheck`` event, stamped from the base; never a verdict."""
-    try:
-        stamp = Stamp.from_config(base)
-        lanes = config.harness["events"]["lanes"] if config else []
-    except ConfigError as error:
-        _warn(f"{EVENT} not recorded: {'; '.join(error.errors)}")
-        return
-    emit(root, EVENT, attributes, stamp, lanes, warn=_warn)
-
-
 def _counts(pr: Pr) -> dict:
-    """The event's counts."""
-    return {
+    """The event's counts; ``counted_lines`` is absent when a view cannot be read."""
+    counts = {
         "changed_files": len(pr.stats),
         "implements": len(pr.implemented[0]),
         "cross_scope": len(pr.body.escapes),
         "new_edge_items": len(pr.new_edge),
     }
+    with contextlib.suppress(ConfigError):
+        counts["counted_lines"] = counted_lines(pr)
+    return counts
 
 
 def _run_rules(pr: Pr) -> tuple[list[str], dict[str, int], bool]:
@@ -337,10 +554,10 @@ def run_prcheck(
     """Run every listed rule; exit 0 when all pass, 1 on any failure or bad input."""
     started = time.monotonic()
 
-    def finish(refs: tuple[GitRef, GitRef], config: Config | None, attrs: dict) -> None:
+    def finish(refs: tuple[GitRef, GitRef], attrs: dict) -> None:
         attrs |= {"pr": number, "head_sha": refs[1].sha}
         attrs["duration_ms"] = int((time.monotonic() - started) * 1000)
-        _record(root, refs[0], config, attrs)
+        record(root, EVENT, refs[0], attrs, warn=_warn)
 
     try:
         refs = (GitRef(root, base), GitRef(root, head))
@@ -350,12 +567,12 @@ def run_prcheck(
     try:
         pr = load_pr(root, refs, _read_body(body_file), number)
     except ConfigError as error:
-        finish(refs, None, {"outcome": "error"})
+        finish(refs, {"outcome": "error"})
         return fail(error.errors, PROG)
     failures, counts, errored = _run_rules(pr)
     outcome = "error" if errored else "fail" if failures else "pass"
     attributes = {"outcome": outcome, "failures": counts if outcome == "fail" else None}
-    finish(refs, pr.config, attributes | _counts(pr))
+    finish(refs, attributes | _counts(pr))
     if failures:
         return fail(failures, PROG)
     print(
