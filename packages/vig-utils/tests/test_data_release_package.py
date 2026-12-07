@@ -139,20 +139,20 @@ def test_package_is_deterministic_second_build_is_byte_identical(
 ) -> None:
     _sample_payload(tmp_path)
     dr.build_package(tmp_path, version="2026.12.0", tag="data-2026.12.0", repo="o/r")
-    archive_bytes = (tmp_path / "o-data-2026.12.0.tar.zst").read_bytes()
+    archive_bytes = (tmp_path / "r-data-2026.12.0.tar.zst").read_bytes()
     manifest_bytes = (tmp_path / "MANIFEST.json").read_bytes()
     # Scrub generated outputs, keep payload, build again.
-    (tmp_path / "o-data-2026.12.0.tar.zst").unlink()
+    (tmp_path / "r-data-2026.12.0.tar.zst").unlink()
     (tmp_path / "MANIFEST.json").unlink()
     dr.build_package(tmp_path, version="2026.12.0", tag="data-2026.12.0", repo="o/r")
-    assert (tmp_path / "o-data-2026.12.0.tar.zst").read_bytes() == archive_bytes
+    assert (tmp_path / "r-data-2026.12.0.tar.zst").read_bytes() == archive_bytes
     assert (tmp_path / "MANIFEST.json").read_bytes() == manifest_bytes
 
 
 def test_package_archive_members_equal_manifest_keys(tmp_path: Path) -> None:
     _sample_payload(tmp_path)
     dr.build_package(tmp_path, version="2026.12.0", tag="data-2026.12.0", repo="o/r")
-    archive = tmp_path / "o-data-2026.12.0.tar.zst"
+    archive = tmp_path / "r-data-2026.12.0.tar.zst"
     with (
         compression.zstd.open(archive, "rb") as zf,
         tarfile.open(fileobj=zf, mode="r|") as tar,
@@ -165,7 +165,7 @@ def test_package_archive_members_equal_manifest_keys(tmp_path: Path) -> None:
 def test_package_tar_members_have_zeroed_metadata(tmp_path: Path) -> None:
     _sample_payload(tmp_path)
     dr.build_package(tmp_path, version="2026.12.0", tag="data-2026.12.0", repo="o/r")
-    archive = tmp_path / "o-data-2026.12.0.tar.zst"
+    archive = tmp_path / "r-data-2026.12.0.tar.zst"
     with (
         compression.zstd.open(archive, "rb") as zf,
         tarfile.open(fileobj=zf, mode="r|") as tar,
@@ -195,7 +195,7 @@ def test_package_members_are_sorted(tmp_path: Path) -> None:
         },
     )
     dr.build_package(tmp_path, version="2026.12.0", tag="data-2026.12.0", repo="o/r")
-    archive = tmp_path / "o-data-2026.12.0.tar.zst"
+    archive = tmp_path / "r-data-2026.12.0.tar.zst"
     with (
         compression.zstd.open(archive, "rb") as zf,
         tarfile.open(fileobj=zf, mode="r|") as tar,
@@ -278,30 +278,9 @@ def test_package_rejects_oversized_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _sample_payload(tmp_path)
-    # Pretend any archive we write is 3 GiB on disk.
-    orig_stat = os.stat
-
-    def fake_stat(path: object, *args: object, **kwargs: object) -> object:
-        info = orig_stat(path, *args, **kwargs)
-        name = os.fspath(path)
-        if name.endswith(".tar.zst"):
-            return os.stat_result(
-                (
-                    info.st_mode,
-                    info.st_ino,
-                    info.st_dev,
-                    info.st_nlink,
-                    info.st_uid,
-                    info.st_gid,
-                    3 * 1024**3,
-                    info.st_atime,
-                    info.st_mtime,
-                    info.st_ctime,
-                )
-            )
-        return info
-
-    monkeypatch.setattr(os, "stat", fake_stat)
+    # Push the ceiling under the real archive size so the gate fires on a
+    # tiny fixture; the real production ceiling stays at 2 GiB.
+    monkeypatch.setattr(dr, "ARCHIVE_SIZE_CEILING", 4)
     with pytest.raises(dr.DataReleaseError, match="sharding"):
         dr.build_package(
             tmp_path, version="2026.12.0", tag="data-2026.12.0", repo="o/r"
@@ -344,7 +323,7 @@ def test_cli_package_happy_path(tmp_path: Path) -> None:
     lines = dict(line.split("=", 1) for line in stdout.strip().splitlines())
     assert lines["version"] == "2026.12.0"
     assert lines["tag"] == "data-2026.12.0"
-    assert lines["archive"] == "o-data-2026.12.0.tar.zst"
+    assert lines["archive"] == "r-data-2026.12.0.tar.zst"
     assert len(lines["manifest_sha256"]) == 64
 
 

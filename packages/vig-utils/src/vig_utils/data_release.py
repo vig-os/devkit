@@ -1,38 +1,40 @@
-"""The ``data-release`` CLI: version subcommands (vig-os/devkit #1754).
+"""The ``data-release`` CLI (vig-os/devkit #1754).
 
 A devkit consumer that opts in to the data-release lane (see
 ``docs/rfcs/ADR-data-release-lane.md``) publishes CalVer ``YYYY.M.MICRO``
 data tags from a scalar in a committed file. This module holds the lane's
-tool: a single console script with argparse subparsers that later rounds
-extend (``package`` / ``sign`` / ``verify`` / ``reconcile`` / ``preflight``).
-This round implements the ``version`` group only::
+tool: a single console script with argparse subparsers covering the
+whole ADR §5 contract::
 
-    data-release version get
-    data-release version next [--date YYYYMMDD]
-    data-release version write <v>
-    data-release version check --tag T
+    data-release version {get,next,write,check}
+    data-release package <outdir> --version V --tag T --repo R [--min-files N]
+    data-release sign <outdir> --secret-key FILE [--password-env VAR] [--pubkey FILE]
+    data-release verify <target> [--pubkey FILE] [--offline]
+                                 [--extracted DIR] [--partial]
+                                 [--json] [--repo R]
+    data-release reconcile [--report FILE] [--repo R]
+    data-release preflight [--repo R]
 
-Design notes for the follow-up (package/verify) agent:
+Signing uses a committed public key (default
+``docs/security/data-signing-key.pub``, overridable with
+``DEVKIT_DATA_PUBKEY`` or ``--pubkey``). The signing secret is passed as
+a path on disk via ``--secret-key``; the workflow is expected to source
+it from ``DATA_SIGNING_KEY`` (with an optional
+``DATA_SIGNING_KEY_PASSWORD`` for encrypted keys). A manifest signature
+that fails to verify against the committed key fails the job before
+anything is uploaded (ADR §3).
 
-- The pure core (``parse_calver`` / ``next_version`` / ``check_tag``) is
-  kept IO-free so packaging and verification can reuse it (verify checks
-  the trusted comment's version against the manifest's version, and
-  packaging stamps the version into the manifest; both need the parser).
-- The source lookup (``resolve_source`` -> ``(path, pointer)``) and the
-  prefix lookup (``resolve_tag_prefix``) are the only ``.vig-os`` /
-  env readers in the module. New subcommands reuse them; do not
-  duplicate.
-- ``read_json_pointer`` / ``write_json_pointer`` navigate RFC 6901 JSON
-  pointers over a committed file; the writer rewrites only the pointed-at
-  scalar and leaves the rest of the file byte-for-byte unchanged. The
-  package manifest will not go through this writer (it is emitted whole
-  with canonical JSON), but ``reconcile`` will want ``read_json_pointer``.
-- Exit codes: ``0`` ok, ``1`` invariant failure (bad data on disk /
-  tag-not-newer / spelling violation), ``2`` usage or config error.
-  ``verify`` will add ``3`` for incomplete (ADR §5); this module never
-  returns that.
-- Machine output goes to stdout as ``key=value`` lines ready for
-  ``$GITHUB_OUTPUT``; human messages go to stderr.
+Exit codes:
+
+- ``0`` ok.
+- ``1`` invariant failure, tampering, or a hard gate (file-count floor,
+  size ceiling, path safety, set equality, digest mismatch, replay).
+- ``2`` usage or configuration error.
+- ``3`` ``verify --partial --extracted DIR`` saw missing but not
+  tampered files (the consumer has a partial extraction).
+
+Machine output goes to stdout as ``key=value`` lines ready for
+``$GITHUB_OUTPUT``; human messages go to stderr.
 
 Refs: #1754
 """
@@ -40,11 +42,17 @@ Refs: #1754
 from __future__ import annotations
 
 import argparse
+import compression.zstd
+import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
+import stat as stat_mod
+import subprocess
 import sys
+import tarfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,6 +65,19 @@ if TYPE_CHECKING:
 DEFAULT_TAG_PREFIX = "data-"
 SOURCE_ENV = "DEVKIT_DATA_VERSION_SOURCE"
 TAG_PREFIX_ENV = "DEVKIT_DATA_TAG_PREFIX"
+PUBKEY_ENV = "DEVKIT_DATA_PUBKEY"
+DEFAULT_PUBKEY_PATH = "docs/security/data-signing-key.pub"
+SIGNING_KEY_ENV = "DATA_SIGNING_KEY"
+SIGNING_KEY_PASSWORD_ENV = "DATA_SIGNING_KEY_PASSWORD"
+
+# ADR §3 size ceiling: GitHub refuses release assets over 2 GiB.
+ARCHIVE_SIZE_CEILING = 2 * 1024**3
+# Zstandard compression level for the archive (ADR §3).
+_ZSTD_LEVEL = 19
+# Canonical JSON format for ``MANIFEST.json``: sorted keys, 2-space
+# indent, UTF-8, ``\n``-terminated. Fixed so that two builds of the same
+# payload produce byte-identical manifests.
+_MANIFEST_INDENT = 2
 
 # CalVer: YYYY.M.MICRO -- never zero-padded. Month 1..12, micro >= 0 (no
 # leading zeros except "0" itself). ADR §2.
@@ -70,6 +91,13 @@ class DataReleaseError(Exception):
 
 class ConfigError(DataReleaseError):
     """Usage or configuration is wrong; the operation never ran."""
+
+
+class IncompleteError(DataReleaseError):
+    """``verify --partial`` found missing-but-not-tampered members.
+
+    Mapped to exit code ``3`` by :func:`main`.
+    """
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -526,6 +554,418 @@ def write_json_pointer(path: Path, pointer: str, new_value: str) -> None:
 
 
 # ────────────────────────────────────────────────────────────────────────────
+# Package: deterministic tar.zst + canonical MANIFEST.json
+# ────────────────────────────────────────────────────────────────────────────
+
+
+# Any of these characters in a payload path is rejected outright: they
+# break archive readers (NUL), log-scrapers (newline/CR) or shells (tab).
+_FORBIDDEN_NAME_CHARS = frozenset("\x00\n\r\t")
+
+
+def _repo_short_name(repo: str) -> str:
+    """Return ``nucl-parquet`` from ``vig-os/nucl-parquet``.
+
+    An unqualified name is accepted as-is; anything with a slash must
+    have a non-empty tail.
+    """
+    if "/" not in repo:
+        return repo
+    tail = repo.rsplit("/", 1)[1]
+    if not tail:
+        raise ConfigError(f"Invalid repo spelling: {repo!r} (expected 'owner/name')")
+    return tail
+
+
+def _check_path_safety(relpath: str, abs_path: Path) -> None:
+    """Raise :class:`DataReleaseError` if ``relpath`` fails ADR §3 safety."""
+    if relpath == "" or relpath == ".":
+        raise DataReleaseError(f"Empty relative path in payload: {abs_path}")
+    if any(ch in _FORBIDDEN_NAME_CHARS for ch in relpath):
+        raise DataReleaseError(
+            f"Path {relpath!r}: contains a NUL, newline, CR or tab (control "
+            "character in name)"
+        )
+    if relpath.startswith("/"):
+        raise DataReleaseError(f"Path {relpath!r}: absolute paths are refused")
+    parts = relpath.split("/")
+    if any(part in ("", "..", ".") for part in parts):
+        raise DataReleaseError(
+            f"Path {relpath!r}: must have no empty, '.' or '..' components"
+        )
+    try:
+        info = abs_path.lstat()
+    except OSError as error:
+        raise DataReleaseError(f"Path {relpath!r}: cannot stat ({error})") from error
+    mode = info.st_mode
+    if stat_mod.S_ISLNK(mode):
+        raise DataReleaseError(f"Path {relpath!r}: symlinks are refused")
+    if not stat_mod.S_ISREG(mode):
+        raise DataReleaseError(
+            f"Path {relpath!r}: refusing non-regular file (special file, "
+            "fifo, device or socket)"
+        )
+
+
+def _walk_payload(payload: Path) -> list[tuple[str, Path]]:
+    """Return ``[(relpath, abs_path), ...]`` for every regular file.
+
+    Members are returned in POSIX lexicographic order. Symlinks and
+    special files are refused via :func:`_check_path_safety`, so a return
+    always corresponds to a real on-disk regular file.
+    """
+    out: list[tuple[str, Path]] = []
+    stack: list[tuple[str, Path]] = [("", payload)]
+    while stack:
+        rel_dir, abs_dir = stack.pop()
+        try:
+            entries = sorted(abs_dir.iterdir(), key=lambda p: p.name)
+        except OSError as error:
+            raise DataReleaseError(
+                f"Cannot read payload dir {abs_dir}: {error}"
+            ) from error
+        for entry in entries:
+            rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+            info = entry.lstat()
+            if stat_mod.S_ISDIR(info.st_mode):
+                stack.append((rel, entry))
+            else:
+                _check_path_safety(rel, entry)
+                out.append((rel, entry))
+    out.sort(key=lambda item: item[0])
+    return out
+
+
+def _check_case_collisions(relpaths: Iterable[str]) -> None:
+    """Refuse a payload that contains two files whose names collide case-insensitively."""
+    buckets: dict[str, list[str]] = {}
+    for rel in relpaths:
+        buckets.setdefault(rel.lower(), []).append(rel)
+    for group in buckets.values():
+        if len(group) > 1:
+            names = ", ".join(repr(n) for n in sorted(group))
+            raise DataReleaseError(
+                f"Path collision (case-insensitive): {names} map to the same "
+                "name on case-folding filesystems"
+            )
+
+
+def _sha256_file(path: Path) -> tuple[str, int]:
+    """Return ``(hex_digest, size)`` for ``path``; streams in 1 MiB chunks."""
+    hasher = hashlib.sha256()
+    size = 0
+    with path.open("rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            hasher.update(chunk)
+            size += len(chunk)
+    return hasher.hexdigest(), size
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical_manifest_bytes(manifest: dict[str, object]) -> bytes:
+    """Canonical JSON encoding of ``manifest`` (sorted keys, ``\n``-terminated)."""
+    return (
+        json.dumps(
+            manifest,
+            sort_keys=True,
+            indent=_MANIFEST_INDENT,
+            ensure_ascii=False,
+        )
+        + "\n"
+    ).encode("utf-8")
+
+
+def _tar_info_for_file(relpath: str, size: int) -> tarfile.TarInfo:
+    """A reset ``TarInfo`` for a regular payload file (ADR §3 determinism)."""
+    info = tarfile.TarInfo(name=relpath)
+    info.size = size
+    info.mtime = 0
+    info.uid = 0
+    info.gid = 0
+    info.uname = ""
+    info.gname = ""
+    info.mode = 0o644
+    info.type = tarfile.REGTYPE
+    return info
+
+
+def _write_deterministic_archive(
+    archive_path: Path, members: list[tuple[str, Path]]
+) -> tuple[str, int]:
+    """Write a deterministic tar.zst to ``archive_path``.
+
+    Returns ``(sha256_hex, size_bytes)`` of the final on-disk file. The
+    tar members are written in the order of ``members`` (which the caller
+    has sorted); metadata is zeroed as in :func:`_tar_info_for_file`;
+    compression is zstd level 19 via stdlib ``compression.zstd``.
+    """
+    with (
+        archive_path.open("wb") as raw_fh,
+        compression.zstd.ZstdFile(raw_fh, mode="w", level=_ZSTD_LEVEL) as zfh,
+        tarfile.open(fileobj=zfh, mode="w|", format=tarfile.USTAR_FORMAT) as tar,
+    ):
+        for relpath, abs_path in members:
+            info = _tar_info_for_file(relpath, abs_path.stat().st_size)
+            with abs_path.open("rb") as member_fh:
+                tar.addfile(info, fileobj=member_fh)
+    return _sha256_file(archive_path)
+
+
+def _read_archive_members(archive_path: Path) -> list[str]:
+    """Return the member names of a tar.zst archive, in file order."""
+    names: list[str] = []
+    with (
+        compression.zstd.open(archive_path, "rb") as zfh,
+        tarfile.open(fileobj=zfh, mode="r|") as tar,
+    ):
+        for member in tar:
+            if member.isreg():
+                names.append(member.name)
+            elif member.isdir():
+                continue
+            else:
+                raise DataReleaseError(
+                    f"Archive {archive_path.name} carries non-regular member "
+                    f"{member.name!r}: refusing"
+                )
+    return names
+
+
+def _format_set_diff(archive_members: set[str], manifest_keys: set[str]) -> str:
+    """Return a ``+/-`` listing that names both diff directions."""
+    missing = sorted(manifest_keys - archive_members)
+    extra = sorted(archive_members - manifest_keys)
+    lines = ["Archive members and manifest keys disagree:"]
+    if missing:
+        lines.append("  in manifest but not in archive:")
+        lines.extend(f"    - {name}" for name in missing)
+    if extra:
+        lines.append("  in archive but not in manifest:")
+        lines.extend(f"    + {name}" for name in extra)
+    return "\n".join(lines)
+
+
+def build_package(
+    outdir: Path,
+    *,
+    version: str,
+    tag: str,
+    repo: str,
+    min_files: int = 1,
+) -> dict[str, object]:
+    """Build the archive and manifest from ``<outdir>/payload/``.
+
+    Side effects: writes ``<outdir>/MANIFEST.json`` and
+    ``<outdir>/<repo-name>-data-<version>.tar.zst``.  Enforces the ADR §3
+    hard gates (file-count floor, path safety, size ceiling, set
+    equality).  Returns the manifest as a dict.
+    """
+    outdir = Path(outdir)
+    payload = outdir / "payload"
+    if not payload.is_dir():
+        raise ConfigError(
+            f"payload directory not found: {payload} (expected "
+            "<outdir>/payload/ built by `just data-pack`)"
+        )
+    parse_calver(version)
+    short = _repo_short_name(repo)
+    archive_name = f"{short}-data-{version}.tar.zst"
+    archive_path = outdir / archive_name
+
+    members = _walk_payload(payload)
+    if len(members) < min_files:
+        raise DataReleaseError(
+            f"file_count {len(members)} below minimum {min_files}: refuse to "
+            "publish an underfilled dataset"
+        )
+    relpaths = [rel for rel, _ in members]
+    _check_case_collisions(relpaths)
+
+    files: dict[str, dict[str, object]] = {}
+    for relpath, abs_path in members:
+        digest, size = _sha256_file(abs_path)
+        files[relpath] = {"sha256": digest, "size": size}
+
+    arch_sha, arch_size = _write_deterministic_archive(archive_path, members)
+    if arch_size > ARCHIVE_SIZE_CEILING:
+        archive_path.unlink(missing_ok=True)
+        raise DataReleaseError(
+            f"Archive {archive_name} is {arch_size} bytes, over the "
+            f"{ARCHIVE_SIZE_CEILING}-byte (2 GiB) per-asset ceiling; "
+            "sharding is not supported yet"
+        )
+
+    # Set-equality gate: re-read what we just wrote.
+    archive_members = set(_read_archive_members(archive_path))
+    manifest_keys = set(files)
+    if archive_members != manifest_keys:
+        raise DataReleaseError(_format_set_diff(archive_members, manifest_keys))
+
+    manifest: dict[str, object] = {
+        "schema": 1,
+        "repo": repo,
+        "tag": tag,
+        "version": version,
+        "file_count": len(files),
+        "files": files,
+        "archives": [
+            {"name": archive_name, "sha256": arch_sha, "size": arch_size},
+        ],
+    }
+    (outdir / "MANIFEST.json").write_bytes(_canonical_manifest_bytes(manifest))
+    return manifest
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Sign: shell out to minisign, then self-verify
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def _which_minisign() -> str | None:
+    """Return the resolved ``minisign`` path, or ``None`` if not on PATH.
+
+    Kept as its own function so tests can monkeypatch the lookup without
+    touching the binary cache used by :func:`shutil.which`.
+    """
+    return shutil.which("minisign")
+
+
+def _resolve_pubkey(flag: str | None, root: Path | None = None) -> Path:
+    """Resolve the committed public key path.
+
+    Precedence: ``--pubkey`` > ``DEVKIT_DATA_PUBKEY`` >
+    ``docs/security/data-signing-key.pub`` under ``root`` / cwd.
+    """
+    raw = flag or os.environ.get(PUBKEY_ENV) or DEFAULT_PUBKEY_PATH
+    path = Path(raw)
+    if not path.is_absolute():
+        path = (root or Path.cwd()) / path
+    return path
+
+
+def _read_manifest_identity(outdir: Path) -> dict[str, str]:
+    """Pull (repo, tag, version, manifest_sha256) out of a built MANIFEST."""
+    manifest_path = outdir / "MANIFEST.json"
+    if not manifest_path.is_file():
+        raise ConfigError(f"MANIFEST.json not found in {outdir}; run `package` first")
+    raw = manifest_path.read_bytes()
+    try:
+        manifest = json.loads(raw.decode("utf-8"))
+    except json.JSONDecodeError as error:
+        raise DataReleaseError(
+            f"{manifest_path}: not valid JSON ({error.msg})"
+        ) from error
+    for key in ("repo", "tag", "version"):
+        if not isinstance(manifest.get(key), str):
+            raise DataReleaseError(f"{manifest_path}: missing or non-string {key!r}")
+    return {
+        "repo": manifest["repo"],
+        "tag": manifest["tag"],
+        "version": manifest["version"],
+        "manifest_sha256": _sha256_bytes(raw),
+    }
+
+
+def _run_minisign(
+    argv: list[str],
+    *,
+    password: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run ``minisign`` with ``password`` fed over stdin when set."""
+    stdin = (password + "\n") if password is not None else None
+    return subprocess.run(  # noqa: S603 -- argv built from literals + resolved paths
+        argv,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def sign_manifest(
+    outdir: Path,
+    *,
+    secret_key: str,
+    pubkey: str | None = None,
+    password_env: str | None = None,
+) -> Path:
+    """Sign ``MANIFEST.json`` with minisign and self-verify.
+
+    Writes ``MANIFEST.json.minisig`` next to the manifest. The trusted
+    comment binds ``repo``/``tag``/``version``/``manifest_sha256``. After
+    signing, the signature is immediately verified against the committed
+    public key (``DEVKIT_DATA_PUBKEY`` / default); a failed verify raises
+    :class:`DataReleaseError` with the minisign output in the message.
+    """
+    outdir = Path(outdir)
+    binary = _which_minisign()
+    if binary is None:
+        raise ConfigError(
+            "minisign binary not found on PATH; install it (nix: "
+            "`nix shell nixpkgs#minisign -c data-release sign …`)"
+        )
+    manifest_path = outdir / "MANIFEST.json"
+    sig_path = outdir / "MANIFEST.json.minisig"
+    identity = _read_manifest_identity(outdir)
+    trusted_comment = (
+        f"repo={identity['repo']} tag={identity['tag']} "
+        f"version={identity['version']} manifest_sha256={identity['manifest_sha256']}"
+    )
+    pubkey_path = _resolve_pubkey(pubkey)
+    if not pubkey_path.is_file():
+        raise ConfigError(f"Public key file not found: {pubkey_path}")
+
+    password: str | None = None
+    if password_env:
+        password = os.environ.get(password_env)
+        if password is None:
+            raise ConfigError(f"--password-env {password_env}: that env var is not set")
+
+    sign_cmd = [
+        binary,
+        "-S",
+        "-s",
+        secret_key,
+        "-m",
+        str(manifest_path),
+        "-x",
+        str(sig_path),
+        "-t",
+        trusted_comment,
+    ]
+    signed = _run_minisign(sign_cmd, password=password)
+    if signed.returncode != 0:
+        sig_path.unlink(missing_ok=True)
+        raise DataReleaseError(
+            f"minisign -S failed (exit {signed.returncode}):\n{signed.stderr.strip()}"
+        )
+
+    verify_cmd = [
+        binary,
+        "-V",
+        "-m",
+        str(manifest_path),
+        "-x",
+        str(sig_path),
+        "-p",
+        str(pubkey_path),
+        "-q",
+    ]
+    verified = _run_minisign(verify_cmd)
+    if verified.returncode != 0:
+        sig_path.unlink(missing_ok=True)
+        raise DataReleaseError(
+            "Signature we just wrote does not verify against the committed "
+            f"public key ({pubkey_path}): refusing to upload. minisign said:"
+            f"\n{verified.stderr.strip() or verified.stdout.strip()}"
+        )
+    return sig_path
+
+
+# ────────────────────────────────────────────────────────────────────────────
 # CLI
 # ────────────────────────────────────────────────────────────────────────────
 
@@ -534,13 +974,22 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="data-release",
         description=(
-            "Manage the data release lane (ADR-data-release-lane). This "
-            "build ships the 'version' subcommand group; packaging, "
-            "signing, verification and reconcile land in a follow-up."
+            "Manage the data release lane (ADR-data-release-lane). "
+            "Subcommand groups: version, package, sign, verify, "
+            "reconcile, preflight."
         ),
     )
     subparsers = parser.add_subparsers(dest="group", required=True)
 
+    _add_version_group(subparsers)
+    _add_package_parser(subparsers)
+    _add_sign_parser(subparsers)
+
+    return parser
+
+
+def _add_version_group(subparsers: argparse._SubParsersAction) -> None:
+    """``data-release version {get,next,write,check}``."""
     version = subparsers.add_parser(
         "version",
         help="Read, compute, write or validate the data version",
@@ -604,7 +1053,56 @@ def _build_parser() -> argparse.ArgumentParser:
         help="UTC date YYYYMMDD for the stale-month check (default: today)",
     )
 
-    return parser
+
+def _add_package_parser(subparsers: argparse._SubParsersAction) -> None:
+    """``data-release package <outdir> --version V --tag T --repo R``."""
+    p = subparsers.add_parser(
+        "package",
+        help="Build the deterministic tar.zst and canonical MANIFEST.json",
+    )
+    p.add_argument("outdir", help="Output directory (holds payload/ already)")
+    p.add_argument("--version", required=True, help="CalVer version (e.g. 2026.12.0)")
+    p.add_argument("--tag", required=True, help="Full data tag (prefix + version)")
+    p.add_argument("--repo", required=True, help="owner/name (archive stem = name)")
+    p.add_argument(
+        "--min-files",
+        type=int,
+        default=1,
+        help="Minimum number of payload files to accept (default: 1)",
+    )
+
+
+def _add_sign_parser(subparsers: argparse._SubParsersAction) -> None:
+    """``data-release sign <outdir> --secret-key FILE``."""
+    p = subparsers.add_parser(
+        "sign",
+        help="Sign MANIFEST.json with minisign and self-verify against the committed key",
+    )
+    p.add_argument("outdir", help="Directory containing the built MANIFEST.json")
+    p.add_argument(
+        "--secret-key",
+        required=True,
+        help=(
+            "Path to the minisign secret key file (CI sources this from "
+            f"${SIGNING_KEY_ENV})"
+        ),
+    )
+    p.add_argument(
+        "--password-env",
+        default=None,
+        help=(
+            "Env var carrying the key password (defaults to feeding none; "
+            f"CI uses ${SIGNING_KEY_PASSWORD_ENV})"
+        ),
+    )
+    p.add_argument(
+        "--pubkey",
+        default=None,
+        help=(
+            "Public key to verify against after signing (overrides "
+            f"${PUBKEY_ENV}; default: {DEFAULT_PUBKEY_PATH})"
+        ),
+    )
 
 
 def _today() -> str:
@@ -690,11 +1188,49 @@ def _cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_package(args: argparse.Namespace) -> int:
+    outdir = Path(args.outdir)
+    manifest = build_package(
+        outdir,
+        version=args.version,
+        tag=args.tag,
+        repo=args.repo,
+        min_files=args.min_files,
+    )
+    manifest_bytes = (outdir / "MANIFEST.json").read_bytes()
+    print(f"version={manifest['version']}")
+    print(f"tag={manifest['tag']}")
+    archive = manifest["archives"][0]
+    print(f"archive={archive['name']}")
+    print(f"archive_sha256={archive['sha256']}")
+    print(f"archive_size={archive['size']}")
+    print(f"file_count={manifest['file_count']}")
+    print(f"manifest_sha256={_sha256_bytes(manifest_bytes)}")
+    return 0
+
+
+def _cmd_sign(args: argparse.Namespace) -> int:
+    outdir = Path(args.outdir)
+    sig = sign_manifest(
+        outdir,
+        secret_key=args.secret_key,
+        pubkey=args.pubkey,
+        password_env=args.password_env,
+    )
+    print("signature=ok")
+    print(f"signature_path={sig}")
+    return 0
+
+
+# Groups with a single action pass through ``action=None`` from argparse;
+# the lookup key uses an empty string so the table stays uniform.
 _ACTIONS = {
     ("version", "get"): _cmd_get,
     ("version", "next"): _cmd_next,
     ("version", "write"): _cmd_write,
     ("version", "check"): _cmd_check,
+    ("package", None): _cmd_package,
+    ("sign", None): _cmd_sign,
 }
 
 
@@ -709,14 +1245,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         # argparse already printed usage or help text on stderr/stdout.
         code = error.code
         return code if isinstance(code, int) else 2
-    handler = _ACTIONS.get((args.group, args.action))
+    action = getattr(args, "action", None)
+    handler = _ACTIONS.get((args.group, action))
     if handler is None:  # pragma: no cover -- argparse rejects first
-        parser.error(f"unknown command: {args.group} {args.action}")
+        parser.error(f"unknown command: {args.group} {action}")
     try:
         return handler(args)
     except ConfigError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
+    except IncompleteError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 3
     except DataReleaseError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
