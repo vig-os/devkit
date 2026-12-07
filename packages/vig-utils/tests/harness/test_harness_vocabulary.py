@@ -128,3 +128,38 @@ def test_severity_urgency_follows_section_5():
 )
 def test_vocabulary_rejections(extra: str, expected: str):
     assert expected in rejection(extra)
+
+
+def test_severities_order_by_urgency_with_derived_between_backlog_and_next():
+    """Kills: an added severity sorting by declaration instead of by its urgency.
+
+    The #2121 ruling: backlog < derived < next < attached < blocking, and an added
+    severity sorts after the defaults of the same urgency.
+    """
+    vocab = vocabulary(
+        """\
+        triage: {urgency: [critical, blocking, attached, next, backlog]}
+        tracking:
+          vocabulary:
+            severities: {add: [{name: urgent, urgency: critical},
+                               {name: severe, urgency: blocking},
+                               {name: soon, urgency: next},
+                               {name: minor, urgency: derived},
+                               {name: someday, urgency: backlog}]}
+        """,
+    )
+    assert vocab.ordered_severities() == (
+        *("someday", "deferred", "minor", "soon", "attached"),
+        *("blocking", "severe", "urgent"),
+    )
+    assert vocab.meets("next", "next")
+    assert vocab.meets("attached", "next")
+    assert not vocab.meets("backlog", "next")
+
+
+def test_reserved_urgencies_keep_their_relative_order():
+    """Kills: a triage.urgency that reorders the reserved four, breaking the floor."""
+    assert (
+        "triage.urgency must list blocking, attached, next, backlog in that order"
+        in rejection("triage: {urgency: [blocking, next, attached, backlog]}\n")
+    )

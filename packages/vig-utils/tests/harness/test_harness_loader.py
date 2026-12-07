@@ -169,3 +169,18 @@ def test_an_empty_header_value_does_not_end_the_header(tmp_path: Path, empty: st
     write_repo(tmp_path, adr=f"# T\n- Status: accepted\n{empty}\n- Areas: core\n\nx\n")
     (adr,) = load_config(WorkTree(tmp_path)).adrs
     assert (adr.status, adr.scope, adr.areas) == ("accepted", (), ("core",))
+
+
+def test_yaml_reads_booleans_the_yaml_1_2_way(tmp_path: Path):
+    """Kills: ``on: owner`` read as the YAML 1.1 boolean key True, and ``yes`` as true."""
+    write_repo(
+        tmp_path,
+        now="updated: 2026-12-07\nfocus: []\nwaiting: [{key: a, on: owner}]\nnotes: []\n",
+    )
+    assert load_config(WorkTree(tmp_path)).now["waiting"] == [
+        {"key": "a", "on": "owner"}
+    ]
+    write_repo(tmp_path, harness_extra="tracking: {sync_issues: yes}\n")
+    assert "$.tracking.sync_issues: 'yes' is not of type 'boolean'" in errors_of(
+        tmp_path
+    )
