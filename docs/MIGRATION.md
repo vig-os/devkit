@@ -1589,11 +1589,17 @@ pin, the run logs a notice and the adoption PR body opens with a **Major version
 crossing** line. Read that release's notes and its section of this guide before
 merging.
 
-The guard ships in the scaffolded workflow, which is the copy from your pinned
-release: it protects a repo from the first adoption of a release that contains
-it. A pin older than that still resolves the newest release of any major; to
-stay on the current major, set `DEVKIT_AUTO_UPGRADE=false` until you have
-adopted a release with the guard, then remove it.
+**When the guard takes effect.** Scheduled runs always use your **default
+branch's** copy of `devkit-upgrade.yml`, so the guard applies from the first
+scheduled run whose default-branch workflow contains it. Under trunk that is
+the run after you merge the adoption PR of a release with the guard. Under
+gitflow the adoption PR lands on `dev`, and `main` keeps the old copy, which
+still resolves the newest release of any major, until your own next release
+from `dev` to `main`. To stay on the current major until then, set
+`DEVKIT_AUTO_UPGRADE=false`, and remove it only once `main` carries the guarded
+workflow. As a backstop for copies without the guard, devkit plans to publish
+2.x releases without marking them "latest" for a transition period
+([#2135](https://github.com/vig-os/devkit/issues/2135)).
 
 ### Upgrade preflight guard and preview
 

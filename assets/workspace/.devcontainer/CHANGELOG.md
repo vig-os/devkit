@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The weekly `devkit-upgrade.yml` run now lists devkit's releases and adopts the newest final release whose major matches your `DEVKIT_VERSION` pin, instead of `releases/latest`. A 1.x repo keeps receiving 1.x releases after 2.0.0 ships, and never gets a scheduled 2.0.0 adoption PR.
   - Crossing a major takes a `workflow_dispatch` with an explicit `version`. The run logs the crossing and the adoption PR body flags it. See [MIGRATION.md](https://github.com/vig-os/devkit/blob/main/docs/MIGRATION.md#scheduled-upgrades-stay-within-your-major).
   - The version decision moved into the managed `.github/scripts/devkit-upgrade-target.sh` helper, part of the `devkit-upgrade` feature group. Malformed pins, dispatch versions and release lists fail the run; malformed release tags are never selected.
-  - The guard protects a repo from its first adoption of this release on. A repo pinned to an older release that wants to stay on 1.x sets `DEVKIT_AUTO_UPGRADE=false` until it has adopted this release.
+  - Scheduled runs use the default branch's copy of the workflow, so the guard takes effect from the first scheduled run whose default-branch workflow contains it: under trunk on adoption, under gitflow after your next release from `dev` to `main`. To stay on 1.x until then, keep or set `DEVKIT_AUTO_UPGRADE=false`. As a backstop for copies without the guard, devkit plans to publish 2.x releases without marking them "latest" for a transition period ([#2135](https://github.com/vig-os/devkit/issues/2135)).
 
 ### Deprecated
 
