@@ -34,9 +34,9 @@ import re._parser as regex_parser
 from re._constants import AT, AT_BEGINNING, AT_END, MAXREPEAT
 
 import pytest
+from harness_fixtures import TYPED
 from vig_utils.harness.contract import schema
 
-TYPED = ("type", "$ref", "enum", "const")
 SKIPPED = ("if", "not")
 # A property no value can satisfy: absent by rule. jsonschema 4 drops the key from
 # the error path of a ``false`` subschema, so the schema spells it ``{"not": {}}``.
@@ -353,3 +353,9 @@ def test_the_walk_flags_holes_outside_the_plain_keywords(node: dict, finding: st
 
 def test_an_anchored_alternation_inside_a_group_is_fine():
     assert free_strings({"type": "string", "pattern": "^(a|b)$"}) == []
+
+
+def test_the_version_pattern_bounds_itself_without_max_length():
+    """Prerelease and build segments are bounded, not just the whole string."""
+    pattern = EVENTS["$defs"]["version"]["properties"]["stringValue"]["pattern"]
+    assert regex_parser.parse(pattern).getwidth()[1] < MAXREPEAT
