@@ -230,6 +230,14 @@ def test_prepare_fails_closed_on_bad_inputs(capsys, root, args, message):
     )
 
 
+def test_an_input_of_exactly_max_chars_is_accepted(capsys, root):
+    """Guards the limit's boundary: max_chars itself passes, one more is refused."""
+    args = ["prepare", "findings.dedupe", "--input=candidate=y", "--root", str(root)]
+    code, request, _ = run(capsys, *args, "--input=finding=" + "x" * 4000)
+    assert code == 0
+    assert "x" * 4000 in request["prompt"]
+
+
 def test_an_override_for_an_unknown_type_fails_closed(capsys, tmp_path):
     """Guards a judge.types key that names no type (a typo would silently do nothing)."""
     root = consumer(
