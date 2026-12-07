@@ -15,6 +15,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import ssl
 from typing import TYPE_CHECKING
 
 import pytest
@@ -25,7 +26,7 @@ from vig_utils.harness.cli import main
 if TYPE_CHECKING:
     from pathlib import Path
 
-KEY = "sk-test-SENTINEL-do-not-leak-7f3a"
+KEY = "Q7zX9vK2mW4pR8tY3nB6hJ5c"
 MODEL = "Haiku-Test-Model"
 INPUTS = ("--input=finding=new text", "--input=candidate=old text")
 
@@ -41,10 +42,12 @@ class FakeAPI:
     def __init__(self) -> None:
         self.replies: list = []
         self.requests: list[dict] = []
+        self.connections: list[dict] = []
         self.open = 0
 
-    def __call__(self, host, timeout=None):
+    def __call__(self, host, timeout=None, **kwargs):
         self.open += 1
+        self.connections.append(kwargs)
         return _Connection(self, host, timeout)
 
 
@@ -151,9 +154,16 @@ def state_files(root: Path) -> dict[str, str]:
     }
 
 
-def assert_no_secret(root: Path, *texts: str) -> None:
+def fragments(key: str, size: int = 6) -> set[str]:
+    """Every ``size``-character substring of ``key``: a partial leak is a leak."""
+    return {key[i : i + size] for i in range(len(key) - size + 1)}
+
+
+def assert_no_secret(root: Path, *texts: str, key: str = KEY) -> None:
+    """No 6+ character piece of ``key`` in ``texts``, state or events."""
     for text in (*texts, *state_files(root).values()):
-        assert KEY not in text
+        leaked = [piece for piece in fragments(key) if piece in text]
+        assert leaked == [], leaked
 
 
 # --- the Haiku path ------------------------------------------------------------
@@ -236,7 +246,7 @@ def test_each_sample_is_one_independent_messages_request(capsys, tmp_path, api):
         assert request["timeout"] is not None
         assert request["timeout"] > 0
         body = request["body"]
-        assert body["model"] == MODEL
+        assert body["model"] == MODEL.lower(), "the id record stores is the id sent"
         assert body["max_tokens"] > 0
         ((message,),) = [body["messages"]]
         assert message["role"] == "user"
@@ -470,3 +480,68 @@ def test_run_applies_the_types_escalation(capsys, tmp_path, api):
     assert (out["label"], out["confidence"]) == ("not_derivable", 1.0)
     assert (out["escalate"], out["to"]) == (True, "owner")
     assert emitted(root)[0][1]["escalation_reason"] == "owner_only"
+
+
+@pytest.mark.usefixtures("keyed")
+def test_the_connection_verifies_the_server_certificate(capsys, tmp_path, api):
+    """Guards TLS: every connection gets a context that checks the chain and host."""
+    root = judge_root(tmp_path)
+    api.replies = ["duplicate"] * 3
+    dedupe(capsys, root)
+    assert len(api.connections) == 3
+    for kwargs in api.connections:
+        context = kwargs["context"]
+        assert isinstance(context, ssl.SSLContext)
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname is True
+
+
+# --- a malformed key never reaches a header, a traceback or a log -------------
+
+BAD_KEYS = {
+    "trailing CR": "Zr8Kq2Vw7Xn4Bt9Lm3Pj\r",
+    "inner LF": "Hy6Dc1Fg8\nSw5Ue2Ra7Qk",
+    "non-ASCII": "Mv3Nx9Jb4\u00fcTp6Wz1Gs",
+    "non-latin-1": "Ck5Ld8Ef2\u2603Yh7Oa4Iu",
+    "inner space": "Bn2Vc6Xz9 Ka3Sd7Fg1Hj",
+}
+# The keys http.client itself rejects in ``request``, before it connects.
+HEADER_ERRORS = ("trailing CR", "inner LF", "non-latin-1")
+
+
+@pytest.mark.parametrize(
+    "judge",
+    [f"{{model: {MODEL}}}", f"{{provider: haiku, model: {MODEL}}}"],
+    ids=["auto", "haiku pinned"],
+)
+@pytest.mark.parametrize("bad", list(BAD_KEYS.values()), ids=list(BAD_KEYS))
+def test_a_malformed_key_is_a_key_free_config_error(
+    capsys, tmp_path, api, monkeypatch, bad, judge
+):
+    """Guards the key check at the env read: exit 1, nothing sent, no piece of the key shown."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", bad)
+    root = judge_root(tmp_path, judge)
+    code, out, err = dedupe(capsys, root)
+    assert (code, out) == (1, None)
+    assert "ANTHROPIC_API_KEY is not a valid API key" in err
+    assert api.requests == []
+    assert state_files(root) == {}
+    assert_no_secret(root, err, key=bad)
+
+
+@pytest.mark.parametrize("bad", [BAD_KEYS[k] for k in HEADER_ERRORS], ids=HEADER_ERRORS)
+def test_the_transport_turns_a_header_error_into_a_key_free_haiku_error(bad):
+    """Guards the second defence: http.client's header ValueError never escapes with the key.
+
+    The real ``HTTPSConnection`` validates headers in ``request`` before it
+    connects, so this reaches no network.
+    """
+    with pytest.raises(haiku.HaikuError) as raised:
+        haiku.sample("prompt", "model", bad, ["a"])
+    text = (
+        str(raised.value)
+        + repr(raised.value.__cause__)
+        + repr(raised.value.__context__)
+    )
+    assert raised.value.__cause__ is None
+    assert [piece for piece in fragments(bad) if piece in text] == []
