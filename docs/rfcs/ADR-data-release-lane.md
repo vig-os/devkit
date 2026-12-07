@@ -113,8 +113,8 @@ then runs `data-release package` and produces, in `<outdir>/`:
 
 | Asset | Content |
 |---|---|
-| `<repo>-data-<version>.tar.zst` | Deterministic tar of `payload/`: members sorted, `mtime=0`, uid/gid 0, no user or group names, mode 0644/0755, zstd level 19 via stdlib `compression.zstd`. |
-| `MANIFEST.json` | `{"schema": 1, "repo", "tag", "version", "file_count", "files": {relpath: {"sha256", "size"}}, "archives": [{"name", "sha256", "size"}]}`. Canonical JSON: sorted keys, `\n`-terminated. |
+| `<name>-data-<version>.tar.zst` (`<name>` = the repo name after `/`) | Deterministic ustar of `payload/`: members sorted, `mtime=0`, uid/gid 0, no user or group names, mode 0644/0755, zstd level 19 via stdlib `compression.zstd`. |
+| `MANIFEST.json` | `{"schema": 1, "repo", "tag", "version", "file_count", "files": {relpath: {"sha256", "size"}}, "archives": [{"name", "sha256", "size"}]}`. Canonical JSON: sorted keys, 2-space indent, UTF-8, `\n`-terminated. |
 | `MANIFEST.json.minisig` | minisign signature over `MANIFEST.json`. Trusted comment: `repo=<r> tag=<t> version=<v> manifest_sha256=<hex>`. |
 
 These gates are hard failures:
@@ -133,8 +133,9 @@ These gates are hard failures:
 One signature covers everything. The manifest carries the archive digests and
 the release identity, and the signature covers the manifest bytes. The trusted
 comment repeats the identity so a reader can check it before parsing JSON.
-Signing key material is written to `RUNNER_TEMP` under `umask 077`, with a
-`shred` trap.
+The signing key comes from the secrets `DATA_SIGNING_KEY` (minisign secret key)
+and `DATA_SIGNING_KEY_PASSWORD`. Key material is written to `RUNNER_TEMP` under
+`umask 077`, with a `shred` trap.
 
 ### 4. Workflows
 
