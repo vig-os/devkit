@@ -131,6 +131,19 @@ def _install_gh_mock(
     return calls
 
 
+def _install_download_mock(monkeypatch: pytest.MonkeyPatch, source_dir: Path) -> None:
+    """Replace :func:`dr._download` with a filesystem copy from ``source_dir``."""
+
+    def fake_download(url: str, target: Path, *, chunk: int = 0) -> None:
+        name = url.rsplit("/", 1)[1]
+        source = source_dir / name
+        if not source.is_file():
+            raise dr.DataReleaseError(f"Download failed for {url}: HTTP 404 Not Found")
+        target.write_bytes(source.read_bytes())
+
+    monkeypatch.setattr(dr, "_download", fake_download)
+
+
 def _invoke(argv: list[str]) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     old_out, old_err = os.sys.stdout, os.sys.stderr
@@ -160,18 +173,7 @@ def test_reconcile_published_and_complete_exits_0(
 ) -> None:
     manifest = _build_published_release(tmp_path, minisign_keypair)
     _install_gh_mock(monkeypatch, _make_release_payload(tmp_path, manifest))
-    # Mock verify_tag_via_download so it reads from the local tmp_path.
-    monkeypatch.setattr(
-        dr,
-        "verify_tag_via_download",
-        lambda tag, *, repo, pubkey, workdir: dr.verify_release(
-            manifest_path=tmp_path / "MANIFEST.json",
-            sig_path=tmp_path / "MANIFEST.json.minisig",
-            archive_dir=tmp_path,
-            pubkey=pubkey,
-            expected_tag=tag,
-        ),
-    )
+    _install_download_mock(monkeypatch, tmp_path)
     _write_version_file(tmp_path, "2026.12.0")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DEVKIT_DATA_VERSION_SOURCE", "data/catalog.json#/data_version")
@@ -233,6 +235,7 @@ def test_reconcile_missing_asset_exits_1(
     # Drop the archive.
     body["assets"] = [a for a in body["assets"] if "tar.zst" not in a["name"]]  # type: ignore[index]
     _install_gh_mock(monkeypatch, body)
+    _install_download_mock(monkeypatch, tmp_path)
     _write_version_file(tmp_path, "2026.12.0")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DEVKIT_DATA_VERSION_SOURCE", "data/catalog.json#/data_version")
@@ -252,6 +255,7 @@ def test_reconcile_asset_state_not_uploaded_exits_1(
         if "tar.zst" in asset["name"]:  # type: ignore[index]
             asset["state"] = "new"  # type: ignore[index]
     _install_gh_mock(monkeypatch, body)
+    _install_download_mock(monkeypatch, tmp_path)
     _write_version_file(tmp_path, "2026.12.0")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DEVKIT_DATA_VERSION_SOURCE", "data/catalog.json#/data_version")
@@ -271,6 +275,7 @@ def test_reconcile_asset_digest_mismatch_exits_1(
         if asset["name"] == "MANIFEST.json":  # type: ignore[index]
             asset["digest"] = "sha256:" + "0" * 64  # type: ignore[index]
     _install_gh_mock(monkeypatch, body)
+    _install_download_mock(monkeypatch, tmp_path)
     _write_version_file(tmp_path, "2026.12.0")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DEVKIT_DATA_VERSION_SOURCE", "data/catalog.json#/data_version")
@@ -290,18 +295,7 @@ def test_reconcile_asset_digest_null_is_warning_not_failure(
         if asset["name"] == "MANIFEST.json":  # type: ignore[index]
             asset["digest"] = None  # type: ignore[index]
     _install_gh_mock(monkeypatch, body)
-    # Verify step reads from tmp_path (the "release").
-    monkeypatch.setattr(
-        dr,
-        "verify_tag_via_download",
-        lambda tag, *, repo, pubkey, workdir: dr.verify_release(
-            manifest_path=tmp_path / "MANIFEST.json",
-            sig_path=tmp_path / "MANIFEST.json.minisig",
-            archive_dir=tmp_path,
-            pubkey=pubkey,
-            expected_tag=tag,
-        ),
-    )
+    _install_download_mock(monkeypatch, tmp_path)
     _write_version_file(tmp_path, "2026.12.0")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DEVKIT_DATA_VERSION_SOURCE", "data/catalog.json#/data_version")

@@ -1362,6 +1362,333 @@ def verify_tag_via_download(
 
 
 # ────────────────────────────────────────────────────────────────────────────
+# Reconcile: the weekly invariant check (uses gh api)
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def _run_gh_api(
+    argv: list[str],
+    **kwargs: object,
+) -> subprocess.CompletedProcess[str]:
+    """Run a ``gh api`` command.
+
+    Kept as a module-level function so tests can monkeypatch the exact
+    attribute instead of the global :mod:`subprocess` symbol.
+    """
+    return subprocess.run(  # noqa: S603, S607 -- gh on PATH; argv built from literals
+        argv,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+class _GhNotFoundError(Exception):
+    """``gh api`` returned a 404."""
+
+
+class _GhApiError(Exception):
+    """``gh api`` returned something that is not 200 or 404."""
+
+
+def _gh_api_json(path: str) -> object:
+    """``gh api <path>``: returns parsed JSON, raises :class:`_GhNotFoundError` on 404.
+
+    Anything else that isn't success raises :class:`_GhApiError`. The
+    404 vs. 500 distinction drives the reconcile exit-code contract:
+    404 is "not published" (exit 1), 500 is "couldn't determine" (exit 2).
+    """
+    result = _run_gh_api(["gh", "api", path])
+    if result.returncode == 0:
+        try:
+            return json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            raise _GhApiError(f"gh api {path}: bad JSON ({error.msg})") from error
+    stderr = (result.stderr or "").strip()
+    if "404" in stderr or "Not Found" in stderr:
+        raise _GhNotFoundError(stderr)
+    raise _GhApiError(stderr or f"gh api {path} exited {result.returncode}")
+
+
+@dataclass(frozen=True)
+class ReconcileResult:
+    status: str  # ok | violated | undetermined
+    tag: str
+    reasons: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+def _render_reconcile_report(result: ReconcileResult) -> str:
+    """Format the ``--report`` body consumed by the tracking issue."""
+    lines = [
+        f"# Data-release reconcile report for `{result.tag}`",
+        "",
+        f"**Status:** `{result.status}`",
+        "",
+    ]
+    if result.reasons:
+        lines.append("## Reasons")
+        lines.extend(f"- {reason}" for reason in result.reasons)
+        lines.append("")
+    if result.warnings:
+        lines.append("## Warnings")
+        lines.extend(f"- {warning}" for warning in result.warnings)
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _reconcile_assets(
+    release: dict[str, object],
+    manifest_names: set[str],
+    manifest_digests: dict[str, str],
+) -> tuple[list[str], list[str]]:
+    """Check release assets against the expected manifest.
+
+    Returns ``(reasons, warnings)``: reasons that fail the invariant,
+    and warnings (null digest for a declared asset).
+    """
+    reasons: list[str] = []
+    warnings: list[str] = []
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        reasons.append("Release has no 'assets' list")
+        return reasons, warnings
+    by_name: dict[str, dict[str, object]] = {}
+    for asset in assets:
+        if isinstance(asset, dict) and isinstance(asset.get("name"), str):
+            by_name[asset["name"]] = asset
+    required = manifest_names | {"MANIFEST.json", "MANIFEST.json.minisig"}
+    for name in sorted(required):
+        if name not in by_name:
+            reasons.append(f"Asset missing from release: {name}")
+            continue
+        asset = by_name[name]
+        state = asset.get("state")
+        if state != "uploaded":
+            reasons.append(f"Asset {name!r} state is {state!r}, expected 'uploaded'")
+        digest = asset.get("digest")
+        if digest is None:
+            warnings.append(
+                f"Asset {name!r}: digest is null (GitHub did not fingerprint it)"
+            )
+        elif name in manifest_digests:
+            expected = f"sha256:{manifest_digests[name]}"
+            if digest != expected:
+                reasons.append(
+                    f"Asset {name!r} digest mismatch: release says {digest!r}, "
+                    f"manifest says {expected!r}"
+                )
+    return reasons, warnings
+
+
+def reconcile(
+    *,
+    repo: str,
+    source: str | None = None,
+    tag_prefix: str | None = None,
+    pubkey: str | None = None,
+) -> ReconcileResult:
+    """Check the ADR §4 invariant for the version claimed on the default branch."""
+    path, pointer = resolve_source(source)
+    version = read_json_pointer(path, pointer)
+    parse_calver(version)
+    prefix = resolve_tag_prefix(tag_prefix)
+    tag = f"{prefix}{version}"
+    try:
+        release = _gh_api_json(f"repos/{repo}/releases/tags/{tag}")
+    except _GhNotFoundError:
+        reason = f"Release {tag!r} not found on {repo} (HTTP 404)"
+        return ReconcileResult(status="violated", tag=tag, reasons=(reason,))
+    except _GhApiError as error:
+        # The API itself is down or returned a non-404 error: we cannot
+        # determine whether the invariant holds. Maps to exit 2.
+        raise ConfigError(
+            f"gh api failed while looking up {repo} release {tag}: {error}"
+        ) from error
+    if not isinstance(release, dict):
+        raise DataReleaseError(
+            f"gh api returned non-object for releases/tags/{tag}: {type(release).__name__}"
+        )
+    reasons: list[str] = []
+    warnings: list[str] = []
+    if release.get("draft"):
+        reasons.append(f"Release {tag!r} is a draft")
+    # Pull the manifest's own view of the assets to check digests.
+    manifest_names: set[str] = set()
+    manifest_digests: dict[str, str] = {}
+    pubkey_path = Path(pubkey) if pubkey else _resolve_pubkey(None)
+    # Download MANIFEST.json alone so we can enumerate the archives
+    # without pulling the whole release. We need the archive digests
+    # from the manifest to check the assets' GitHub digests.
+    import tempfile
+
+    workdir = Path(tempfile.mkdtemp(prefix="data-release-reconcile-"))
+    try:
+        try:
+            _download(
+                _github_asset_url(repo, tag, "MANIFEST.json"),
+                workdir / "MANIFEST.json",
+            )
+        except DataReleaseError as error:
+            reasons.append(f"Could not download MANIFEST.json: {error}")
+        else:
+            manifest, _raw = _load_manifest(workdir / "MANIFEST.json")
+            archives = manifest.get("archives", [])
+            if isinstance(archives, list):
+                for entry in archives:
+                    if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                        manifest_names.add(entry["name"])
+                        if isinstance(entry.get("sha256"), str):
+                            manifest_digests[entry["name"]] = entry["sha256"]
+            manifest_digests["MANIFEST.json"] = _sha256_file(workdir / "MANIFEST.json")[
+                0
+            ]
+        asset_reasons, asset_warnings = _reconcile_assets(
+            release, manifest_names, manifest_digests
+        )
+        reasons.extend(asset_reasons)
+        warnings.extend(asset_warnings)
+        # If we got this far without a structural problem, verify the
+        # whole bundle end-to-end.
+        if not reasons:
+            try:
+                verify_tag_via_download(
+                    tag, repo=repo, pubkey=pubkey_path, workdir=workdir
+                )
+            except DataReleaseError as error:
+                reasons.append(f"verify failed: {error}")
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    if reasons:
+        return ReconcileResult(
+            status="violated",
+            tag=tag,
+            reasons=tuple(reasons),
+            warnings=tuple(warnings),
+        )
+    return ReconcileResult(status="ok", tag=tag, warnings=tuple(warnings))
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Preflight: what must be true before a release-lane job can start
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def _file_is_tracked_by_git(path: Path) -> bool:
+    """Return True when ``git ls-files --error-unmatch`` finds ``path``."""
+    try:
+        result = subprocess.run(  # noqa: S603, S607
+            ["git", "ls-files", "--error-unmatch", str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return False
+    return result.returncode == 0
+
+
+_MINISIGN_PUBKEY_RE = re.compile(r"\A[A-Za-z0-9+/=]{56}\Z")
+
+
+def _is_valid_minisign_pubkey(path: Path) -> bool:
+    """Return True when ``path`` holds a plausible minisign public key.
+
+    minisign writes an untrusted comment followed by a single
+    base64-encoded line. We require that line to be 56 characters,
+    matching the 42-byte Ed25519 payload.
+    """
+    try:
+        lines = [
+            line
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line and not line.startswith("untrusted comment:")
+        ]
+    except OSError, UnicodeDecodeError:
+        return False
+    if not lines:
+        return False
+    return bool(_MINISIGN_PUBKEY_RE.match(lines[0]))
+
+
+@dataclass(frozen=True)
+class PreflightResult:
+    pairs: tuple[tuple[str, str], ...]
+    reasons: tuple[str, ...]
+
+
+def preflight(
+    *,
+    source: str | None = None,
+    pubkey: str | None = None,
+    repo: str | None = None,
+) -> PreflightResult:
+    """Collect every precondition check for a release-lane job."""
+    pairs: list[tuple[str, str]] = []
+    reasons: list[str] = []
+
+    # Version source.
+    try:
+        path, pointer = resolve_source(source)
+        value = read_json_pointer(path, pointer)
+        parse_calver(value)
+    except DataReleaseError as error:
+        pairs.append(("version_source", "invalid"))
+        reasons.append(str(error))
+    else:
+        pairs.append(("version_source", "ok"))
+        pairs.append(("version", value))
+
+    # Public key committed + parses.
+    pubkey_path = Path(pubkey) if pubkey else _resolve_pubkey(None)
+    if not pubkey_path.is_file():
+        pairs.append(("pubkey", "missing"))
+        reasons.append(f"Public key file missing: {pubkey_path}")
+    elif not _is_valid_minisign_pubkey(pubkey_path):
+        pairs.append(("pubkey", "unparsable"))
+        reasons.append(f"Public key file does not parse as minisign: {pubkey_path}")
+    else:
+        pairs.append(("pubkey", "ok"))
+    if pubkey_path.is_file():
+        tracked = _file_is_tracked_by_git(pubkey_path)
+        pairs.append(("pubkey_tracked", "ok" if tracked else "no"))
+        if not tracked:
+            reasons.append(
+                f"Public key is not tracked by git: commit {pubkey_path} "
+                "so consumers verify against a committed key"
+            )
+
+    # Signing secret env vars.
+    pairs.append(("signing_key_env", SIGNING_KEY_ENV))
+    pairs.append(("signing_key_password_env", SIGNING_KEY_PASSWORD_ENV))
+    pairs.append(
+        (
+            "signing_key_present",
+            "yes" if os.environ.get(SIGNING_KEY_ENV) else "no",
+        )
+    )
+
+    # Workflow state (only when repo is known).
+    if repo:
+        try:
+            info = _gh_api_json(f"repos/{repo}/actions/workflows/data-release.yml")
+            state = info.get("state") if isinstance(info, dict) else None
+            pairs.append(("workflow", str(state or "unknown")))
+            if state != "active":
+                reasons.append(
+                    f"Workflow data-release.yml is {state!r}, expected 'active'"
+                )
+        except _GhNotFoundError:
+            pairs.append(("workflow", "missing"))
+            reasons.append("Workflow data-release.yml not found on repo")
+        except _GhApiError as error:
+            pairs.append(("workflow", "undetermined"))
+            reasons.append(f"Could not read workflow state: {error}")
+
+    return PreflightResult(pairs=tuple(pairs), reasons=tuple(reasons))
+
+
+# ────────────────────────────────────────────────────────────────────────────
 # CLI
 # ────────────────────────────────────────────────────────────────────────────
 
@@ -1381,6 +1708,8 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_package_parser(subparsers)
     _add_sign_parser(subparsers)
     _add_verify_parser(subparsers)
+    _add_reconcile_parser(subparsers)
+    _add_preflight_parser(subparsers)
 
     return parser
 
@@ -1560,6 +1889,77 @@ def _add_verify_parser(subparsers: argparse._SubParsersAction) -> None:
     )
 
 
+def _add_reconcile_parser(subparsers: argparse._SubParsersAction) -> None:
+    """``data-release reconcile [--report FILE] [--repo R]``."""
+    p = subparsers.add_parser(
+        "reconcile",
+        help=(
+            "Check that the version claimed on the default branch is "
+            "published, complete and verified"
+        ),
+    )
+    p.add_argument(
+        "--repo",
+        default=None,
+        help="owner/name (default: resolved from $GITHUB_REPOSITORY or git remote)",
+    )
+    p.add_argument(
+        "--source",
+        default=None,
+        help=(
+            "'<repo-relative path>#<RFC 6901 JSON pointer>' (overrides "
+            f"${SOURCE_ENV} and .vig-os)"
+        ),
+    )
+    p.add_argument(
+        "--tag-prefix",
+        default=None,
+        help=f"Data tag prefix (overrides ${TAG_PREFIX_ENV}; default 'data-')",
+    )
+    p.add_argument(
+        "--pubkey",
+        default=None,
+        help=(
+            "Public key to verify against (overrides "
+            f"${PUBKEY_ENV}; default: {DEFAULT_PUBKEY_PATH})"
+        ),
+    )
+    p.add_argument(
+        "--report",
+        default=None,
+        help="Write a markdown report for the tracking issue to this path",
+    )
+
+
+def _add_preflight_parser(subparsers: argparse._SubParsersAction) -> None:
+    """``data-release preflight [--repo R]``."""
+    p = subparsers.add_parser(
+        "preflight",
+        help="Check every precondition for a release-lane job",
+    )
+    p.add_argument(
+        "--repo",
+        default=None,
+        help="owner/name; when set, the workflow's 'state' is checked too",
+    )
+    p.add_argument(
+        "--source",
+        default=None,
+        help=(
+            "'<repo-relative path>#<RFC 6901 JSON pointer>' (overrides "
+            f"${SOURCE_ENV} and .vig-os)"
+        ),
+    )
+    p.add_argument(
+        "--pubkey",
+        default=None,
+        help=(
+            "Public key to check (overrides "
+            f"${PUBKEY_ENV}; default: {DEFAULT_PUBKEY_PATH})"
+        ),
+    )
+
+
 def _today() -> str:
     return datetime.now(UTC).strftime("%Y%m%d")
 
@@ -1735,6 +2135,50 @@ def _format_verify_result(result: VerifyResult, use_json: bool) -> str:
     )
 
 
+def _cmd_reconcile(args: argparse.Namespace) -> int:
+    repo = _resolve_repo(args.repo)
+    try:
+        result = reconcile(
+            repo=repo,
+            source=args.source,
+            tag_prefix=args.tag_prefix,
+            pubkey=args.pubkey,
+        )
+    except DataReleaseError as error:
+        if args.report:
+            Path(args.report).write_text(
+                _render_reconcile_report(
+                    ReconcileResult(
+                        status="undetermined",
+                        tag="<unknown>",
+                        reasons=(str(error),),
+                    )
+                ),
+                encoding="utf-8",
+            )
+        raise
+    if args.report:
+        Path(args.report).write_text(_render_reconcile_report(result), encoding="utf-8")
+    for warning in result.warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
+    for reason in result.reasons:
+        print(f"ERROR: {reason}", file=sys.stderr)
+    print(f"status={result.status}")
+    print(f"tag={result.tag}")
+    if result.status == "ok":
+        return 0
+    return 1
+
+
+def _cmd_preflight(args: argparse.Namespace) -> int:
+    result = preflight(source=args.source, pubkey=args.pubkey, repo=args.repo)
+    for key, value in result.pairs:
+        print(f"{key}={value}")
+    for reason in result.reasons:
+        print(f"ERROR: {reason}", file=sys.stderr)
+    return 0 if not result.reasons else 1
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     manifest_path, sig_path, archive_dir, expected_tag = _resolve_verify_target(
         args.target, Path(args.target).parent or Path.cwd()
@@ -1780,6 +2224,8 @@ _ACTIONS = {
     ("package", None): _cmd_package,
     ("sign", None): _cmd_sign,
     ("verify", None): _cmd_verify,
+    ("reconcile", None): _cmd_reconcile,
+    ("preflight", None): _cmd_preflight,
 }
 
 
