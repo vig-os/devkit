@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from vig_utils.harness import events
 from vig_utils.harness.contract import schema
@@ -182,6 +184,12 @@ def rejected(doc) -> str:
 
 
 ATTRS = "$.resourceLogs[0].scopeLogs[0].logRecords[0].attributes"
+
+
+def forbidden(errors: str) -> list[str]:
+    """Attributes rejected because the record's other attributes rule them out."""
+    pattern = rf"^{re.escape(ATTRS)}\.(\w+): .* should not be valid under \{{\}}$"
+    return re.findall(pattern, errors, re.MULTILINE)
 
 
 def test_every_event_name_has_a_fixture():
@@ -384,7 +392,7 @@ def test_the_judge_self_event_carries_no_confidence():
         del self_attrs[key]
     events.validate(line("harness.judge", self_attrs))
     errors = rejected(line("harness.judge", {**self_attrs, "confidence": d(0.9)}))
-    assert f"{ATTRS}.confidence: False schema does not allow" in errors
+    assert forbidden(errors) == ["confidence"]
 
 
 @pytest.mark.parametrize(
@@ -395,7 +403,10 @@ def test_the_judge_self_event_carries_no_confidence():
     ],
 )
 def test_a_null_confidence_is_rejected(value, message: str):
-    errors = rejected(changed("harness.judge", confidence=value))
+    # Not changed(): its None means "remove the attribute".
+    errors = rejected(
+        line("harness.judge", {**FIXTURES["harness.judge"], "confidence": value})
+    )
     assert f"{ATTRS}.confidence" in errors
     assert message in errors
 
@@ -406,9 +417,9 @@ def test_calibrated_providers_require_a_confidence():
     )
     s1 = changed("harness.judge", provider=s("s1"), samples=None, model=s("clef"))
     events.validate(s1)
-    assert f"{ATTRS}.samples: False schema" in rejected(
-        changed("harness.judge", provider=s("s1"), model=s("clef"))
-    )
+    assert forbidden(
+        rejected(changed("harness.judge", provider=s("s1"), model=s("clef")))
+    ) == ["samples"]
 
 
 @pytest.mark.parametrize(
@@ -432,9 +443,9 @@ def test_escalation_reason_is_present_exactly_when_escalated():
     assert "'escalation_reason' is a required property" in rejected(
         changed("harness.judge", escalation_reason=None)
     )
-    assert f"{ATTRS}.escalation_reason: False schema" in rejected(
-        changed("harness.judge", escalated=b(False))
-    )
+    assert forbidden(rejected(changed("harness.judge", escalated=b(False)))) == [
+        "escalation_reason"
+    ]
 
 
 def test_report_keys_follow_the_pattern_and_are_capped_at_32():
@@ -472,24 +483,24 @@ def test_land_outcome_decides_refusal_and_merge_sha():
             "harness.land", outcome=s("refused"), refusal=s("head_type"), merge_sha=None
         )
     )
-    assert f"{ATTRS}.refusal: False schema" in rejected(
-        changed("harness.land", refusal=s("base"))
-    )
+    assert forbidden(rejected(changed("harness.land", refusal=s("base")))) == [
+        "refusal"
+    ]
     assert "'merge_sha' is a required property" in rejected(
         changed("harness.land", merge_sha=None)
     )
-    assert f"{ATTRS}.merge_sha: False schema" in rejected(
-        changed("harness.land", outcome=s("head_moved"))
-    )
+    assert forbidden(rejected(changed("harness.land", outcome=s("head_moved")))) == [
+        "merge_sha"
+    ]
 
 
 def test_guard_failures_are_present_exactly_on_fail():
     assert "'failures' is a required property" in rejected(
         changed("harness.prcheck", failures=None)
     )
-    assert f"{ATTRS}.failures: False schema" in rejected(
-        changed("harness.refcheck", outcome=s("pass"))
-    )
+    assert forbidden(rejected(changed("harness.refcheck", outcome=s("pass")))) == [
+        "failures"
+    ]
     events.validate(changed("harness.refcheck", outcome=s("pass"), failures=None))
 
 

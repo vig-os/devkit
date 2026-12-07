@@ -29,6 +29,9 @@ from vig_utils.harness.contract import schema
 
 TYPED = ("type", "$ref", "enum", "const")
 SKIPPED = ("if", "not")
+# A property no value can satisfy: absent by rule. jsonschema 4 drops the key from
+# the error path of a ``false`` subschema, so the schema spells it ``{"not": {}}``.
+FORBIDDEN = {"not": {}}
 SCHEMA_MAPS = ("properties", "$defs", "patternProperties")
 SCHEMA_LISTS = ("allOf", "anyOf", "oneOf", "prefixItems")
 SCHEMA_VALUES = (
@@ -102,8 +105,10 @@ def _node_findings(node: dict, path: str) -> list[str]:
 
 
 def _typed(child, position: str) -> bool:
-    if isinstance(child, bool):
-        return child is False
+    if child is False or child == FORBIDDEN:
+        return True
+    if not isinstance(child, dict):
+        return False
     if position == "propertyNames":
         return any(key in child for key in ("enum", "const", "pattern"))
     return any(key in child for key in TYPED)
@@ -167,9 +172,17 @@ def test_the_event_schema_has_no_free_string():
     assert free_strings(EVENTS) == []
 
 
-def test_every_constraint_is_found():
-    assert len(_locations(EVENTS, "pattern")) >= 20
-    assert len(CONSTRAINTS) >= 60
+def test_the_mutations_reach_every_kind_of_constraint():
+    stringvalue = ("properties", "stringValue")
+    for location in [
+        ("$defs", "call_id", *stringvalue, "pattern"),
+        ("$defs", "report", "properties", "kvlistValue", "propertyNames", "pattern"),
+        ("$defs", "role", *stringvalue, "enum"),
+        ("$defs", "service_name", *stringvalue, "const"),
+        ("$defs", "record", "properties", "eventName", "enum"),
+        ("$defs", "harness.land", "properties", "base", *stringvalue, "enum"),
+    ]:
+        assert location in CONSTRAINTS
 
 
 @pytest.mark.parametrize("location", CONSTRAINTS, ids="/".join)
