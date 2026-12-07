@@ -200,10 +200,73 @@ def test_a_write_that_fails_midway_leaves_no_torn_line(
         events.validate(json.loads(text))
 
 
+def test_a_torn_tail_stays_its_own_line(tmp_path: Path):
+    """A crash fragment without a newline must not swallow the next record."""
+    sink(tmp_path).parent.mkdir()
+    fragment = '{"resourceLogs":[{"resource"'
+    sink(tmp_path).write_text(fragment)
+    assert run(tmp_path) == (True, [])
+    assert run(tmp_path) == (True, [])
+    first, *records = lines(tmp_path)
+    assert first == fragment
+    assert len(records) == 2
+    for text in records:
+        events.validate(json.loads(text))
+
+
+def test_an_interrupt_mid_write_leaves_no_partial_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    assert run(tmp_path)[0]
+    before = sink(tmp_path).read_bytes()
+    real_write = os.write
+    calls = []
+
+    def interrupted(fd, data):
+        calls.append(fd)
+        if len(calls) == 1:
+            return real_write(fd, data[:10])
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(emit.os, "write", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run(tmp_path)
+    assert sink(tmp_path).read_bytes() == before
+
+
+def test_a_symlinked_harness_directory_is_refused(tmp_path: Path):
+    root, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
+    root.mkdir()
+    elsewhere.mkdir()
+    (root / ".harness").symlink_to(elsewhere, target_is_directory=True)
+    written, warnings = run(root)
+    assert written is False
+    assert len(warnings) == 1
+    assert "symlink" in warnings[0]
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_symlinked_events_file_is_refused(tmp_path: Path):
+    root, target = tmp_path / "repo", tmp_path / "target.jsonl"
+    (root / ".harness").mkdir(parents=True)
+    target.write_text("")
+    sink(root).symlink_to(target)
+    written, warnings = run(root)
+    assert written is False
+    assert len(warnings) == 1
+    assert "symlink" in warnings[0]
+    assert target.read_text() == ""
+
+
 def test_the_line_is_written_under_an_exclusive_lock_on_the_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """§3: lock the directory, open with O_APPEND, write, close, release."""
+    """§3: lock the directory, open with O_APPEND, write, close, release.
+
+    This test is the guard for the lock. On a local filesystem, small appends
+    rarely interleave even without it, so the concurrency test below is only a
+    smoke check and would usually pass with the lock removed.
+    """
     trace = []
     real_open, real_write, real_close = os.open, os.write, os.close
     real_flock = fcntl.flock
@@ -265,6 +328,7 @@ WRITER = textwrap.dedent(
 
 
 def test_concurrent_writers_never_tear_or_interleave_lines(tmp_path: Path):
+    """Smoke check: four processes append at once (the lock-order test is the guard)."""
     writers, count = 4, 200
     procs = [
         subprocess.Popen(  # noqa: S603 - fixed argv, test-owned script
