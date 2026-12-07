@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - It also seeds `docs/process/harness.yaml` (the ADR-harness §2 defaults), `docs/process/ownership.yaml`, `docs/process/operating-model.md`, `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its `updated` date stamped with the scaffold date); they are written once, never overwritten and never pruned, and the seeds pass `harness check`
   - Every consumer, enabled or not, gets two unconditional lines: `import? 'justfile.harness'` in the managed root `justfile` and `.harness/` in the managed `.gitignore`
   - Disabling `harness` prunes only `justfile.harness`; a file at a harness path that devkit never wrote (no devkit banner) is neither pruned nor reported
+- **harness: `ci-local`, the local gate** ([#2122](https://github.com/vig-os/devkit/issues/2122))
+  - `harness ci-local <pr>` (`just ci-local <pr>`) resolves the PR's head SHA, reads the gate at the PR's base, posts `gate.local_context` as a pending commit status, runs each `gate.steps` step as `just <step>` in the dev shell of a clean detached worktree at that SHA, then posts success or failure and removes the worktree
+  - Steps run in order and the gate stops at the first that does not pass: exit 1 is `fail`, any other non-zero exit or a dev shell that cannot start is `error`; the command exits 0 on pass, 1 on fail or error, and 2 when it refuses (`DEVKIT_MODE` `devcontainer` or `bare`, which have no flake)
+  - Every step gets `HARNESS_PR`, `HARNESS_BASE` (`origin/<base>`) and `HARNESS_HEAD_SHA`; `just harness-check` now defaults its base to `HARNESS_BASE`, and the new `just prcheck [base] [pr]` runs `harness prcheck` on the PR's body and fails closed without a base or PR number
+  - A run over `batch.gate_target_minutes` prints a notice and never fails; each run records a `harness.ci_local` event with the per-step outcomes and durations
 - **harness: config loader and `harness check`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
   - New `harness` command in `vig-utils`; `harness check [--root PATH] [--ref REF]` reads the harness config from the working tree or a git ref, validates it against config contract 1 and fails closed (exit 1) on any error
   - Runs the conformance invariants "every ADR area is in the vocabulary" and "ownership never repeats an ADR scope"

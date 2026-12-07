@@ -62,10 +62,16 @@ def _harness(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _just(justfile: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run the real ``just`` (the scaffold helper's stub is only on its own PATH)."""
+def _just(
+    justfile: Path, *args: str, **extra_env: str
+) -> subprocess.CompletedProcess[str]:
+    """Run the real ``just`` (the scaffold helper's stub is only on its own PATH).
+
+    The ``HARNESS_*`` PR context that ci-local exports is cleared unless given.
+    """
     venv_bin = Path(sys.executable).parent
-    env = {**os.environ, "PATH": f"{venv_bin}{os.pathsep}{os.environ['PATH']}"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HARNESS_")}
+    env |= {"PATH": f"{venv_bin}{os.pathsep}{os.environ['PATH']}", **extra_env}
     return subprocess.run(
         ["just", "--justfile", str(justfile), *args],
         capture_output=True,
@@ -151,6 +157,23 @@ def test_the_now_source_is_stamped_with_the_scaffold_date(tmp_path: Path) -> Non
     now = (tree / "docs/tracking/now.yaml").read_text()
     assert str(yaml.safe_load(now)["updated"]) == "2031-02-03", now
     assert "{{" not in now
+
+
+def test_an_unedited_now_source_keeps_its_first_date_across_an_upgrade(
+    tmp_path: Path,
+) -> None:
+    """The seed is written once: an upgrade on a later day never restamps it."""
+    stub = tmp_path / "stub-bin"
+    stub.mkdir()
+    date = stub / "date"
+    date.write_text("#!/usr/bin/env bash\necho 2031-02-03\n")
+    date.chmod(0o755)
+    first = _tree(tmp_path, "first", ENABLED)
+    date.write_text("#!/usr/bin/env bash\necho 2032-04-05\n")
+    _rescaffold(tmp_path, first, "second")
+    now = (tmp_path / "second/docs/tracking/now.yaml").read_text()
+    assert now == (first / "docs/tracking/now.yaml").read_text()
+    assert str(yaml.safe_load(now)["updated"]) == "2031-02-03", now
 
 
 # --- upgrades -------------------------------------------------------------------
@@ -244,7 +267,7 @@ def test_the_root_justfile_loads_with_and_without_the_recipes(
     tree = _tree(tmp_path, "tree", ENABLED if enabled else PLAIN)
     proc = _just(tree / "justfile", "--list")
     assert proc.returncode == 0, proc.stderr
-    for recipe in ("harness-check", "roadmap"):
+    for recipe in ("harness-check", "roadmap", "prcheck", "ci-local"):
         assert (recipe in proc.stdout) == enabled, recipe
 
 
@@ -277,3 +300,11 @@ def test_the_recipes_run_the_real_cli(tmp_path: Path) -> None:
     no_base = _just(repo / "justfile", "harness-check")
     assert no_base.returncode != 0
     assert "--base" in no_base.stdout + no_base.stderr
+    # ci-local's PR context: the base comes from HARNESS_BASE, no argument.
+    from_env = _just(repo / "justfile", "harness-check", HARNESS_BASE="HEAD")
+    assert from_env.returncode == 0, from_env.stdout + from_env.stderr
+    # prcheck without a base or PR number fails closed before calling gh.
+    for env in ({}, {"HARNESS_BASE": "HEAD"}, {"HARNESS_PR": "7"}):
+        prcheck = _just(repo / "justfile", "prcheck", **env)
+        assert prcheck.returncode != 0, env
+        assert "prcheck: no base or PR number" in prcheck.stderr, env
