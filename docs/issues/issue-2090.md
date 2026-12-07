@@ -1,19 +1,19 @@
 ---
 type: issue
-state: open
+state: closed
 created: 2026-11-18T13:40:07Z
-updated: 2026-11-18T13:40:07Z
+updated: 2026-12-07T09:33:54Z
 author: github-actions[bot]
 author_url: https://github.com/github-actions[bot]
 url: https://github.com/vig-os/devkit/issues/2090
-comments: 0
+comments: 1
 labels: security, security-scan
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-11-19T10:06:54.326Z
+synced: 2026-12-07T11:17:37.087Z
 ---
 
 # [Issue 2090]: [Security exception register (dev): exceptions expire 2026-11-25](https://github.com/vig-os/devkit/issues/2090)
@@ -38,3 +38,11 @@ The following security exceptions on `dev` expire on **2026-11-25** — within 7
 3. Renew only what is still genuinely accepted, re-stating the rationale, and snap the new date onto the Wednesday grid.
 
 See `docs/CONTAINER_SECURITY.md` (*Exception registers* / *Expiry dates land on a Wednesday*). Close this issue once the register has been reconciled.
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 09:33 AM_
+
+Resolved on dev by #2126 (de28bd9e): every entry is re-verified and renewed. The next expiry is 2026-12-16. Main gets it in the next release.
+
