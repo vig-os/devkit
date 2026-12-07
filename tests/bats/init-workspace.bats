@@ -2647,7 +2647,7 @@ _upgrade_no_flags() {
 # The dev-shell gcroot path (#1601) rides along: same shape, same failure mode —
 # an upgrade that drops it silently re-roots CI's dev-shell in RUNNER_TEMP.
 
-@test "upgrade writes back every persisted .vig-os knob (#885, #1116, #1173, #1295, #1284, #1601, #1752)" {
+@test "upgrade writes back every persisted .vig-os knob (#885, #1116, #1173, #1295, #1284, #1601, #1752, #2122)" {
     ws="$BATS_TEST_TMPDIR/e2e-knob-writeback"
     mkdir -p "$ws"
     run _clone_shared both "$ws"
@@ -2660,6 +2660,7 @@ _upgrade_no_flags() {
         'DEVKIT_DEV_PROFILE_PATH=/var/lib/devkit/gcroots/dev-profile'
         'DEVKIT_DRIFT_CHECK=false'
         'DEVKIT_FEATURES_DISABLED=renovate,scanning'
+        'DEVKIT_FEATURES_ENABLED=harness'
         'DEVKIT_REFS_OPTIONAL_TYPES=chore,build'
         'DEVKIT_LICENSE=none'
         'DEVKIT_FLAKE_PIN_ADVANCE=true'
@@ -2677,11 +2678,11 @@ _upgrade_no_flags() {
     done
 }
 
-@test "template .vig-os ships every optional knob key empty (#1173, #1228, #1282, #1295, #1284, #1431, #1432, #1601, #1633)" {
+@test "template .vig-os ships every optional knob key empty (#1173, #1228, #1282, #1295, #1284, #1431, #1432, #1601, #1633, #2122)" {
     local keys=(DEVKIT_CI_RUNNER DEVKIT_DEV_PROFILE_PATH DEVKIT_SYNC_TARGET
         DEVKIT_SYNC_SCHEDULE DEVKIT_REFS_POLICY DEVKIT_DRIFT_CHECK
-        DEVKIT_FEATURES_DISABLED DEVKIT_COMMIT_TYPES DEVKIT_BRANCH_TYPES
-        DEVKIT_REFS_OPTIONAL_TYPES DEVKIT_LICENSE)
+        DEVKIT_FEATURES_DISABLED DEVKIT_FEATURES_ENABLED DEVKIT_COMMIT_TYPES
+        DEVKIT_BRANCH_TYPES DEVKIT_REFS_OPTIONAL_TYPES DEVKIT_LICENSE)
     for key in "${keys[@]}"; do
         echo "key: $key"
         run grep -x "${key}=" "$TEMPLATE_DIR/.vig-os"
@@ -2759,7 +2760,7 @@ _upgrade_no_flags() {
     assert_failure
 }
 
-@test "invalid or hostile .vig-os knob values fail the scaffold loudly (#1228, #1282, #1295, #1284, #1431, #1432, #1633, #1752)" {
+@test "invalid or hostile .vig-os knob values fail the scaffold loudly (#1228, #1282, #1295, #1284, #1431, #1432, #1633, #1752, #2122)" {
     # KEY|VALUE table of rejected values, each asserted against the clean
     # "Invalid <KEY>" message. The hostile SYNC_TARGET row: git
     # check-ref-format alone accepts quotes/$/backticks/;/|/# — values that
@@ -2779,6 +2780,7 @@ _upgrade_no_flags() {
         'DEVKIT_REFS_POLICY|garbage'
         'DEVKIT_DRIFT_CHECK|garbage'
         'DEVKIT_FEATURES_DISABLED|renovate,bogus'
+        'DEVKIT_FEATURES_ENABLED|harness,bogus'
         # The commit-types values are spliced into sed replacement text and
         # YAML by render_commit_types, so the charset allowlist must refuse
         # case/punctuation, not just hostile shell (#1431).
