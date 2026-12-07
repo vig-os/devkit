@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Default-off scaffold feature groups and `DEVKIT_FEATURES_ENABLED`** ([#2122](https://github.com/vig-os/devkit/issues/2122))
+  - The scaffold feature groups now form one registry with a default per group: the nine existing groups are default-on (opt out with `DEVKIT_FEATURES_DISABLED`, unchanged), and the new `.vig-os` key `DEVKIT_FEATURES_ENABLED` opts in to default-off groups
+  - `harness` is registered as the first default-off group; it scaffolds no files yet
+  - A default-on group in `DEVKIT_FEATURES_ENABLED`, a default-off group in `DEVKIT_FEATURES_DISABLED`, a group in both keys, or an unknown name aborts the scaffold with a message naming the right key
+  - `DEVKIT_FEATURES_ENABLED` round-trips on `--force` and `--preview` names the enabled set; with neither key set the scaffold is unchanged
 - **harness: config loader and `harness check`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
   - New `harness` command in `vig-utils`; `harness check [--root PATH] [--ref REF]` reads the harness config from the working tree or a git ref, validates it against config contract 1 and fails closed (exit 1) on any error
   - Runs the conformance invariants "every ADR area is in the vocabulary" and "ownership never repeats an ADR scope"

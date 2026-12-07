@@ -427,6 +427,7 @@ MANIFEST_SYNC_TARGET="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_SYNC_TARGE
 MANIFEST_SYNC_SCHEDULE="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_SYNC_SCHEDULE || true)"
 MANIFEST_COMMIT_APP_ENVIRONMENT="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_COMMIT_APP_ENVIRONMENT || true)"
 MANIFEST_FEATURES_DISABLED="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_FEATURES_DISABLED || true)"
+MANIFEST_FEATURES_ENABLED="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_FEATURES_ENABLED || true)"
 MANIFEST_LICENSE="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_LICENSE || true)"
 
 MANIFEST_REFS_POLICY="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_REFS_POLICY || true)"
@@ -586,42 +587,109 @@ if [[ -n "$MANIFEST_COMMIT_APP_ENVIRONMENT" ]]; then
     fi
 fi
 
-# Scaffold feature opt-outs (#1284): DEVKIT_FEATURES_DISABLED is a
-# comma-separated (whitespace-tolerant, like DEVKIT_FLOATING_TAGS/CI_RUNNER)
-# subset of the eight scaffold feature groups. Parse + validate it loudly here —
-# an unknown name must abort, never silently disable nothing — into
-# DISABLED_FEATURES[], with a feature_disabled helper the copy/prune/notice
-# mechanisms below all consult. Pure `.vig-os` key (no CLI flag), so only a
-# format guard: no contradiction guard as for --mode / --workflow.
-VALID_FEATURES=(release renovate sync-issues scanning gh-templates skills worktree devkit-upgrade actionlint)
-DISABLED_FEATURES=()
-if [[ -n "$MANIFEST_FEATURES_DISABLED" ]]; then
-    IFS=',' read -ra _raw_features <<< "$MANIFEST_FEATURES_DISABLED"
-    for _feat in "${_raw_features[@]}"; do
-        # Trim surrounding whitespace (leading + trailing).
-        _feat="${_feat#"${_feat%%[![:space:]]*}"}"
-        _feat="${_feat%"${_feat##*[![:space:]]}"}"
-        [[ -z "$_feat" ]] && continue
-        _valid_feat=false
-        for _v in "${VALID_FEATURES[@]}"; do
-            [[ "$_feat" == "$_v" ]] && { _valid_feat=true; break; }
-        done
-        if [[ "$_valid_feat" != "true" ]]; then
-            echo "Error: Invalid DEVKIT_FEATURES_DISABLED in $VIG_OS_MANIFEST: $_feat (expected a comma-separated subset of: release, renovate, sync-issues, scanning, gh-templates, skills, worktree, devkit-upgrade, actionlint)" >&2
-            exit 1
-        fi
-        DISABLED_FEATURES+=("$_feat")
-    done
-fi
+# Scaffold feature-group registry (#1284, #2122; ADR-harness §1): every group
+# with its default. A default-on group is active unless listed in
+# DEVKIT_FEATURES_DISABLED; a default-off group is active only when listed in
+# DEVKIT_FEATURES_ENABLED. Both keys are comma-separated and whitespace-tolerant
+# (like DEVKIT_FLOATING_TAGS/CI_RUNNER), parsed and validated loudly here into
+# DISABLED_FEATURES[] / ENABLED_FEATURES[]: an unknown name aborts, and so does a
+# name in the key that cannot change it (a default-on group in ENABLED, a
+# default-off group in DISABLED, so also any group in both). Each name has
+# exactly one meaningful key, and a typo can never silently do nothing. Pure
+# `.vig-os` keys (no CLI flag), so only a format guard: no contradiction guard
+# as for --mode / --workflow. One `name:default` word per group; the consumer
+# matrix (scripts/consumer-matrix/render-cell.sh) reads this line verbatim.
+FEATURE_GROUPS=(release:on renovate:on sync-issues:on scanning:on gh-templates:on skills:on worktree:on devkit-upgrade:on actionlint:on harness:off)
 
-# True when scaffold feature group $1 is in DISABLED_FEATURES (#1284).
-feature_disabled() {
-    local name="$1" f
-    for f in "${DISABLED_FEATURES[@]}"; do
+# Print, one per line, the registered groups whose default is $1 (on | off), in
+# registry order.
+feature_groups_by_default() {
+    local want="$1" entry
+    for entry in "${FEATURE_GROUPS[@]}"; do
+        [[ "${entry##*:}" == "$want" ]] && printf '%s\n' "${entry%%:*}"
+    done
+    return 0
+}
+
+# Print the default (on | off) of registered group $1; fail for an unknown name.
+feature_default() {
+    local name="$1" entry
+    for entry in "${FEATURE_GROUPS[@]}"; do
+        [[ "${entry%%:*}" == "$name" ]] && { printf '%s\n' "${entry##*:}"; return 0; }
+    done
+    return 1
+}
+
+# Validate manifest key $1 (raw value $2), which may name only groups whose
+# default is $3, and print its group names one per line. Fails (after an error
+# on stderr) on an unknown name or a group whose default makes this key
+# meaningless for it; the caller aborts the scaffold.
+parse_feature_list() {
+    local key="$1" raw="$2" want="$3" feat default expected
+    local -a raw_features
+    [[ -n "$raw" ]] || return 0
+    expected="$(feature_groups_by_default "$want" | paste -sd, - | sed 's/,/, /g')"
+    IFS=',' read -ra raw_features <<< "$raw"
+    for feat in "${raw_features[@]}"; do
+        # Trim surrounding whitespace (leading + trailing).
+        feat="${feat#"${feat%%[![:space:]]*}"}"
+        feat="${feat%"${feat##*[![:space:]]}"}"
+        [[ -z "$feat" ]] && continue
+        if ! default="$(feature_default "$feat")"; then
+            echo "Error: Invalid $key in $VIG_OS_MANIFEST: $feat (expected a comma-separated subset of: $expected)" >&2
+            return 1
+        fi
+        if [[ "$default" != "$want" ]]; then
+            if [[ "$default" == "on" ]]; then
+                echo "Error: Invalid $key in $VIG_OS_MANIFEST: '$feat' in $key is a default-on feature group, active unless listed in DEVKIT_FEATURES_DISABLED; naming it here would do nothing (#2122)." >&2
+            else
+                echo "Error: Invalid $key in $VIG_OS_MANIFEST: '$feat' in $key is a default-off feature group, active only when listed in DEVKIT_FEATURES_ENABLED; naming it here would do nothing (#2122)." >&2
+            fi
+            return 1
+        fi
+        printf '%s\n' "$feat"
+    done
+}
+
+DISABLED_FEATURES=()
+ENABLED_FEATURES=()
+_features="$(parse_feature_list DEVKIT_FEATURES_DISABLED "$MANIFEST_FEATURES_DISABLED" on)" || exit 1
+while IFS= read -r _feat; do
+    [[ -n "$_feat" ]] && DISABLED_FEATURES+=("$_feat")
+done <<< "$_features"
+_features="$(parse_feature_list DEVKIT_FEATURES_ENABLED "$MANIFEST_FEATURES_ENABLED" off)" || exit 1
+while IFS= read -r _feat; do
+    [[ -n "$_feat" ]] && ENABLED_FEATURES+=("$_feat")
+done <<< "$_features"
+
+# True when scaffold feature group $1 is active (#2122): a default-on group not
+# in DISABLED_FEATURES, or a default-off group in ENABLED_FEATURES. Both lists
+# come from the tree's `.vig-os` as read BEFORE the template overwrite (and
+# written back unchanged), so during an upgrade this is also the answer to
+# "was group $1 active at the previous pin" that a group-guarded retirement
+# prune needs (ADR-harness §6). An unregistered name is never active.
+feature_active() {
+    local name="$1" default f
+    default="$(feature_default "$name")" || return 1
+    if [[ "$default" == "on" ]]; then
+        for f in "${DISABLED_FEATURES[@]}"; do
+            [[ "$f" == "$name" ]] && return 1
+        done
+        return 0
+    fi
+    for f in "${ENABLED_FEATURES[@]}"; do
         [[ "$f" == "$name" ]] && return 0
     done
     return 1
 }
+
+# Every registered group that is NOT active, in registry order: the set whose
+# paths the copy-exclude, the --preview DELETIONS report and the post-copy prune
+# withhold. With neither key set this is exactly the default-off groups.
+INACTIVE_FEATURES=()
+while IFS= read -r _feat; do
+    feature_active "$_feat" || INACTIVE_FEATURES+=("$_feat")
+done < <(for _entry in "${FEATURE_GROUPS[@]}"; do printf '%s\n' "${_entry%%:*}"; done)
 
 # Workflows that exist only under the gitflow workflow model (#1205): the
 # long-lived dev branch's sync bridge, and the hotfix lane that cuts a release
@@ -648,7 +716,7 @@ trunk_excluded() {
 # sync-issues.yml, so DEVKIT_SYNC_TARGET / DEVKIT_SYNC_SCHEDULE have nothing to
 # steer. Warn (never abort — the keys are inert, not invalid) so the combination
 # is not silently confusing.
-if feature_disabled sync-issues && [[ -n "$MANIFEST_SYNC_TARGET" || -n "$MANIFEST_SYNC_SCHEDULE" ]]; then
+if ! feature_active sync-issues && [[ -n "$MANIFEST_SYNC_TARGET" || -n "$MANIFEST_SYNC_SCHEDULE" ]]; then
     echo "Notice: sync-issues feature disabled (DEVKIT_FEATURES_DISABLED); DEVKIT_SYNC_TARGET/DEVKIT_SYNC_SCHEDULE will have no effect (#1284)." >&2
 fi
 
@@ -656,7 +724,7 @@ fi
 # (#1424), rendered into release-core.yml — which a disabled release group
 # prunes. The mirror then never reaches the trunk and the trunk's archive
 # freezes at the switch. A legitimate interim choice, so warn, never abort.
-if feature_disabled release && ! feature_disabled sync-issues && [[ -n "$MANIFEST_SYNC_TARGET" ]]; then
+if ! feature_active release && feature_active sync-issues && [[ -n "$MANIFEST_SYNC_TARGET" ]]; then
     echo "Notice: DEVKIT_SYNC_TARGET mirror has no fold-back — the release feature is disabled (DEVKIT_FEATURES_DISABLED), so the mirror is never merged back and the trunk's issue/PR archive stops updating (#1758)." >&2
 fi
 
@@ -1944,7 +2012,7 @@ render_license() {
     echo "Rendered the proprietary LICENSE (DEVKIT_LICENSE=proprietary, #1651)."
 }
 
-# Feature opt-outs (#1284): expand a disabled feature group into its
+# Feature groups (#1284, #2122): expand a feature group into its
 # transfer-root rel-paths — the SSoT feature->path map. The skills/worktree
 # groups are enumerated from the template tree at runtime (the filesystem is the
 # SSoT; skills = every .claude/skills/* dir EXCEPT worktree_*, worktree = the
@@ -2017,6 +2085,10 @@ feature_paths() {
             # render_actionlint_optout below (a path prune cannot reach it).
             printf '%s\n' \
                 ".github/actionlint.yaml"
+            ;;
+        harness)
+            # Default-off (#2122, ADR-harness §1). Registered before it owns
+            # any path; the later #2122 slices add its managed rows here.
             ;;
     esac
 }
@@ -2113,12 +2185,13 @@ retired_prune_paths() {
     done < <(retired_paths)
 }
 
-# Feature opt-outs (#1284): append each disabled feature's paths to
+# Feature groups (#1284, #2122): append each inactive group's paths to
 # MODE_CONFIG_EXCLUDES, which both the --preview ADDED classifier and the rsync
-# copy consult — so a disabled feature is never shipped and never advertised.
+# copy consult — so an inactive group (a disabled default-on group, or a
+# default-off group not enabled) is never shipped and never advertised.
 # The post-copy prune + DELETIONS report (with the preserved-class carve-out)
 # handle a pre-existing copy left by an earlier scaffold.
-for _feat in "${DISABLED_FEATURES[@]}"; do
+for _feat in "${INACTIVE_FEATURES[@]}"; do
     while IFS= read -r _p; do
         [[ -n "$_p" ]] && MODE_CONFIG_EXCLUDES+=("$_p")
     done < <(feature_paths "$_feat")
@@ -2754,7 +2827,7 @@ render_branch_guard_model() {
 # next --force. Idempotent either way: a second run finds no sentinels.
 render_actionlint_optout() {
     local pc tmp
-    feature_disabled actionlint || return 0
+    feature_active actionlint && return 0
     pc="$(precommit_render_target)" || return 0
     grep -qE '^[[:space:]]*# >>> devkit:actionlint([[:space:]]|$)' "$pc" || return 0
 
@@ -3220,7 +3293,7 @@ insert_missing_hook_blocks() {
     while read -r ver hook feat; do
         [[ -n "$ver" && -n "$hook" ]] || continue
         version_lt "$PREVIOUS_PIN" "$ver" || continue
-        if [[ -n "$feat" ]] && feature_disabled "$feat"; then
+        if [[ -n "$feat" ]] && ! feature_active "$feat"; then
             continue
         fi
         if grep -qE "^[[:space:]]*-[[:space:]]+id:[[:space:]]+${hook}[[:space:]]*\$" "$pc"; then
@@ -3370,7 +3443,7 @@ reconcile_preserved_hooks() {
 # restores the recipes. Idempotent either way: a second run finds no sentinels.
 render_release_optout() {
     local jg
-    feature_disabled release || return 0
+    feature_active release && return 0
     jg="$WORKSPACE_DIR/.devcontainer/justfile.gh"
     [[ -f "$jg" ]] || return 0
     grep -qE '^[[:space:]]*# >>> devkit:release([[:space:]]|$)' "$jg" || return 0
@@ -3452,10 +3525,10 @@ render_commit_standard() {
 render_security_practices() {
     local doc="$WORKSPACE_DIR/SECURITY.md"
     [[ -f "$doc" ]] || return 0
-    if feature_disabled renovate; then
+    if ! feature_active renovate; then
         sed -i '/^- Renovate monitors dependencies/d' "$doc"
     fi
-    feature_disabled scanning || return 0
+    feature_active scanning && return 0
     sed -i \
         -e '/^- OpenSSF Scorecard runs weekly/d' \
         -e '/^- CodeQL static analysis scans/d' \
@@ -3653,7 +3726,7 @@ if [[ "$FORCE" == "true" ]]; then
     # left-in-place notice instead (preview only — the post-copy prune echoes it
     # on a real --force run). sync-main-to-dev.yml is skipped when trunk already
     # listed it, so a trunk + release-disabled upgrade reports it exactly once.
-    for _feat in "${DISABLED_FEATURES[@]}"; do
+    for _feat in "${INACTIVE_FEATURES[@]}"; do
         while IFS= read -r _p; do
             [[ -n "$_p" && -e "$WORKSPACE_DIR/$_p" ]] || continue
             if [[ "$WORKFLOW_MODEL" == "trunk" \
@@ -3750,6 +3823,11 @@ if [[ "$FORCE" == "true" ]]; then
         if [[ ${#DISABLED_FEATURES[@]} -gt 0 ]]; then
             echo ""
             echo "Disabled features (DEVKIT_FEATURES_DISABLED): ${DISABLED_FEATURES[*]}"
+        fi
+        # Default-off groups opted into (#2122): reported like the disabled set.
+        if [[ ${#ENABLED_FEATURES[@]} -gt 0 ]]; then
+            echo ""
+            echo "Enabled features (DEVKIT_FEATURES_ENABLED): ${ENABLED_FEATURES[*]}"
         fi
         # License selection (#1651): the copy-exclude keeps LICENSE out of the
         # classified listings above, so the preview must say what the run will
@@ -4164,8 +4242,10 @@ done
 # publish-release-extension.yml, renovate.json) carry
 # consumer implementation and are never pruned — print a left-in-place notice
 # instead. Composes with the trunk gitflow-only prune above: those paths are
-# skipped under trunk so each is pruned + echoed exactly once.
-for _feat in "${DISABLED_FEATURES[@]}"; do
+# skipped under trunk so each is pruned + echoed exactly once. Iterates every
+# inactive group (#2122), so a default-off group that is not enabled is pruned
+# like a disabled default-on one.
+for _feat in "${INACTIVE_FEATURES[@]}"; do
     while IFS= read -r _p; do
         [[ -n "$_p" && -e "$WORKSPACE_DIR/$_p" ]] || continue
         if trunk_excluded "$_p"; then
@@ -4402,7 +4482,7 @@ render_branch_guard_model "$WORKFLOW_MODEL"
 # the workflow-model default. A no-op when both keys are unset. Skipped entirely
 # when the sync-issues feature is disabled (#1284) — the file it seds no longer
 # exists, so the render would be a silent no-op anyway; skip it explicitly.
-if feature_disabled sync-issues; then
+if ! feature_active sync-issues; then
     echo "Skipping sync-issues render (feature disabled via DEVKIT_FEATURES_DISABLED, #1284)."
 else
     render_sync_settings
@@ -4740,6 +4820,14 @@ if [[ -f "$VIG_OS_MANIFEST" ]]; then
     # raw value round-trips (like DEVKIT_TAG_PREFIX); clearing it re-enables.
     if [[ -n "$MANIFEST_FEATURES_DISABLED" ]]; then
         write_manifest_value DEVKIT_FEATURES_DISABLED "$MANIFEST_FEATURES_DISABLED"
+    fi
+    # Feature opt-ins (#2122): DEVKIT_FEATURES_ENABLED round-trips the same way,
+    # else an upgrade silently drops an enabled default-off group. Together with
+    # DEVKIT_FEATURES_DISABLED and the registry defaults it records the
+    # effective feature set, which the next upgrade reads back as the set that
+    # was active at this pin (ADR-harness §6).
+    if [[ -n "$MANIFEST_FEATURES_ENABLED" ]]; then
+        write_manifest_value DEVKIT_FEATURES_ENABLED "$MANIFEST_FEATURES_ENABLED"
     fi
     # License selection (#1651): bare in the template (DEVKIT_LICENSE=), so a
     # consumer's `none`/`proprietary` choice is written back — else an upgrade
