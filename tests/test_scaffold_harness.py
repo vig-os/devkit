@@ -108,13 +108,14 @@ def test_disabled_ships_no_harness_path_but_the_two_unconditional_lines(
 def test_enabling_adds_exactly_the_group_paths(tmp_path: Path) -> None:
     """Enabled minus disabled is the group's paths plus the manifest line.
 
-    So a disabled consumer sees no harness change beyond the two unconditional
-    lines, which both trees carry.
+    The managed-path list differs too: it names the group's managed file. So a
+    disabled consumer sees no harness change beyond the two unconditional lines,
+    which both trees carry.
     """
     _tree(tmp_path, "plain", PLAIN)
     enabled = _tree(tmp_path, "enabled", ENABLED)
     assert _tree_diff(tmp_path / "plain", enabled) == sorted(
-        [".vig-os", "docs/process", "docs/tracking", *MANAGED]
+        [".vig-os", ".vig-os.managed", "docs/process", "docs/tracking", *MANAGED]
     )
     for rel in (*MANAGED, *SEEDS):
         assert (enabled / rel).is_file(), rel

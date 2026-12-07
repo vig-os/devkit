@@ -2234,6 +2234,59 @@ for _feat in "${INACTIVE_FEATURES[@]}"; do
     done < <(feature_paths "$_feat")
 done
 
+# True when template rel-path $1 is one the copy skips for this run's mode,
+# config, feature set or workflow model (MODE_CONFIG_EXCLUDES, a directory entry
+# covering its subtree, plus the trunk-only excludes). A consumer file at such a
+# path is the consumer's: the --preview ADDED report and the managed-path list
+# both skip it.
+copy_excluded() {
+    local rel="$1" excl
+    for excl in "${MODE_CONFIG_EXCLUDES[@]}"; do
+        [[ "$rel" == "$excl" || "$rel" == "$excl"/* ]] && return 0
+    done
+    trunk_excluded "$rel"
+}
+
+# ── managed-path list (#2164) ─────────────────────────────────────────────────
+# MANAGED_LIST records, after every scaffold or upgrade, the paths this run
+# manages: the template files (plus the smoke-test overlay in --smoke-test runs)
+# that landed as regular files, minus the preserved class (PRESERVE_FILES, which
+# the consumer owns after the first write) and the copy-excluded paths above,
+# plus the docs module's justfile.devkit-docs when devkit wrote it. One
+# workspace-relative path per line, byte-sorted, after a banner comment; every
+# run rewrites it, so a path an upgrade stops managing drops out. `harness
+# refcheck` skips exactly these paths (ADR-harness §5). The list names itself
+# and .vig-os nowhere: both are scaffold state.
+MANAGED_LIST=".vig-os.managed"
+
+emit_managed_paths() {
+    local rel dest src
+    local -a sources=("$TEMPLATE_DIR")
+    if [[ "$SMOKE_TEST" == "true" && -n "${SMOKE_TEST_DIR:-}" && -d "$SMOKE_TEST_DIR" ]]; then
+        sources+=("$SMOKE_TEST_DIR")
+    fi
+    for src in "${sources[@]}"; do
+        while IFS= read -r -d '' dest; do
+            rel="${dest#"$WORKSPACE_DIR"/}"
+            [[ "$rel" == ".vig-os" || "$rel" == "$MANAGED_LIST" ]] && continue
+            is_preserved_file "$rel" && continue
+            copy_excluded "$rel" && continue
+            [[ -f "$dest" && ! -L "$dest" ]] && printf '%s\n' "$rel"
+        done < <(emit_template_candidates "$src" -type f)
+    done
+    if [[ -f "$WORKSPACE_DIR/justfile.devkit-docs" ]] && ! docs_recipes_consumer_owned; then
+        printf '%s\n' "justfile.devkit-docs"
+    fi
+}
+
+write_managed_list() {
+    {
+        printf '%s\n' "# Managed by vigOS devkit — regenerated on every scaffold; do not edit."
+        printf '%s\n' "# The files devkit manages in this repo, one per line; harness refcheck skips them."
+        emit_managed_paths | LC_ALL=C sort -u
+    } > "$WORKSPACE_DIR/$MANAGED_LIST"
+}
+
 # Rewrite the scaffolded workspace from the gitflow default shape (long-lived
 # `dev` + `main` + sync-main-to-dev.yml) to the trunk shape (`main` only) when
 # the resolved DEVKIT_WORKFLOW is `trunk` (#1205). A pure no-op for gitflow (the
@@ -3666,21 +3719,11 @@ if [[ "$FORCE" == "true" ]]; then
         # so --preview never lists them as ADDED. SSoT: MODE_CONFIG_EXCLUDES, also
         # consumed by the rsync copy below; a directory entry (.devcontainer)
         # matches its whole subtree.
-        skip_excluded=false
-        for excl in "${MODE_CONFIG_EXCLUDES[@]}"; do
-            if [[ "$rel_path" == "$excl" || "$rel_path" == "$excl"/* ]]; then
-                skip_excluded=true
-                break
-            fi
-        done
-        if [[ "$skip_excluded" == "true" ]]; then
-            continue
-        fi
         # trunk workflow model (#1205): the gitflow-only workflows are
-        # copy-excluded, so they never land in a trunk workspace — keep the
+        # copy-excluded too, so they never land in a trunk workspace — keep the
         # report truthful (a leftover copy on a gitflow->trunk upgrade is
-        # listed under DELETIONS).
-        if trunk_excluded "$rel_path"; then
+        # listed under DELETIONS). Both checks live in copy_excluded.
+        if copy_excluded "$rel_path"; then
             continue
         fi
         # Devcontainer and bare modes prune the flake.nix/.envrc stubs they would
@@ -4960,6 +5003,9 @@ fi
 # The late write-back above completed: .vig-os and .gitignore hold this run's
 # resolved values again, so a later failure must NOT roll them back (#1480).
 disarm_torn_window_guard
+
+# Every copy, render and prune above has run: record what this run manages.
+write_managed_list
 
 # Restore executable permissions on shell scripts and hooks (must be after sed -i).
 # Scope the +x to the scaffold-delivered script set only: key the sweep on the
