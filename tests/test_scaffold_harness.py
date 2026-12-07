@@ -136,6 +136,23 @@ def test_seeds_carry_the_seeded_banner_and_the_recipes_the_managed_one(
     )
 
 
+def test_the_now_source_is_stamped_with_the_scaffold_date(tmp_path: Path) -> None:
+    """``updated`` is the UTC date the seed was written, never a stale literal.
+
+    A ``date`` stub on the scaffold's PATH pins "today", so the assertion cannot
+    pass by the seed happening to carry the current date.
+    """
+    stub = tmp_path / "stub-bin"
+    stub.mkdir()
+    (stub / "date").write_text("#!/usr/bin/env bash\necho 2031-02-03\n")
+    (stub / "date").chmod(0o755)
+    tree = _tree(tmp_path, "enabled", ENABLED)
+    now = (tree / "docs/tracking/now.yaml").read_text()
+    stamped = [ln.split("#")[0].strip() for ln in now.splitlines()]
+    assert "updated: 2031-02-03" in stamped, now
+    assert "{{" not in now
+
+
 # --- upgrades -------------------------------------------------------------------
 
 
