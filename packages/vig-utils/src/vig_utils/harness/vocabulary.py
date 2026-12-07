@@ -7,10 +7,10 @@ vocabulary from config and never hold a name list of their own.
 Contract 1 cannot remove or rename a default: an axis takes only ``add``, and an
 added name may not repeat one already in the vocabulary.
 
-Known limit: the relative order of added severities is not exposed yet. §2 orders
-them "by their urgency, after the defaults with the same urgency", but leaves open
-where ``derived`` sits against ``next`` and ``backlog``; the first consumer of a
-severity order (tracking views, #2121 part 2) settles it.
+Severities are not ordered here. The order is settled on #2121 (urgency
+``backlog`` < ``derived`` < ``next`` < ``attached`` < ``blocking``, added
+severities after the defaults of the same urgency) and is implemented with its
+first consumer, the tracking views of #2121 part 2.
 """
 
 from __future__ import annotations

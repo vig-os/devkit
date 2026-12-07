@@ -114,11 +114,12 @@ def _fill_defaults(schema: dict[str, Any], value: Any, root: dict[str, Any]) -> 
 
 
 def _validated(path: str, doc: Any, name: str, major: int) -> Any:
-    """Schema-validate ``doc`` and fill its defaults in place."""
+    """Schema-validate ``doc``; return a copy with its defaults filled in."""
     file_schema = schema(name, major)
     errors = _schema_errors(path, doc, file_schema)
     if errors:
         raise ConfigError(errors)
+    doc = copy.deepcopy(doc)
     for item in doc if isinstance(doc, list) else [doc]:
         root = file_schema["items"] if isinstance(doc, list) else file_schema
         _fill_defaults(root, item, file_schema)
@@ -145,14 +146,12 @@ def contract_warnings(
 ) -> list[str]:
     """Apply the N and N-1 reading rules (§2); return deprecation warnings."""
     current = max(NEWEST_MINOR)
-    if contract.major > current or contract.minor > NEWEST_MINOR.get(contract.major, 0):
-        reads = f"up to {current}.{NEWEST_MINOR[current]}"
-        raise ConfigError(
-            [
-                f"{path}: contract {spelled} is newer than this devkit (it reads {reads}); "
-                "upgrade devkit"
-            ]
-        )
+    newer = (
+        f"{path}: contract {spelled} is newer than this devkit (it reads up to "
+        f"{current}.{NEWEST_MINOR[current]}); upgrade devkit"
+    )
+    if contract.major > current:
+        raise ConfigError([newer])
     if contract.major not in NEWEST_MINOR:
         majors = ", ".join(str(major) for major in sorted(NEWEST_MINOR))
         raise ConfigError(
@@ -160,6 +159,8 @@ def contract_warnings(
                 f"{path}: contract {spelled} is not read by this devkit (it reads {majors})"
             ]
         )
+    if contract.minor > NEWEST_MINOR[contract.major]:
+        raise ConfigError([newer])
     if contract.major < current:
         return [
             f"{path}: contract {contract.major} is deprecated; this devkit reads "
@@ -186,6 +187,11 @@ def _harness_rules(settings: dict[str, Any]) -> list[str]:
         for name in vocabulary.RESERVED_URGENCIES
         if name not in triage["urgency"]
     ]
+    if vocabulary.DERIVED in triage["urgency"]:
+        errors.append(
+            f"triage.urgency: {vocabulary.DERIVED!r} is reserved for severities "
+            "whose urgency follows the milestone"
+        )
     for concern, urgency in triage["floor"].items():
         if concern not in triage["concerns"]:
             errors.append(

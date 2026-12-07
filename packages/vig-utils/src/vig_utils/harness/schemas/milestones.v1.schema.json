@@ -9,7 +9,7 @@
     "additionalProperties": false,
     "required": ["id", "title"],
     "properties": {
-      "id": {"type": "string", "minLength": 1},
+      "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "$comment": "The item-key syntax of now.yaml, so an id is safe as a briefs/<id>.md file name."},
       "title": {"type": "string", "minLength": 1},
       "backlog": {"type": "boolean", "default": false}
     }

@@ -6,7 +6,6 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["updated", "focus", "waiting", "notes"],
-  "patternProperties": {"^x-": {"type": "object"}},
   "properties": {
     "updated": {"type": "string", "format": "date"},
     "milestone": {"type": "string", "minLength": 1},

@@ -6,7 +6,6 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["areas"],
-  "patternProperties": {"^x-": {"type": "object"}},
   "properties": {
     "areas": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
     "area_paths": {"type": "object", "default": {}, "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {"$ref": "#/$defs/globs"}},
