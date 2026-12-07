@@ -652,8 +652,17 @@ case "$(printf '%s' "${MANIFEST_DATA_RELEASE:-}" | tr '[:upper:]' '[:lower:]')" 
         ;;
 esac
 if [[ "$RESOLVED_DATA_RELEASE" == "true" ]]; then
-    # Prefix validation: non-empty, and must NOT equal the code tag prefix —
-    # a shared namespace would route data tags through the code train.
+    # Prefix validation: an explicit empty is refused loudly (delete the key
+    # to opt into the default); the resolved value must not equal or share a
+    # string prefix with DEVKIT_TAG_PREFIX — a shared OR overlapping
+    # namespace would let a code tag match the data-lane guard's prefix
+    # check and vice versa (fix-round J3).
+    if [[ -f "$VIG_OS_MANIFEST" ]] \
+        && grep -qE '^[[:space:]]*DEVKIT_DATA_TAG_PREFIX=[[:space:]]*(""|'"''"')?[[:space:]]*$' \
+            "$VIG_OS_MANIFEST"; then
+        echo "Error: DEVKIT_DATA_TAG_PREFIX is explicitly empty in $VIG_OS_MANIFEST; delete the key to use the default 'data-', or set a non-empty prefix (#1754)" >&2
+        exit 1
+    fi
     RESOLVED_DATA_TAG_PREFIX="${MANIFEST_DATA_TAG_PREFIX:-data-}"
     if [[ -z "$RESOLVED_DATA_TAG_PREFIX" ]]; then
         echo "Error: DEVKIT_DATA_TAG_PREFIX must be non-empty when DEVKIT_DATA_RELEASE=true (#1754)" >&2
@@ -662,6 +671,17 @@ if [[ "$RESOLVED_DATA_RELEASE" == "true" ]]; then
     if [[ "$RESOLVED_DATA_TAG_PREFIX" == "${MANIFEST_TAG_PREFIX:-}" ]]; then
         echo "Error: DEVKIT_DATA_TAG_PREFIX ($RESOLVED_DATA_TAG_PREFIX) must not equal DEVKIT_TAG_PREFIX — the code and data lanes need distinct tag namespaces (#1754)" >&2
         exit 1
+    fi
+    # Prefix-of-prefix guard (J3): code prefix `v` + data prefix `v2` would
+    # route `v2026.12.0` through BOTH lanes' tag classifiers. Enforce only
+    # when both are non-empty; an empty code prefix (= bare tags) is
+    # orthogonal to any data prefix that is not itself empty.
+    if [[ -n "${MANIFEST_TAG_PREFIX:-}" && -n "$RESOLVED_DATA_TAG_PREFIX" ]]; then
+        if [[ "$RESOLVED_DATA_TAG_PREFIX" == "${MANIFEST_TAG_PREFIX}"* \
+            || "${MANIFEST_TAG_PREFIX}" == "${RESOLVED_DATA_TAG_PREFIX}"* ]]; then
+            echo "Error: DEVKIT_DATA_TAG_PREFIX ($RESOLVED_DATA_TAG_PREFIX) and DEVKIT_TAG_PREFIX ($MANIFEST_TAG_PREFIX) must not share a string prefix — a code tag would match the data guard and vice versa (#1754)" >&2
+            exit 1
+        fi
     fi
     if [[ -z "${MANIFEST_DATA_VERSION_SOURCE:-}" ]]; then
         echo "Error: DEVKIT_DATA_VERSION_SOURCE is required when DEVKIT_DATA_RELEASE=true (#1754): expected <path>#<json-pointer>" >&2
@@ -4902,9 +4922,11 @@ if [[ -f "$VIG_OS_MANIFEST" ]]; then
     # back only for non-default values, like the other round-tripped keys.
     if [[ "$RESOLVED_DATA_RELEASE" == "true" ]]; then
         write_manifest_value DEVKIT_DATA_RELEASE "true"
-        if [[ -n "${MANIFEST_DATA_TAG_PREFIX:-}" ]]; then
-            write_manifest_value DEVKIT_DATA_TAG_PREFIX "$MANIFEST_DATA_TAG_PREFIX"
-        fi
+        # Always write the RESOLVED data prefix (default `data-` when the
+        # consumer did not set one). Writing an explicit value prevents the
+        # template's bare `DEVKIT_DATA_TAG_PREFIX=` placeholder from tripping
+        # the J3 explicit-empty guard on the next --force upgrade.
+        write_manifest_value DEVKIT_DATA_TAG_PREFIX "$RESOLVED_DATA_TAG_PREFIX"
         if [[ -n "${MANIFEST_DATA_VERSION_SOURCE:-}" ]]; then
             write_manifest_value DEVKIT_DATA_VERSION_SOURCE "$MANIFEST_DATA_VERSION_SOURCE"
         fi

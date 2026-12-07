@@ -251,7 +251,14 @@ def test_mirror_file_is_preserved_on_upgrade(tmp_path: Path) -> None:
 # ── Scaffold-time validation ────────────────────────────────────────────────
 
 
-def test_empty_data_prefix_is_refused(tmp_path: Path) -> None:
+def test_explicit_empty_data_prefix_is_refused(tmp_path: Path) -> None:
+    """An explicit ``DEVKIT_DATA_TAG_PREFIX=`` (empty) is refused (J3).
+
+    An empty prefix would route every unprefixed tag through the data lane's
+    classifier. The `empty` and `unset` cases were conflated before: the
+    scaffold now rejects explicit emptiness and asks the consumer to delete
+    the key for the default `data-`.
+    """
     seed = tmp_path / "seed"
     seed.mkdir()
     (seed / ".vig-os").write_text(
@@ -262,15 +269,9 @@ def test_empty_data_prefix_is_refused(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    # The template default is data-, so an EXPLICIT empty wins over the
-    # default. Here we test by passing an explicit empty — resolved via the
-    # key presence, not its emptiness.
     proc = scaffold(tmp_path, seed=seed, name="empty-prefix", check=False)
-    # Empty resolves to "data-" (the default) in the current implementation.
-    # If a consumer really wants to fail, they'd set a colliding prefix.
-    # Keep this test's semantics narrow: accept the default fallback.
-    # (The real guard is the colliding-prefix case below.)
-    assert proc.returncode == 0, proc.stderr
+    assert proc.returncode != 0, "explicit DEVKIT_DATA_TAG_PREFIX= must be refused (J3)"
+    assert "DEVKIT_DATA_TAG_PREFIX" in proc.stderr
 
 
 def test_data_prefix_collision_with_code_prefix_is_refused(tmp_path: Path) -> None:
@@ -291,6 +292,32 @@ def test_data_prefix_collision_with_code_prefix_is_refused(tmp_path: Path) -> No
         "a shared prefix would route data tags through the code train"
     )
     assert "DEVKIT_DATA_TAG_PREFIX" in proc.stderr
+
+
+def test_data_prefix_as_prefix_of_code_prefix_is_refused(tmp_path: Path) -> None:
+    """Prefix-of-prefix is refused (J3): code `v` + data `v2` collide.
+
+    A code tag ``v2026.12.0`` starts with BOTH `v` and `v2`, so the data
+    lane's substring classifier would match it; symmetrically, code ``v``
+    is a prefix of data ``v2`` so the code-publish guard misclassifies it.
+    """
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    (seed / ".vig-os").write_text(
+        _vig_os(
+            data_release="true",
+            tag_prefix="v",
+            data_prefix="v2",
+            data_source="data/catalog.json#/data_version",
+        ),
+        encoding="utf-8",
+    )
+    proc = scaffold(tmp_path, seed=seed, name="prefix-of-prefix", check=False)
+    assert proc.returncode != 0, (
+        "data prefix that shares a string prefix with the code prefix must "
+        "be refused (J3 prefix-of-prefix)"
+    )
+    assert "prefix" in proc.stderr.lower()
 
 
 def test_missing_data_version_source_is_refused(tmp_path: Path) -> None:
