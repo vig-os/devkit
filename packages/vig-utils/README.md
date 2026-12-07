@@ -338,6 +338,30 @@ harness render [--root PATH] [--check]
   own, an unreadable view, a failed write, or drift under `--check`; `2` usage
   error.
 
+### `harness refcheck`
+
+Runs the reference rules of ADR-harness §5 that `refcheck.rules` lists; every
+other rule prints `Rn: disabled`.
+
+```bash
+harness refcheck [--root PATH] [--base REF]
+```
+
+- With `--base`, the rules and their inputs are read at that ref, never from
+  the change under test, and the working tree is judged by them.
+- R1–R5: references, links and anchors, item paths, ADR names and index, the
+  probe index. R6: no key or alias on the base disappears. R9: every ADR has
+  `Scope` and `Areas` header lines. R10: an ADR accepted on the base changes
+  only in its header lines, by one `> Superseded by ADR-NNNN` note under its
+  title, or by sections appended under `adr.amendment_heading`.
+- R6 and R10 compare with the base, so they fail without `--base`.
+- R7 (the context guards, #2124) and R8 (settings references) are not
+  implemented yet: listing one fails with `listed but not implemented yet`.
+- The rule details and known limits are in the docstring of
+  `vig_utils/harness/refcheck.py`.
+- Exit codes: `0` every listed rule passes, `1` any failure, unreadable input,
+  bad base or unreadable diff, `2` usage error.
+
 ### `harness judge`
 
 The fast judge of [ADR-harness](../../docs/rfcs/ADR-harness.md) §4, as the

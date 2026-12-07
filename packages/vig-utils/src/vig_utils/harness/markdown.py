@@ -214,6 +214,15 @@ def unterminated_block(text: str) -> tuple[int, str] | None:
     return None
 
 
+def headings(text: str) -> list[tuple[int, int]]:
+    """Every heading (ATX or setext), as (1-based first line, level)."""
+    return [
+        (token.map[0] + 1, int(token.tag[1:]))
+        for token in _tokens(text)
+        if token.type == "heading_open" and token.map is not None
+    ]
+
+
 def _slug(heading: Token) -> str:
     text = "".join(
         child.content

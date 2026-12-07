@@ -40,12 +40,23 @@ if TYPE_CHECKING:
 
     Source = WorkTree | GitRef
 
-__all__ = ["Adr", "Config", "ConfigError", "Contract", "Milestone", "Ownership"]
+__all__ = [
+    "Adr",
+    "AdrText",
+    "Config",
+    "ConfigError",
+    "Contract",
+    "Milestone",
+    "Ownership",
+]
 
 OWNERSHIP_PATH = "docs/process/ownership.yaml"
 LIVE_STATUSES = ("proposed", "accepted")
 _BULLET = re.compile(r"- ([A-Za-z][A-Za-z ]*):\s*(.*)")
 _NONE = "—"
+# A supersession note (ADR-harness §5, R10): ``> Superseded by ADR-NNNN``,
+# directly under the title; refcheck R10 checks its exact form.
+SUPERSESSION_NOTE = re.compile(r"> Superseded by \S.*")
 
 
 _BOOL = "tag:yaml.org,2002:bool"
@@ -168,21 +179,49 @@ def _load_tracking(
     return milestones, now
 
 
-def parse_adr(path: str, text: str, number: str) -> Adr:
-    """Parse the header: the title, then ``- Key: value`` lines up to a blank line.
+@dataclass(frozen=True)
+class AdrText:
+    """An ADR's lines split the way :func:`parse_adr` reads them.
 
-    Blank lines directly after the title are skipped, so a Markdown-linted file
-    whose title is followed by a blank line still has its header read.
+    ``header`` maps each header key to its (0-based line, value); a key given
+    twice keeps its last line. ``note`` is the line of a supersession note
+    directly under the title, or None. ``body`` is the first line after the
+    header, so ``lines[body:]`` is the body.
     """
-    lines = text.splitlines()[1:]
-    while lines and not lines[0].strip():
-        lines.pop(0)
+
+    lines: tuple[str, ...]
+    header: dict[str, tuple[int, str]]
+    note: int | None
+    body: int
+
+
+def split_adr(text: str) -> AdrText:
+    """Split the title, an optional supersession note, the header and the body.
+
+    The header is the ``- Key: value`` lines after the title, up to the first
+    other line. Blank lines directly after the title (or the note) are
+    skipped, so a Markdown-linted file whose title is followed by a blank line
+    still has its header read.
+    """
+    lines = tuple(text.splitlines())
+    at, note = 1, None
+    if len(lines) > 1 and SUPERSESSION_NOTE.fullmatch(lines[1].rstrip()):
+        note, at = 1, 2
+    while at < len(lines) and not lines[at].strip():
+        at += 1
     header = {}
-    for line in lines:
-        match = _BULLET.fullmatch(line.rstrip())
+    while at < len(lines):
+        match = _BULLET.fullmatch(lines[at].rstrip())
         if match is None:
             break
-        header[match[1]] = match[2].strip()
+        header[match[1]] = (at, match[2].strip())
+        at += 1
+    return AdrText(lines, header, note, at)
+
+
+def parse_adr(path: str, text: str, number: str) -> Adr:
+    """Parse the header lines of an ADR (:func:`split_adr`)."""
+    header = {key: value for key, (_, value) in split_adr(text).header.items()}
 
     def listed(key: str, values: list[str]) -> tuple[str, ...]:
         return () if header.get(key, _NONE) == _NONE else tuple(values)

@@ -1,8 +1,9 @@
 """``harness refcheck``: the reference rules R1–R10 (ADR-harness §5).
 
 A rule runs iff it is listed in ``refcheck.rules``; an unlisted rule prints
-``Rn: disabled``. A listed rule this devkit does not implement yet fails, so a
-rule never silently passes. Implemented so far:
+``Rn: disabled``. A listed rule this devkit does not implement yet (R7, the
+context guards of #2124; R8) fails, so a rule never silently passes.
+Implemented so far:
 
 - **R1**: every ``[[key]]`` in a checked Markdown file resolves to an item key or
   alias;
@@ -22,7 +23,26 @@ rule never silently passes. Implemented so far:
   holding a link that resolves to the ADR's file;
 - **R5**: the links of ``probe_index.file`` resolve to exactly the files that
   match ``probe_index.glob`` (the index itself aside): none unlisted, nothing
-  else listed.
+  else listed;
+- **R6** (needs ``--base``): every item key and alias on the base still
+  resolves in the working tree, as a key or an alias. Renaming a key means
+  keeping the old one in ``aliases``;
+- **R9**: every ADR (a file in ``adr.dir`` matching ``adr.name_pattern``) has a
+  ``- Scope:`` header line holding ``—`` or backticked globs, and an
+  ``- Areas:`` line holding ``—`` or area names. Whether the areas are in the
+  vocabulary is ``harness check``'s;
+- **R10** (needs ``--base``): an ADR whose status is ``accepted`` on the base is
+  frozen. Against the base it may change only in its header lines (the title
+  and the ``- Key: value`` lines), by one supersession note directly under the
+  title (``> Superseded by <adr.ref_prefix><number>``, optionally followed by a
+  link, with ``Status: superseded by <number>``), and by sections appended
+  under ``adr.amendment_heading``: every appended heading at that heading's
+  level or above must start with it. Its status may only stay ``accepted`` or
+  become ``superseded by <number>``, because an ADR un-accepted in one PR could
+  be rewritten in the next. Deleting or renaming it fails. Every other changed
+  body line fails, reported with its line in the working tree (trailing blank
+  lines are ignored). The changed files come from ``git diff --name-status -z
+  -M`` against the base, so renames are reported as renames.
 
 The checked Markdown files are those matching ``refcheck.markdown.include`` and
 no ``exclude`` glob (:mod:`.globs`); :mod:`.markdown` says what counts as a
@@ -34,7 +54,8 @@ checked under its own path.
 their inputs) is read at that ref, never from the change under test; the files
 checked, the items included, are the working tree's, judged by those rules. So
 a change that adds a vocabulary name and uses it fails until the config change
-has landed. Without ``--base`` the config is the working tree's. The file set
+has landed. Without ``--base`` the config is the working tree's, and R6 and R10,
+which compare with the base, fail. A diff git cannot produce fails R10 closed. The file set
 is what git tracks or would track (``.gitignore`` applies), so file names with
 spaces or Unicode and renamed files are seen as they are in the checkout. Any
 config, item or file that cannot be read fails closed.
@@ -47,12 +68,13 @@ import re
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from vig_utils.harness import markdown
 from vig_utils.harness.check import fail
-from vig_utils.harness.config import load_config, parse_adr
+from vig_utils.harness.config import load_config, parse_adr, split_adr
 from vig_utils.harness.errors import ConfigError
 from vig_utils.harness.globs import match, match_any
 from vig_utils.harness.source import GitRef, WorkTree
@@ -62,7 +84,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
-    from vig_utils.harness.config import Config
+    from vig_utils.harness.config import AdrText, Config
     from vig_utils.harness.source import Tree
     from vig_utils.harness.tracking import Tracking
 
@@ -72,6 +94,14 @@ TEST_METHOD = "test"
 _EXTERNAL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
 _MARKDOWN_SUFFIXES = (".md", ".markdown")
 _STATUS = re.compile(r"proposed|accepted|rejected|superseded by (\S+)")
+_SUPERSEDED = re.compile(r"superseded by (\S+)")
+_ACCEPTED = "accepted"
+_NEEDS_BASE = "compares against the base; run harness refcheck with --base <ref>"
+_SCOPE = re.compile(r"—|`[^`]+`(?:[,\s]+`[^`]+`)*")
+_AREAS = re.compile(r"—|`?[^\s,`]+`?(?:[,\s]+`?[^\s,`]+`?)*")
+_ATX = re.compile(r"(#{1,6})\s")
+# After the ADR reference, a note may carry one link, bare or in parentheses.
+_NOTE_LINK = r"(?:\s+\(?\[[^\]]*\]\([^)\s]+\)\)?)?"
 
 
 @dataclass
@@ -82,6 +112,7 @@ class Context:
     source: WorkTree
     tree: Tree
     tracking: Tracking
+    base: GitRef | None = None
     _texts: dict[str, str | None] = field(default_factory=dict)
 
     @property
@@ -96,6 +127,23 @@ class Context:
             for path in self.tree.paths - self.tree.links
             if match_any(path, globs["include"])
             and not match_any(path, globs["exclude"])
+        )
+
+    def base_source(self) -> GitRef:
+        """The ``--base`` commit; a rule that compares with it fails without one."""
+        if self.base is None:
+            raise ConfigError([_NEEDS_BASE])
+        return self.base
+
+    def adr_files(self) -> list[str]:
+        """The Markdown files directly in ``adr.dir`` but ``adr.index``, sorted."""
+        settings = self.config.harness["adr"]
+        return sorted(
+            path
+            for path in self.tree.paths - self.tree.links
+            if posixpath.dirname(path) == settings["dir"]
+            and path.lower().endswith(_MARKDOWN_SUFFIXES)
+            and path != settings["index"]
         )
 
     def text(self, path: str) -> str | None:
@@ -238,15 +286,8 @@ def r4_adrs(ctx: Context) -> list[str]:
     settings = ctx.config.harness["adr"]
     pattern = re.compile(settings["name_pattern"])
     failures, adrs, first = [], [], {}
-    in_dir = sorted(
-        path
-        for path in ctx.tree.paths - ctx.tree.links
-        if posixpath.dirname(path) == settings["dir"]
-        and path.lower().endswith(_MARKDOWN_SUFFIXES)
-        and path != settings["index"]
-    )
     parsed = []
-    for path in in_dir:
+    for path in ctx.adr_files():
         found = pattern.fullmatch(posixpath.basename(path))
         if found is None:
             failures.append(f"{path}: file name does not match adr.name_pattern")
@@ -293,22 +334,177 @@ def r5_probe_index(ctx: Context) -> list[str]:
     ]
 
 
+def r6_keys(ctx: Context) -> list[str]:
+    """R6: every key and alias of the base's items still resolves."""
+    base = load_tracking(ctx.base_source(), ctx.config)
+    return [
+        f"{item.path}: {kind} {name} on the base no longer resolves"
+        for item in base.items
+        for kind, names in (("key", (item.key,)), ("alias", item.aliases))
+        for name in names
+        if ctx.tracking.resolve(name) is None
+    ]
+
+
+def r9_scope_and_areas(ctx: Context) -> list[str]:
+    """R9: every ADR has a ``Scope`` of backticked globs and an ``Areas`` line."""
+    pattern = re.compile(ctx.config.harness["adr"]["name_pattern"])
+    forms = (("Scope", _SCOPE, "backticked globs"), ("Areas", _AREAS, "area names"))
+    failures = []
+    for path in ctx.adr_files():
+        if pattern.fullmatch(posixpath.basename(path)) is None:
+            continue
+        header = split_adr(ctx.text(path) or "").header
+        for key, form, what in forms:
+            value = header.get(key, (0, None))[1]
+            if value is None:
+                failures.append(f"{path}: header has no {key} line")
+            elif not value:
+                failures.append(f"{path}: {key} is empty; write — for none")
+            elif not form.fullmatch(value):
+                failures.append(f"{path}: {key} must be — or {what}, not {value!r}")
+    return failures
+
+
+def _status_change(path: str, new: AdrText) -> list[str]:
+    """An accepted ADR stays accepted or becomes superseded; else the freeze lapses."""
+    line, status = new.header.get("Status", (0, ""))
+    if status == _ACCEPTED or _SUPERSEDED.fullmatch(status):
+        return []
+    return [
+        f"{path}:{line + 1}: an accepted ADR's status may only become superseded "
+        f"by <number>, not {status!r}"
+    ]
+
+
+def _note_change(path: str, prefix: str, old: AdrText, new: AdrText) -> list[str]:
+    """A supersession note may be added once, with the matching status."""
+    old_note = None if old.note is None else old.lines[old.note]
+    new_note = None if new.note is None else new.lines[new.note].rstrip()
+    if new_note == old_note:
+        return []
+    if old_note is not None:
+        return [f"{path}:2: the supersession note of a frozen ADR may not change"]
+    found = re.fullmatch(
+        rf"> Superseded by {re.escape(prefix)}(\S+?){_NOTE_LINK}", new_note
+    )
+    if found is None:
+        return [
+            f"{path}:2: a supersession note reads '> Superseded by {prefix}<number>', "
+            "optionally followed by a link"
+        ]
+    if new.header.get("Status", (0, ""))[1] != f"superseded by {found[1]}":
+        return [f"{path}:2: a supersession note needs Status: superseded by {found[1]}"]
+    return []
+
+
+def _appended(path: str, heading: str, tail: list[str], offset: int) -> list[str]:
+    """Text appended to a frozen body: sections under ``adr.amendment_heading`` only.
+
+    ``offset`` is the 0-based line of ``tail[0]`` in the file. Every heading at
+    the amendment heading's level or above must start with it, so a second
+    section cannot ride in behind a first amendment.
+    """
+    level = len(found[1]) if (found := _ATX.match(heading)) else 6
+    first = next(n for n, line in enumerate(tail) if line.strip())
+    found_headings = markdown.headings("\n".join(tail))
+    if not tail[first].startswith(heading) or (first + 1, level) not in {
+        (line, min(depth, level)) for line, depth in found_headings
+    }:
+        return [
+            f"{path}:{offset + first + 1}: appended text must start with a "
+            f"{heading!r} heading"
+        ]
+    return [
+        f"{path}:{offset + line}: section appended to a frozen ADR is not under a "
+        f"{heading!r} heading"
+        for line, depth in found_headings
+        if depth <= level and not tail[line - 1].startswith(heading)
+    ]
+
+
+def _trimmed(lines: tuple[str, ...]) -> list[str]:
+    """``lines`` without trailing blank lines, which change no content."""
+    kept = list(lines)
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return kept
+
+
+def _body_change(path: str, heading: str, old: AdrText, new: AdrText) -> list[str]:
+    """Every body line that differs from the base, except an appended amendment."""
+    before, after = _trimmed(old.lines[old.body :]), _trimmed(new.lines[new.body :])
+    failures = []
+    matcher = SequenceMatcher(None, before, after, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        if tag == "insert" and i1 == len(before):
+            failures += _appended(path, heading, after[j1:j2], new.body + j1)
+        elif tag == "delete":
+            count = f"{i2 - i1} line{'s' if i2 - i1 > 1 else ''}"
+            failures.append(
+                f"{path}:{new.body + j1 + 1}: {count} of the frozen body removed here"
+            )
+        else:
+            failures += [
+                f"{path}:{new.body + j + 1}: changed in a frozen accepted ADR"
+                for j in range(j1, j2)
+            ]
+    return failures
+
+
+def _frozen_edits(ctx: Context, path: str, old_text: str, new_text: str) -> list[str]:
+    settings = ctx.config.harness["adr"]
+    old, new = split_adr(old_text), split_adr(new_text)
+    return (
+        _status_change(path, new)
+        + _note_change(path, settings["ref_prefix"], old, new)
+        + _body_change(path, settings["amendment_heading"], old, new)
+    )
+
+
+def r10_frozen(ctx: Context) -> list[str]:
+    """R10: ADRs accepted on the base change only as ADR-harness §5 allows."""
+    base = ctx.base_source()
+    frozen = {adr.path for adr in ctx.config.adrs if adr.status == _ACCEPTED}
+    failures = []
+    for change in base.changes():
+        if change.path not in frozen:
+            continue
+        if change.status == "D":
+            failures.append(f"{change.path}: a frozen accepted ADR was deleted")
+        elif change.status == "R":
+            failures.append(
+                f"{change.path}: a frozen accepted ADR was renamed to {change.new}"
+            )
+        else:
+            old_text = base.read(change.path) or ""
+            new_text = ctx.text(change.path) or ""
+            failures += _frozen_edits(ctx, change.path, old_text, new_text)
+    return failures
+
+
 RULES: dict[str, Callable[[Context], list[str]]] = {
     "R1": r1_references,
     "R2": r2_links,
     "R3": r3_item_paths,
     "R4": r4_adrs,
     "R5": r5_probe_index,
+    "R6": r6_keys,
+    "R9": r9_scope_and_areas,
+    "R10": r10_frozen,
 }
 
 
 def load_context(root: Path, base: str | None) -> Context:
     """Config from ``base`` (else the working tree); content from the working tree."""
     head = WorkTree(root)
-    config = load_config(GitRef(root, base) if base else head)
+    ref = GitRef(root, base) if base else None
+    config = load_config(ref or head)
     for warning in config.warnings:
         print(f"{PROG}: warning: {warning}", file=sys.stderr)
-    return Context(config, head, head.tree(), load_tracking(head, config))
+    return Context(config, head, head.tree(), load_tracking(head, config), ref)
 
 
 def _run_rule(rule: str, ctx: Context) -> list[str]:

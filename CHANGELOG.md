@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `harness judge verdict <call_id> right|wrong|unsure` emits `harness.judge.verdict` for a recorded call
   - A torn, unparsable, wrongly shaped or non-regular call-state file under `.harness/judge/` fails `record` and `verdict` closed (exit 1)
   - `harness judge prepare` reads an `@FILE` input through one open handle, for at most 4 bytes per allowed character plus one, so a file that grows after it was opened is still refused unread; the call state is written whole before it is fsynced
+- **harness: refcheck rules R6, R9 and R10** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - R6: no item key or alias on the `--base` ref disappears; R9: every ADR has a `Scope` line (`—` or backticked globs) and an `Areas` line
+  - R10: an ADR accepted on the base may change only in its header lines, by one `> Superseded by ADR-NNNN` note under its title (with `Status: superseded by NNNN`) and by sections appended under `adr.amendment_heading`; any other changed line fails with its line number, and so do deleting, renaming or un-accepting it
+  - R6 and R10 need `--base`, and fail closed without it or when git cannot produce the diff; the diff is read NUL-separated, so renames and names with spaces or Unicode are reported as they are
 
 ### Changed
 

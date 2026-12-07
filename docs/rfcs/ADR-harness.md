@@ -640,6 +640,12 @@ and full events with no MCP, no key and no Collector.
 | R9 | Every ADR has `Scope` and `Areas` | `adr.*` |
 | R10 | Accepted ADRs are frozen against the base: only header lines, a supersession note and sections appended under `adr.amendment_heading` may change | `adr.amendment_heading` |
 
+R10's supersession note is exactly one line directly under the H1 title,
+`> Superseded by ADR-NNNN` (`adr.ref_prefix` plus the number, optionally
+followed by a link), added together with `Status: superseded by NNNN`; any other
+changed body line fails R10 and is reported with its line (ruling on
+[#2121](https://github.com/vig-os/devkit/issues/2121)).
+
 **prcheck** (each check runs iff listed in `prcheck.rules`; the PR body is
 cleaned of HTML comments, fenced code and quoted lines before parsing):
 

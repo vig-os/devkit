@@ -17,6 +17,9 @@ Both sources read the same files the same way:
 :meth:`WorkTree.tree` lists what git tracks or would track in the checkout, for
 the rules that check content rather than config (refcheck). Unlike
 :meth:`WorkTree.walk`, it leaves out ``.gitignore``d files.
+
+:meth:`GitRef.changes` is the diff from a commit to the working tree, for the
+rules that compare a change with its base (refcheck R10).
 """
 
 from __future__ import annotations
@@ -47,6 +50,33 @@ def _prefixes(path: str) -> list[str]:
     """``a/b/c`` -> ``["a", "a/b", "a/b/c"]``."""
     parts = path.split("/")
     return ["/".join(parts[: i + 1]) for i in range(len(parts))]
+
+
+@dataclass(frozen=True)
+class Change:
+    """One changed path: git's status letter, the base path and the new path.
+
+    ``new`` differs from ``path`` only for a rename (``R``) or a copy (``C``).
+    """
+
+    status: str
+    path: str
+    new: str
+
+
+def parse_name_status(output: bytes) -> list[Change]:
+    """Parse ``git diff --name-status -z``: renames and copies carry two paths."""
+    fields = output.decode(errors="surrogateescape").split("\0")
+    changes, at = [], 0
+    while at < len(fields) and fields[at]:
+        status = fields[at][0]
+        if status in "RC":
+            changes.append(Change(status, fields[at + 1], fields[at + 2]))
+            at += 3
+        else:
+            changes.append(Change(status, fields[at + 1], fields[at + 1]))
+            at += 2
+    return changes
 
 
 @dataclass(frozen=True)
@@ -188,6 +218,22 @@ class GitRef:
                 mode, kind, obj = meta.split()
                 entries.append((mode, kind, obj, path))
         return entries
+
+    def changes(self) -> list[Change]:
+        """The tracked paths that differ between the commit and the working tree.
+
+        Renames are detected (``-M``); paths come NUL-separated, so spaces,
+        Unicode and newlines in names survive. A diff git cannot produce is a
+        :class:`ConfigError`, never an empty change set.
+        """
+        flags = ("--name-status", "-z", "-M", "--no-ext-diff", "--no-textconv")
+        result = self._git("diff", *flags, self.sha, "--")
+        if result.returncode:
+            message = " ".join(result.stderr.decode(errors="replace").split())
+            raise ConfigError(
+                [f"cannot diff the working tree against {self.sha}: {message}"]
+            )
+        return parse_name_status(result.stdout)
 
     @staticmethod
     def _refuse_symlinks(entries: list[tuple[str, str, str, str]], path: str) -> None:

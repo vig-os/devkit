@@ -51,12 +51,18 @@ def test_r6_and_r10_without_a_base_fail_closed(tmp_path, capsys):
 
 
 def test_r10_an_unreadable_diff_fails_closed(tmp_path, capsys):
-    """Kills: a diff git cannot produce read as "nothing changed"."""
-    make(tmp_path, "R10")
-    tree = git(tmp_path, "rev-parse", "HEAD:src")
-    (tmp_path / ".git/objects" / tree[:2] / tree[2:]).unlink()
+    """Kills: a diff git cannot produce read as "nothing changed".
+
+    The renamed file's base blob is gone, so rename detection cannot read it.
+    """
+    make(tmp_path, "R10", **{"src/core/b.py": "line\n" * 20})
+    blob = git(tmp_path, "rev-parse", "HEAD:src/core/b.py")
+    (tmp_path / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    git(tmp_path, "mv", "src/core/b.py", "src/core/c.py")
+    (tmp_path / "src/core/c.py").write_text("line\n" * 19 + "other\n")
     (found,) = failures(tmp_path, capsys, "--base", "HEAD")
     assert found.startswith("R10: cannot diff the working tree against ")
+    assert found.endswith(f"fatal: unable to read {blob}")
 
 
 def test_r6_base_items_that_cannot_be_read_fail_closed(tmp_path, capsys):
@@ -254,7 +260,22 @@ def test_r10_deleting_or_renaming_a_frozen_adr_fails(tmp_path, capsys):
     assert failures(tmp_path, capsys, "--base", "HEAD") == [
         f"R10: {ADR1}: a frozen accepted ADR was renamed to docs/adr/0001 core ü.md"
     ]
-    git(tmp_path, "rm", "-q", "docs/adr/0001 core ü.md")
+    git(tmp_path, "rm", "-qf", "docs/adr/0001 core ü.md")
     assert failures(tmp_path, capsys, "--base", "HEAD") == [
         f"R10: {ADR1}: a frozen accepted ADR was deleted"
+    ]
+
+
+def test_r10_a_note_on_the_base_is_frozen_with_the_body(tmp_path, capsys):
+    """Kills: an existing note re-pointed at another ADR, or deleted."""
+    noted = HEAD.replace("\n", "\n> Superseded by ADR-0002\n", 1)
+    make(tmp_path, "R10", **{ADR1: noted + BODY})
+    superseded = noted.replace("accepted", "superseded by 0003")
+    edit(tmp_path, ADR1, superseded.replace("0002\n", "0003\n", 1) + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:2: the supersession note of a frozen ADR may not change"
+    ]
+    edit(tmp_path, ADR1, HEAD + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:2: the supersession note of a frozen ADR may not change"
     ]
