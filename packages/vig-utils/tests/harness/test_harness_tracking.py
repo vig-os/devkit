@@ -315,3 +315,15 @@ def test_only_closed_role_statuses_are_closed(tmp_path: Path, status, is_open):
     """Kills: open/closed read from a hard-coded list or inverted."""
     config, tracking = load(tmp_path, **{ITEMS: items_yaml(item("a", status=status))})
     assert tracking.is_open(tracking.items[0], config.vocabulary) is is_open
+
+
+def test_a_node_on_two_cycles_is_reported_once_per_cycle(tmp_path: Path):
+    """Kills: a cycle walk that stops at the first cycle through a shared node, or repeats one."""
+    found = errors(
+        tmp_path,
+        item("a", depends_on=["b", "c"]),
+        item("b", depends_on=["a"]),
+        item("c", depends_on=["a"]),
+    ).splitlines()
+    cycles = [line.split(": ", 2)[-1] for line in found if "depends_on cycle" in line]
+    assert cycles == ["a -> b -> a", "a -> c -> a"]
