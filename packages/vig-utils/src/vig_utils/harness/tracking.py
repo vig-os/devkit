@@ -108,6 +108,11 @@ def item_paths(source: Source, config: Config) -> list[str]:
 
 
 def _build(path: str, raw: dict[str, Any], vocabulary: Vocabulary) -> Item:
+    """Build an item from a schema-valid mapping.
+
+    Raises KeyError or TypeError only if the schema no longer guarantees a
+    field; :func:`load_tracking` turns either into a :class:`ConfigError`.
+    """
     severity = raw.get("severity")
     if severity is None and raw["kind"] in vocabulary.edge_kinds:
         severity = vocabulary.default_severity
@@ -192,25 +197,35 @@ def _duplicate_errors(tracking: Tracking) -> list[str]:
 
 
 def _cycle_errors(tracking: Tracking) -> list[str]:
+    """Report each ``depends_on`` cycle once, by iterative depth-first search.
+
+    Iterative, so a long chain never hits the interpreter's recursion limit.
+    """
     graph = {
         item.key: [d.key for n in item.depends_on if (d := tracking.resolve(n))]
         for item in tracking.items
     }
     errors: list[str] = []
-    done: set[str] = set()
-
-    def visit(key: str, trail: list[str]) -> None:
-        if key in trail:
-            cycle = [*trail[trail.index(key) :], key]
-            path = tracking.resolve(key).path
-            errors.append(f"{path}: depends_on cycle: {' -> '.join(cycle)}")
-        elif key not in done:
-            for nxt in graph[key]:
-                visit(nxt, [*trail, key])
-            done.add(key)
-
-    for item in tracking.items:
-        visit(item.key, [])
+    on_trail, done = set(), set()
+    for start in graph:
+        if start in done:
+            continue
+        trail, stack = [start], [iter(graph[start])]
+        on_trail.add(start)
+        while stack:
+            nxt = next(stack[-1], None)
+            if nxt is None:
+                stack.pop()
+                done.add(trail[-1])
+                on_trail.discard(trail.pop())
+            elif nxt in on_trail:
+                cycle = [*trail[trail.index(nxt) :], nxt]
+                path = tracking.resolve(nxt).path
+                errors.append(f"{path}: depends_on cycle: {' -> '.join(cycle)}")
+            elif nxt not in done:
+                trail.append(nxt)
+                stack.append(iter(graph[nxt]))
+                on_trail.add(nxt)
     return errors
 
 
@@ -244,7 +259,13 @@ def load_tracking(source: Source, config: Config) -> Tracking:
         except ConfigError as error:
             errors += error.errors
             continue
-        items += [_build(path, raw, config.vocabulary) for raw in doc]
+        for index, raw in enumerate(doc, 1):
+            try:
+                items.append(_build(path, raw, config.vocabulary))
+            except KeyError as error:
+                errors.append(f"{path}: item {index}: missing field {error.args[0]!r}")
+            except (TypeError, AttributeError) as error:
+                errors.append(f"{path}: item {index}: malformed field: {error}")
     if errors:
         raise ConfigError(errors)
     tracking = Tracking(tuple(items))

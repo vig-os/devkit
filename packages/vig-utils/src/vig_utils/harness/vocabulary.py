@@ -90,7 +90,12 @@ class Vocabulary:
         return "backlog" if backlog_milestone else "next"
 
     def _scale(self) -> list[str]:
-        """Urgencies least urgent first, ``derived`` directly below ``next``."""
+        """Urgencies least urgent first, ``derived`` directly below ``next``.
+
+        An urgency a consumer adds between ``next`` and ``backlog`` therefore
+        sits below ``derived``: ``[blocking, attached, next, soon, backlog]``
+        reads ``backlog`` < ``soon`` < ``derived`` < ``next`` < ...
+        """
         scale = list(reversed(self.urgencies))
         scale.insert(scale.index("next"), DERIVED)
         return scale
