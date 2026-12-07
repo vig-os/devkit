@@ -1,4 +1,4 @@
-"""The ``harness`` command: ``check`` and ``validate``."""
+"""The ``harness`` command: ``check``, ``validate`` and ``render [--check]``."""
 
 from __future__ import annotations
 
@@ -6,6 +6,19 @@ import argparse
 from pathlib import Path
 
 from vig_utils.harness.check import run_check, run_validate
+from vig_utils.harness.views import run_render
+
+
+def _root(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--root", type=Path, default=Path(), help="repository root (default: .)"
+    )
+
+
+def _ref(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--ref", help="read the config at this git ref instead of the working tree"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -24,13 +37,20 @@ def main(argv: list[str] | None = None) -> int:
         help="validate the tracking items against the config",
         description="Exit 0 when every item is valid, 1 otherwise.",
     )
+    render = commands.add_parser(
+        "render",
+        help="write the generated tracking views",
+        description="Write every tracking view; exit 1 on any failure.",
+    )
+    render.add_argument(
+        "--check", action="store_true", help="write nothing; exit 1 on any drift"
+    )
+    for command in (check, validate, render):
+        _root(command)
     for command in (check, validate):
-        command.add_argument(
-            "--root", type=Path, default=Path(), help="repository root (default: .)"
-        )
-        command.add_argument(
-            "--ref", help="read the config at this git ref instead of the working tree"
-        )
+        _ref(command)
     args = parser.parse_args(argv)
+    if args.command == "render":
+        return run_render(args.root, args.check)
     runner = run_check if args.command == "check" else run_validate
     return runner(args.root, args.ref)

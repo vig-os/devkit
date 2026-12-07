@@ -294,6 +294,36 @@ harness validate [--root PATH] [--ref REF]
   `attached`, `next` and `backlog` in that order.
 - Exit codes: `0` valid, `1` any config or item error, `2` usage error.
 
+### `harness render`
+
+Writes the generated tracking views (ADR-harness §2) from the working tree.
+
+```bash
+harness render [--root PATH] [--check]
+```
+
+- `tracking.views.roadmap`: one table per milestone, in roadmap order, spliced
+  between a `<!-- harness:roadmap:begin -->` line and a
+  `<!-- harness:roadmap:end -->` line of an otherwise hand-written file. An
+  absent file is created with a title and the block; a file without exactly
+  one marker pair is an error and is left untouched.
+- `tracking.views.matrix`: the verification matrix, one row per item and one
+  column per verify method.
+- `tracking.views.briefs`: `<id>.md` for every open milestone (one with an open
+  item), listing its ready items (open, with every `depends_on` item closed),
+  their source paths and verify refs. A generated brief whose milestone is no
+  longer open is deleted; files without the generated line are never touched.
+- `tracking.views.now`: the now source plus the active milestone
+  (`now.milestone`, else the first milestone with an open item).
+- Rows are ordered by milestone, kind, most urgent severity first, then key.
+  Wholly generated files carry an HTML comment saying `harness render`
+  generated them.
+- The ADR index and the governing-ADRs blocks of per-folder `AGENTS.md` files
+  are not rendered yet; they land with refcheck R4 and the context layout.
+- `--check` writes nothing and lists every view that is out of date.
+- Exit codes: `0` views written or up to date, `1` any config or item error, a
+  roadmap without its markers, or drift under `--check`; `2` usage error.
+
 ### Harness events (`vig_utils.harness.events`)
 
 Event schema 1 of [ADR-harness](../../docs/rfcs/ADR-harness.md) §3 and §4:
