@@ -33,6 +33,8 @@ def test_cleaning_keeps_line_numbers_and_drops_hidden_text():
         "   > Implements: [[alpha]]",
         "```\nImplements: [[alpha]]\n```",
         "```\nImplements: [[alpha]]\n",
+        "   ```\nImplements: [[alpha]]\n```",
+        "Intro <!-- x\nImplements: [[alpha]]",
         "~~~~\nImplements: [[alpha]]\n~~~",
         "````\n```\nImplements: [[alpha]]\n````",
         "~~~\n```\nImplements: [[alpha]]\n~~~",
@@ -51,9 +53,11 @@ def test_a_fence_closes_only_on_its_own_character_and_length():
     assert clean("~~~\n```\nx\n~~~\ny") == "\n\n\n\ny"
 
 
-def test_text_around_an_inline_comment_stays():
-    """Kills: a whole line dropped for an inline comment, hiding a real line."""
+def test_text_around_an_inline_comment_stays_and_an_unclosed_one_hides_the_rest():
+    """Kills: a line dropped for an inline comment, or text after ``<!--`` kept."""
     assert parse("Implements: <!-- note --> [[alpha]]").keys == ("alpha",)
+    assert parse("Implements: [[alpha]] <!-- [[beta]]\nx -->").keys == ("alpha",)
+    assert clean("   > q\n    > code") == "\n    > code"
 
 
 # --- Implements: --------------------------------------------------------------
@@ -69,6 +73,7 @@ def test_text_around_an_inline_comment_stays():
         ("IMPLEMENTS :: [[alpha]]", True),
         ("Implements​: [[alpha]]", True),
         ("x Implements: [[alpha]]", True),
+        ("-Implements: [[alpha]]", True),
     ],
 )
 def test_a_mention_is_not_a_declaration(body, loose):
