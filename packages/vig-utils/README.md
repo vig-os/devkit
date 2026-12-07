@@ -444,8 +444,13 @@ harness judge run <type> --input NAME=VALUE|NAME=@FILE [--input ...] [--root PAT
   `ANTHROPIC_API_KEY` environment variable and `judge.model` are both set,
   else `self`. `judge.model` is the Haiku model id and has no devkit default,
   because a baked-in id ages silently; it must match the event's model pattern
-  once lowercased. The key is read from the environment only, sent only as the
-  `x-api-key` header, and never printed or written to state or events.
+  once lowercased, and is lowercased once, so the id sent is the id recorded.
+  The key is read from the environment only, sent only as the `x-api-key`
+  header over TLS with certificate and host-name verification, and never
+  printed or written to state or events. A set key must be one printable ASCII
+  token (no whitespace or control characters, so a CRLF `.env` line is caught);
+  otherwise `run` fails with `ANTHROPIC_API_KEY is not a valid API key` (exit
+  `1`), never quoting it.
 - `run` with `self` (pinned, or `auto` without the key or the model) prepares
   the call, prints its request (as `prepare` does) and exits `3`: the calling
   agent judges it and records it with `record --provider self`. A `haiku` pin
