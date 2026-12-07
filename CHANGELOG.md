@@ -74,6 +74,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `Implements:` lines hold only `[[key]]` references separated by commas or whitespace (any other text or no key is an error; lines merge and a key counts once); `Cross-scope: [[key]] <reason>` and `Cross-scope: <adr.ref_prefix>NNNN <reason>` are escapes
   - Implements-like text anywhere in the raw body (`implements\W{0,4}:`, any case, after NFKC, removal of Unicode format characters and mapping of Cyrillic and Greek look-alike letters) is reported separately, so hidden and look-alike forms revoke the planning-PR exemption
   - `vig_utils.harness.markdown.prose_lines` exposes those prose lines with their source line numbers
+- **harness: `harness prcheck` with the `scope` rule** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `harness prcheck --base REF --body-file FILE [--head REF] [--pr N]` judges the diff from the merge base of base and head to head by the config, ownership, ADRs and items read at the base; listed rules not shipped yet (`edge_items`, `size_cap`, `open_pr_cap`, `context_marker`) fail with `listed but not implemented yet`
+  - `scope`: `Implements:` keys must be open items on the base; every changed path (both paths of a rename) must be owned by an implemented item's areas (live ADR `Scope` globs, whole-module paired tests, `area_paths`), `always_allowed`, `shared`, a valid `Cross-scope:` escape (`[[key]]`, or `ADR-NNNN` spelled as its file name, with a reason) or a repro test the PR files. A PR changing only `always_allowed` paths with no Implements-like text is a planning PR
+  - Implements-like text confers no scope on its own, and an `Implements:` line that carries markup (a link from a `[key]: url` definition, code, HTML, emphasis) is an error; the loose detector now decodes HTML entities first (`Impl&#101;ments:`)
+  - Every run appends one `harness.prcheck` event, stamped from the base; a bad ref, an unreadable diff, body or item file fails closed
 
 ### Changed
 

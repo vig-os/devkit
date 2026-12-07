@@ -1,5 +1,5 @@
-"""The ``harness`` command: ``check``, ``validate``, ``render [--check]``, ``refcheck``
-and ``judge``."""
+"""The ``harness`` command: ``check``, ``validate``, ``render [--check]``, ``refcheck``,
+``prcheck`` and ``judge``."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 
 from vig_utils.harness import judge
 from vig_utils.harness.check import run_check, run_validate
+from vig_utils.harness.prcheck import run_prcheck
 from vig_utils.harness.refcheck import run_refcheck
 from vig_utils.harness.views import run_render
 
@@ -67,6 +68,28 @@ def _judge(commands: argparse._SubParsersAction) -> None:
         _root(command)
 
 
+def _prcheck(commands: argparse._SubParsersAction) -> None:
+    """``harness prcheck`` (ADR-harness §5)."""
+    parser = commands.add_parser(
+        "prcheck",
+        help="run the PR rules listed in prcheck.rules",
+        description="Judge the PR from the merge base of --base and --head to "
+        "--head by the config at --base. Exit 0 when every listed rule passes, "
+        "1 otherwise.",
+    )
+    _root(parser)
+    parser.add_argument(
+        "--base", required=True, help="the PR's base branch; config is read here"
+    )
+    parser.add_argument("--head", default="HEAD", help="the PR's head (default: HEAD)")
+    parser.add_argument(
+        "--body-file", required=True, help="the PR body; - reads standard input"
+    )
+    parser.add_argument(
+        "--pr", type=int, help="the PR number (open_pr_cap looks up its author)"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch; usage errors exit 2."""
     parser = argparse.ArgumentParser(
@@ -105,8 +128,11 @@ def main(argv: list[str] | None = None) -> int:
         _root(command)
     for command in (check, validate):
         _ref(command)
+    _prcheck(commands)
     _judge(commands)
     args = parser.parse_args(argv)
+    if args.command == "prcheck":
+        return run_prcheck(args.root, args.base, args.head, args.body_file, args.pr)
     if args.command == "judge":
         return judge.run_judge(args)
     if args.command == "render":

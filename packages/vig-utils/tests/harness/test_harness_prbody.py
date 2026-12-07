@@ -72,7 +72,6 @@ def test_lines_merge_keys_count_once_and_line_numbers_follow_the_source():
         "<!-- x\n-->Implements: [[alpha]]",
         "<!--\nImplements: [[alpha]]",
         "Intro <!-- x\nImplements: [[alpha]] -->",
-        "Implements: <!-- note --> [[alpha]]",
         "> Implements: [[alpha]]",
         "> quoted\nImplements: [[alpha]]",
         "- > Implements: [[alpha]]",
@@ -93,6 +92,8 @@ def test_lines_merge_keys_count_once_and_line_numbers_follow_the_source():
         "IMPLEMENTS :: [[alpha]]",
         "Implements**: [[alpha]]",
         "-Implements: [[alpha]]",
+        "> Impl&#101;ments: [[alpha]]",
+        "<!-- Impl&#x65;ments&#58; [[alpha]] -->",
     ],
 )
 def test_a_hidden_or_non_prose_declaration_never_counts(body):
@@ -226,3 +227,34 @@ def test_a_hidden_escape_does_not_count(body):
     """Kills: an escape hidden in a comment, quote or code unlocking paths."""
     parsed = parse(body)
     assert (parsed.escapes, parsed.errors) == ((), ())
+
+
+MARKUP = (
+    "holds markup (code, HTML, a link or emphasis), not plain [[key]] "
+    "references; a link reference definition such as [key]: url turns "
+    "[[key]] into a link"
+)
+
+
+@pytest.mark.parametrize(
+    ("body", "line"),
+    [
+        ("[alpha]: https://example.com\n\nImplements: [[alpha]]", 3),
+        ("Implements: <!-- note --> [[alpha]]", 1),
+        ("Implements: `[[alpha]]`", 1),
+        ("Implements: [[alpha]] *now*", 1),
+        ("Implements: [[alpha]] <!-- a\nb -->", 1),
+        ("Intro <!-- a\nb -->Implements: [[alpha]]", 2),
+    ],
+)
+def test_an_implements_line_with_markup_fails_closed(body, line):
+    """Kills: markup (a link definition, say) silently dropping a declared key."""
+    parsed = parse(body)
+    assert parsed.errors == (f"body line {line}: Implements: {MARKUP}",)
+    assert (parsed.declared, parsed.keys) == (True, ())
+
+
+def test_entities_are_decoded_before_the_loose_fold():
+    """Kills: ``Impl&#101;ments:`` dodging the loose detector in hidden text."""
+    assert implements_like("Impl&#101;ments&colon; [[a]]") is True
+    assert implements_like("Impl&amp;ements: [[a]]") is False

@@ -19,7 +19,9 @@ the rules that check content rather than config (refcheck). Unlike
 :meth:`WorkTree.walk`, it leaves out ``.gitignore``d files.
 
 :meth:`GitRef.changes` is the diff from a commit to the working tree, for the
-rules that compare a change with its base (refcheck R10).
+rules that compare a change with its base (refcheck R10). :meth:`GitRef.numstat`
+is the diff between two commits with line counts, and :meth:`GitRef.merge_base`
+the commit a PR forked from (prcheck).
 """
 
 from __future__ import annotations
@@ -77,6 +79,35 @@ def parse_name_status(output: bytes) -> list[Change]:
             changes.append(Change(status, fields[at + 1], fields[at + 1]))
             at += 2
     return changes
+
+
+@dataclass(frozen=True)
+class Stat:
+    """One changed path with its line counts; ``new`` differs only for a rename.
+
+    ``added`` and ``deleted`` are None for a binary file, which has no lines.
+    """
+
+    path: str
+    new: str
+    added: int | None
+    deleted: int | None
+
+
+def parse_numstat(output: bytes) -> list[Stat]:
+    """Parse ``git diff --numstat -z``: a rename's two paths follow an empty one."""
+    fields = output.decode(errors="surrogateescape").split("\0")
+    stats, at = [], 0
+    while at < len(fields) and fields[at]:
+        added, deleted, path = fields[at].split("\t", 2)
+        counts = (None, None) if added == "-" else (int(added), int(deleted))
+        if path:
+            stats.append(Stat(path, path, *counts))
+            at += 1
+        else:
+            stats.append(Stat(fields[at + 1], fields[at + 2], *counts))
+            at += 3
+    return stats
 
 
 @dataclass(frozen=True)
@@ -234,6 +265,26 @@ class GitRef:
                 [f"cannot diff the working tree against {self.sha}: {message}"]
             )
         return parse_name_status(result.stdout)
+
+    def numstat(self, head: GitRef) -> list[Stat]:
+        """The paths that differ from this commit to ``head``, with line counts.
+
+        Renames are detected (``-M``) and paths come NUL-separated, as for
+        :meth:`changes`. A diff git cannot produce is a :class:`ConfigError`.
+        """
+        flags = ("--numstat", "-z", "-M", "--no-ext-diff", "--no-textconv")
+        result = self._git("diff", *flags, self.sha, head.sha, "--")
+        if result.returncode:
+            message = " ".join(result.stderr.decode(errors="replace").split())
+            raise ConfigError([f"cannot diff {self.sha} against {head.sha}: {message}"])
+        return parse_numstat(result.stdout)
+
+    def merge_base(self, head: GitRef) -> GitRef:
+        """The best common ancestor of this commit and ``head``; none is a ConfigError."""
+        result = self._git("merge-base", self.sha, head.sha)
+        if result.returncode:
+            raise ConfigError([f"{self.sha} and {head.sha} have no merge base"])
+        return GitRef(self.root, result.stdout.decode().strip())
 
     @staticmethod
     def _refuse_symlinks(entries: list[tuple[str, str, str, str]], path: str) -> None:
