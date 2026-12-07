@@ -1,4 +1,4 @@
-"""The fast-judge adapter: judgment types and ``prepare`` (ADR-harness §4).
+"""The fast-judge adapter's decision core: ``prepare``, ``record``, ``verdict`` (ADR-harness §4).
 
 **Judgment types** are data, ``judgments/<type>.json``, each checked against the
 meta-schema ``schemas/judgment.v1.schema.json`` plus :func:`type_errors`' rules.
@@ -14,20 +14,52 @@ renders the prompt and stores
 ``.harness/judge/<call_id>.prepared.json``. That file holds the type and the
 time, never the inputs: inputs stay in the process that read them. A symlinked
 ``.harness/`` or ``.harness/judge/`` is refused, as the emitter refuses one.
-The state file is written in one write and fsynced; ``record`` and ``verdict``
-(the next slice of #2120) read it back and must treat a torn or unparsable
-state file as a hard error.
+The state file is written in one write and fsynced. :func:`record` reads it
+back, so a call_id that ``prepare`` never issued is refused, and a torn or
+unparsable state file is a hard error (exit 1), never an absent call. It claims
+``<call_id>.recorded.json`` with ``O_EXCL``, so a call is recorded once.
+:func:`verdict` reads the recorded outcome.
+
+**Confidence** is always computed, never passed in:
+
+- ``s1``: ``--p`` is the probability s1 returned: ``p_yes`` for ``yes_no`` (the
+  confidence is ``p_yes`` for the first, yes, label and ``1 - p_yes`` for the
+  other), ``p`` for ``choice``, the probability of ``most_likely`` for ``score``;
+- ``haiku``: ``--samples`` lists exactly ``judge.haiku_samples`` labels; the
+  label is the most frequent one, the confidence its share. A tie for most
+  frequent has no majority: the first-sampled tied label is recorded and the
+  call escalates as ``low_confidence`` whatever the threshold;
+- ``self``: no confidence (and no model or provider call id).
+
+**Escalation**, in order: an ``owner_only`` label goes to the owner; a
+``high_stakes`` label (every label for ``always``) goes to the calling agent;
+then ``confidence < min_confidence`` goes to the agent (skipped for ``self``).
+``min_confidence`` is ``judge.types.<type>.min_confidence``, else the type's
+own, else ``judge.min_confidence``.
+
+**Model names** are lowercased before they are checked and recorded: System One
+names are capitalised (``Clef``), the event pattern is
+``^[a-z0-9][a-z0-9._-]{0,63}$``.
+
+**Events.** ``record`` emits ``harness.judge`` and ``verdict`` emits
+``harness.judge.verdict`` through :func:`vig_utils.harness.emit.emit`.
+``latency_ms`` is the wall time from ``prepare`` to ``record``, so it includes the
+caller's own overhead, and is left out if the clock went backwards. Telemetry
+never gates: a stamp or sink failure is a warning, and the decision stands.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
+import re
 import stat
 import sys
 import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
@@ -48,7 +80,21 @@ from vig_utils.harness.source import WorkTree
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+PROVIDERS = ("s1", "haiku", "self")
+
+VERDICTS = ("right", "wrong", "unsure")
+
 STATE_DIR = "judge"
+
+_CALL_ID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+)
+
+_MODEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+_PROVIDER_CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+_TO = {"owner_only": "owner", "high_stakes": "agent", "low_confidence": "agent"}
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
@@ -176,6 +222,37 @@ def load_types(settings: Mapping[str, Any]) -> dict[str, JudgmentType]:
     return types
 
 
+def min_confidence(jtype: JudgmentType, judge: Mapping[str, Any]) -> float:
+    """The consumer's per-type override, else the type's own, else judge.min_confidence."""
+    override = judge["types"].get(jtype.type, {}).get("min_confidence")
+    for value in (override, jtype.min_confidence):
+        if value is not None:
+            return value
+    return judge["min_confidence"]
+
+
+def majority(samples: list[str]) -> tuple[str, float, bool]:
+    """The most frequent label (first sampled on a tie), its share, and whether it tied."""
+    counts = Counter(samples)
+    top = max(counts.values())
+    label = next(sample for sample in samples if counts[sample] == top)
+    tied = sum(count == top for count in counts.values()) > 1
+    return label, top / len(samples), tied
+
+
+def escalation_reason(
+    jtype: JudgmentType, label: str, confidence: float | None, threshold: float
+) -> str | None:
+    """ADR §4's escalation, in order; None when the call stands. NaN never reaches here."""
+    if label in jtype.owner_only:
+        return "owner_only"
+    if label in jtype.high_stakes:
+        return "high_stakes"
+    if confidence is not None and confidence < threshold:
+        return "low_confidence"
+    return None
+
+
 # --- call state under .harness/judge/ ---------------------------------------
 
 
@@ -211,12 +288,36 @@ def _write_state(root: Path, call_id: str, stage: str, data: dict[str, Any]) -> 
         os.close(fd)
 
 
+def _read_state(root: Path, call_id: str, stage: str) -> dict[str, Any] | None:
+    directory = _state_dir(root)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        fd = os.open(f"{call_id}.{stage}.json", flags, dir_fd=directory)
+    except FileNotFoundError:
+        return None
+    finally:
+        os.close(directory)
+    with os.fdopen(fd, encoding="utf-8") as file:
+        try:
+            return json.load(file)
+        except ValueError:
+            raise OSError(
+                f"{STATE_DIR}/{call_id}.{stage}.json: not valid JSON"
+            ) from None
+
+
 # --- the calls ---------------------------------------------------------------
 
 
 def _settings(root: Path) -> tuple[dict[str, Any], dict[str, JudgmentType]]:
     settings = validate_harness(read_yaml(WorkTree(root), HARNESS_PATH)).settings
     return settings, load_types(settings)
+
+
+def _call_id(call_id: str) -> str:
+    if not _CALL_ID.fullmatch(call_id):
+        raise JudgeError([f"call_id {call_id!r} is not a UUIDv4"])
+    return call_id
 
 
 def _input_text(name: str, value: str | Path, limit: int) -> str:
@@ -294,6 +395,147 @@ def prepare(
     }
 
 
+def _confidence(  # noqa: PLR0913 - one argument per record flag
+    jtype: JudgmentType,
+    provider: str,
+    label: str | None,
+    p: float | None,
+    samples: list[str] | None,
+    haiku_samples: int,
+) -> tuple[str, float | None, bool]:
+    """The label, its computed confidence and whether the haiku samples tied."""
+    given = {"--label": label, "--p": p, "--samples": samples}
+    wanted = {"s1": ("--label", "--p"), "haiku": ("--samples",), "self": ("--label",)}
+    errors = [
+        f"provider {provider} {'needs' if flag in wanted[provider] else 'takes no'} {flag}"
+        for flag, value in given.items()
+        if (value is None) == (flag in wanted[provider])
+    ]
+    if p is not None and not (math.isfinite(p) and 0 <= p <= 1):
+        errors.append("--p must be a probability in [0, 1]")
+    if samples is not None and len(samples) != haiku_samples:
+        errors.append(
+            f"--samples needs exactly judge.haiku_samples ({haiku_samples}) labels"
+        )
+    named = [label] if label is not None else samples or []
+    errors += [
+        f"{x!r} is not a label of {jtype.type}" for x in named if x not in jtype.labels
+    ]
+    if errors:
+        raise JudgeError(errors)
+    if provider == "haiku":
+        return majority(samples)
+    if provider == "self":
+        return label, None, False
+    no_label = jtype.kind == "yes_no" and label != next(iter(jtype.labels))
+    return label, 1 - p if no_label else p, False
+
+
+def _identifiers(
+    provider: str, model: str | None, provider_call_id: str | None
+) -> dict[str, str | None]:
+    if provider == "self" and (model or provider_call_id):
+        raise JudgeError(["provider self takes no --model or --provider-call-id"])
+    errors = []
+    if model is not None:
+        model = model.lower()
+        if not _MODEL.fullmatch(model):
+            errors.append(f"--model must match {_MODEL.pattern} once lowercased")
+    if provider_call_id is not None and not _PROVIDER_CALL_ID.fullmatch(
+        provider_call_id
+    ):
+        errors.append(f"--provider-call-id must match {_PROVIDER_CALL_ID.pattern}")
+    if errors:
+        raise JudgeError(errors)
+    return {"model": model, "provider_call_id": provider_call_id}
+
+
+def _emit(root: Path, settings: Mapping[str, Any], name: str, attributes: dict) -> None:
+    """Emit one event; a stamp failure only warns, because telemetry never gates."""
+    try:
+        stamp = emit.Stamp.from_config(WorkTree(root))
+    except ConfigError as error:
+        for message in error.errors:
+            emit.print_warning(f"{name} not recorded: {message}")
+        return
+    emit.emit(root, name, attributes, stamp, settings["events"]["lanes"])
+
+
+def record(  # noqa: PLR0913 - the record flags of ADR §4
+    root: Path,
+    call_id: str,
+    provider: str,
+    *,
+    label: str | None = None,
+    p: float | None = None,
+    samples: list[str] | None = None,
+    model: str | None = None,
+    provider_call_id: str | None = None,
+    now_ns: Callable[[], int] = time.time_ns,
+) -> dict[str, Any]:
+    """Validate, compute the confidence, escalate, emit; return the decision."""
+    settings, types = _settings(root)
+    judge = settings["judge"]
+    if judge["provider"] not in ("auto", provider):
+        raise JudgeError([f"judge.provider pins {judge['provider']}; not {provider}"])
+    prepared = _read_state(root, _call_id(call_id), "prepared")
+    if prepared is None:
+        raise JudgeError([f"call {call_id} was not prepared"])
+    jtype = types[prepared["type"]]
+    label, confidence, tied = _confidence(
+        jtype, provider, label, p, samples, judge["haiku_samples"]
+    )
+    ids = _identifiers(provider, model, provider_call_id)
+    reason = escalation_reason(jtype, label, confidence, min_confidence(jtype, judge))
+    if reason is None and tied:
+        reason = "low_confidence"
+    try:
+        _write_state(root, call_id, "recorded", {"type": jtype.type, "label": label})
+    except FileExistsError:
+        raise JudgeError([f"call {call_id} is already recorded"]) from None
+    latency_ms = (now_ns() - prepared["prepared_ns"]) // 1_000_000
+    attributes = {
+        "type": jtype.type,
+        "use_case": jtype.use_case,
+        "provider": provider,
+        "call_id": call_id,
+        **ids,
+        "latency_ms": latency_ms if latency_ms >= 0 else None,
+        "confidence": confidence,
+        "samples": len(samples) if samples is not None else None,
+        "label": label,
+        "escalated": reason is not None,
+        "escalation_reason": reason,
+    }
+    _emit(root, settings, "harness.judge", attributes)
+    return {
+        "label": label,
+        "confidence": confidence,
+        "escalate": reason is not None,
+        "to": _TO.get(reason),
+    }
+
+
+def verdict(root: Path, call_id: str, outcome: str) -> dict[str, str]:
+    """Emit ``harness.judge.verdict`` for a recorded call; return the call and verdict."""
+    settings, _ = _settings(root)
+    recorded = _read_state(root, _call_id(call_id), "recorded")
+    if recorded is None:
+        raise JudgeError([f"call {call_id} was not recorded"])
+    _emit(
+        root,
+        settings,
+        "harness.judge.verdict",
+        {"call_id": call_id, "verdict": outcome},
+    )
+    return {
+        "call_id": call_id,
+        "type": recorded["type"],
+        "label": recorded["label"],
+        "verdict": outcome,
+    }
+
+
 # --- the CLI side --------------------------------------------------------------
 
 
@@ -325,10 +567,25 @@ def parse_inputs(items: list[str]) -> dict[str, str | Path]:
 def run_judge(args: Any) -> int:
     """Dispatch ``harness judge``; print JSON. Exit 0, 1 on config or I/O errors, 2 refused."""
     try:
-        result = prepare(args.root, args.type, parse_inputs(args.input))
+        if args.judge_command == "prepare":
+            result = prepare(args.root, args.type, parse_inputs(args.input))
+        elif args.judge_command == "record":
+            result = record(
+                args.root,
+                args.call_id,
+                args.provider,
+                label=args.label,
+                p=args.p,
+                samples=args.samples.split(",") if args.samples is not None else None,
+                model=args.model,
+                provider_call_id=args.provider_call_id,
+            )
+        else:
+            result = verdict(args.root, args.call_id, args.verdict)
     except (JudgeError, ConfigError, OSError) as error:
-        messages = error.errors if isinstance(error, HarnessError) else [str(error)]
-        for message in messages:
+        for message in (
+            error.errors if isinstance(error, HarnessError) else [str(error)]
+        ):
             print(f"harness: judge: {message}", file=sys.stderr)
         return 2 if isinstance(error, JudgeError) else 1
     print(json.dumps(result))
