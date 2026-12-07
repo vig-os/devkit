@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-09-29T15:45:15Z
-updated: 2026-09-29T15:53:44Z
+updated: 2026-12-07T15:21:37Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/1778
-comments: 0
+comments: 1
 labels: feature, area:workspace, area:workflow, semver:minor
 assignees: none
 milestone: none
 projects: none
 parent: 1769
 children: none
-synced: 2026-09-30T08:17:39.973Z
+synced: 2026-12-07T17:55:59.329Z
 ---
 
 # [Issue 1778]: [[FEATURE] Managed publish-release.yml + DEVKIT_PUBLISH declaration (registry publish lane foundation)](https://github.com/vig-os/devkit/issues/1778)
@@ -66,4 +66,17 @@ This is the foundation for #1779, #1748, #1781 and #1787. Consumers that declare
 Added
 
 Refs: #1769
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 03:21 PM_
+
+**Collision found in the #1754 data-lane spike.** `publish-release-extension.yml` (and the planned `publish-release.yml`) trigger on **any** `release: published`. A data release (`data-2026.12.0`) is not a prerelease, so the finals-only guard would let it through to the registry publish jobs.
+
+- [ ] The publish `resolve` step asserts the tag carries the code prefix and parses as the train's semver, and skips (green, with a notice) otherwise. Test with a `data-*` release event.
+
+On its side, the data lane will also undraft with `GITHUB_TOKEN` (no workflow-triggering event) and `--latest=false`. The guard here is the belt to that brace.
+
 

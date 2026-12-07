@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-12-06T21:50:30Z
-updated: 2026-12-06T21:50:30Z
+updated: 2026-12-07T15:22:28Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/2124
-comments: 0
+comments: 1
 labels: feature
 assignees: none
 milestone: none
 projects: none
 parent: 2117
 children: none
-synced: 2026-12-07T11:17:32.022Z
+synced: 2026-12-07T17:55:53.575Z
 ---
 
 # [Issue 2124]: [harness: context layout as mechanism (AGENTS.md scaffold, layout guards, prefix-change discipline and telemetry)](https://github.com/vig-os/devkit/issues/2124)
@@ -46,3 +46,14 @@ Part of #2117. This makes context layout a first-class part of the harness: fold
 Depends on #2118 (ADR), #2119 (events) and #2121 (refcheck/prcheck).
 
 Refs: #2117
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 03:22 PM_
+
+ADR-harness is accepted (merged in #2125). The fresh review raised a nit about this issue that the ADR leaves open. The implementing PR resolves it and states its choice in the PR body.
+
+- §7 L1018: the seeded `refcheck.rules` list every rule except **R5, R7 and R8** (R5 and R8 need inputs that are null by default). Fix the wording when implementing.
+- Cross-links with #2123: whichever lands second adds the links (see the comment on #2123).
+
