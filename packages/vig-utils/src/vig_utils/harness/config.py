@@ -57,6 +57,8 @@ _NONE = "—"
 # A supersession note (ADR-harness §5, R10): ``> Superseded by ADR-NNNN``,
 # directly under the title; refcheck R10 checks its exact form.
 SUPERSESSION_NOTE = re.compile(r"> Superseded by \S.*")
+# The header keys parse_adr reads; refcheck R10 lets only these change.
+HEADER_KEYS = ("Status", "Scope", "Areas")
 
 
 _BOOL = "tag:yaml.org,2002:bool"
@@ -184,13 +186,15 @@ class AdrText:
     """An ADR's lines split the way :func:`parse_adr` reads them.
 
     ``header`` maps each header key to its (0-based line, value); a key given
-    twice keeps its last line. ``note`` is the line of a supersession note
+    twice keeps its last line. ``bullets`` lists every header line as
+    (0-based line, key), repeats included. ``note`` is the line of a supersession note
     directly under the title, or None. ``body`` is the first line after the
     header, so ``lines[body:]`` is the body.
     """
 
     lines: tuple[str, ...]
     header: dict[str, tuple[int, str]]
+    bullets: tuple[tuple[int, str], ...]
     note: int | None
     body: int
 
@@ -209,14 +213,15 @@ def split_adr(text: str) -> AdrText:
         note, at = 1, 2
     while at < len(lines) and not lines[at].strip():
         at += 1
-    header = {}
+    header, bullets = {}, []
     while at < len(lines):
         match = _BULLET.fullmatch(lines[at].rstrip())
         if match is None:
             break
         header[match[1]] = (at, match[2].strip())
+        bullets.append((at, match[1]))
         at += 1
-    return AdrText(lines, header, note, at)
+    return AdrText(lines, header, tuple(bullets), note, at)
 
 
 def parse_adr(path: str, text: str, number: str) -> Adr:

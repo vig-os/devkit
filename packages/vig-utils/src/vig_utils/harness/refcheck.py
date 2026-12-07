@@ -44,14 +44,18 @@ Implemented so far:
   ``- Areas:`` line holding ``—`` or area names. Whether the areas are in the
   vocabulary is ``harness check``'s;
 - **R10** (needs ``--base``): an ADR whose status is ``accepted`` on the base is
-  frozen. Against the base it may change only in its header lines (the title
-  and the ``- Key: value`` lines), by one supersession note directly under the
-  title (``> Superseded by <adr.ref_prefix><number>``, optionally followed by a
-  link, with ``Status: superseded by <number>``), and by sections appended
-  under ``adr.amendment_heading``: every appended heading at that heading's
-  level or above must start with it. Its status may only stay ``accepted`` or
-  become ``superseded by <number>``, because an ADR un-accepted in one PR could
-  be rewritten in the next. Deleting or renaming it fails. Every other changed
+  frozen. Against the base it may change only in its title and its
+  ``Status``, ``Scope`` and ``Areas`` header lines (any other, or a repeated,
+  header bullet is frozen like the body), by one supersession note directly
+  under the title (``> Superseded by <adr.ref_prefix><number>``, optionally
+  followed by a link, with ``Status: superseded by <number>``), and by
+  sections appended under ``adr.amendment_heading``: every appended heading at
+  that heading's level or above is the amendment heading exactly, or it
+  followed by ``:``, whitespace or the end of the line. Its status may only
+  stay ``accepted`` or become ``superseded by <number>``, because an ADR
+  un-accepted in one PR could be rewritten in the next; ``superseded by N``
+  needs the note naming N added in the same change, and ADR N in the working
+  tree. Deleting or renaming it fails. Every other changed
   body line fails, reported with its line in the working tree (trailing blank
   lines are ignored). The changed files come from ``git diff --name-status -z
   -M`` against the base, so renames are reported as renames.
@@ -70,16 +74,17 @@ exit code.
 The checked Markdown files are those matching ``refcheck.markdown.include`` and
 no ``exclude`` glob (:mod:`.globs`); :mod:`.markdown` says what counts as a
 reference or a link. A code fence or HTML block that is never closed fails R1
-and R2 for its file, because everything after it would otherwise go unchecked. A symlinked Markdown file is not read; its target is
-checked under its own path.
+and R2 for its file, because everything after it would otherwise go
+unchecked. A symlinked Markdown file is not read; its target is checked under
+its own path.
 
 **Base-ref invariant.** With ``--base <ref>``, the config (which rules run and
 their inputs) is read at that ref, never from the change under test; the files
 checked, the items included, are the working tree's, judged by those rules. So
 a change that adds a vocabulary name and uses it fails until the config change
-has landed. Without ``--base`` the config is the working tree's, and R6 and R10,
-which compare with the base, fail. A diff git cannot produce fails R10 closed. The file set
-is what git tracks or would track (``.gitignore`` applies), so file names with
+has landed. Without ``--base`` the config is the working tree's, and R6 and
+R10, which compare with the base, fail. A diff git cannot produce fails R10
+closed. The file set is what git tracks or would track (``.gitignore`` applies), so file names with
 spaces or Unicode and renamed files are seen as they are in the checkout. Any
 config, item or file that cannot be read fails closed.
 """
@@ -99,7 +104,13 @@ from urllib.parse import unquote
 
 from vig_utils.harness import markdown
 from vig_utils.harness.check import fail
-from vig_utils.harness.config import load_config, parse_adr, read_yaml, split_adr
+from vig_utils.harness.config import (
+    HEADER_KEYS,
+    load_config,
+    parse_adr,
+    read_yaml,
+    split_adr,
+)
 from vig_utils.harness.contract import HARNESS_PATH, validate_harness
 from vig_utils.harness.emit import Stamp, emit
 from vig_utils.harness.errors import ConfigError
@@ -397,10 +408,27 @@ def r9_scope_and_areas(ctx: Context) -> list[str]:
     return failures
 
 
-def _status_change(path: str, new: AdrText) -> list[str]:
-    """An accepted ADR stays accepted or becomes superseded; else the freeze lapses."""
+def _status_change(
+    path: str, prefix: str, numbers: set[str], old: AdrText, new: AdrText
+) -> list[str]:
+    """An accepted ADR stays accepted or becomes superseded; else the freeze lapses.
+
+    ``superseded by N`` needs a supersession note added in the same change (its
+    number is :func:`_note_change`'s check) and ADR N among ``numbers``, the
+    ADRs at the head.
+    """
     line, status = new.header.get("Status", (0, ""))
-    if status == _ACCEPTED or _SUPERSEDED.fullmatch(status):
+    if status == _ACCEPTED:
+        return []
+    superseded = _SUPERSEDED.fullmatch(status)
+    if superseded and (old.note is not None or new.note is None):
+        return [
+            f"{path}:{line + 1}: Status: {status} needs a '> Superseded by "
+            f"{prefix}{superseded[1]}' note added under the title"
+        ]
+    if superseded and superseded[1] not in numbers:
+        return [f"{path}:{line + 1}: {status}, which is not an ADR at the head"]
+    if superseded:
         return []
     return [
         f"{path}:{line + 1}: an accepted ADR's status may only become superseded "
@@ -410,7 +438,7 @@ def _status_change(path: str, new: AdrText) -> list[str]:
 
 def _note_change(path: str, prefix: str, old: AdrText, new: AdrText) -> list[str]:
     """A supersession note may be added once, with the matching status."""
-    old_note = None if old.note is None else old.lines[old.note]
+    old_note = None if old.note is None else old.lines[old.note].rstrip()
     new_note = None if new.note is None else new.lines[new.note].rstrip()
     if new_note == old_note:
         return []
@@ -429,6 +457,35 @@ def _note_change(path: str, prefix: str, old: AdrText, new: AdrText) -> list[str
     return []
 
 
+def _is_amendment(line: str, heading: str) -> bool:
+    """``line`` is the heading, alone or followed by ``:`` or whitespace."""
+    return re.fullmatch(rf"{re.escape(heading)}(?:[:\s].*)?", line) is not None
+
+
+def _header_change(path: str, old: AdrText, new: AdrText) -> list[str]:
+    """Header bullets other than the first of each known key are frozen too.
+
+    An unknown key, or a known key given again, may only stay as it was on the
+    base; anything else is a body change.
+    """
+    kept = Counter(
+        old.lines[at].rstrip() for at, key in old.bullets if key not in HEADER_KEYS
+    )
+    failures, seen = [], set()
+    for at, key in new.bullets:
+        text = new.lines[at].rstrip()
+        if key in HEADER_KEYS and key not in seen:
+            seen.add(key)
+        elif key not in HEADER_KEYS and kept[text] > 0:
+            kept[text] -= 1
+        else:
+            failures.append(f"{path}:{at + 1}: changed in a frozen accepted ADR")
+    return failures + [
+        f"{path}: header line {text!r} removed from a frozen accepted ADR"
+        for text in kept.elements()
+    ]
+
+
 def _appended(path: str, heading: str, tail: list[str], offset: int) -> list[str]:
     """Text appended to a frozen body: sections under ``adr.amendment_heading`` only.
 
@@ -439,7 +496,7 @@ def _appended(path: str, heading: str, tail: list[str], offset: int) -> list[str
     level = len(found[1]) if (found := _ATX.match(heading)) else 6
     first = next(n for n, line in enumerate(tail) if line.strip())
     found_headings = markdown.headings("\n".join(tail))
-    if not tail[first].startswith(heading) or (first + 1, level) not in {
+    if not _is_amendment(tail[first], heading) or (first + 1, level) not in {
         (line, min(depth, level)) for line, depth in found_headings
     }:
         return [
@@ -450,7 +507,7 @@ def _appended(path: str, heading: str, tail: list[str], offset: int) -> list[str
         f"{path}:{offset + line}: section appended to a frozen ADR is not under a "
         f"{heading!r} heading"
         for line, depth in found_headings
-        if depth <= level and not tail[line - 1].startswith(heading)
+        if depth <= level and not _is_amendment(tail[line - 1], heading)
     ]
 
 
@@ -485,12 +542,21 @@ def _body_change(path: str, heading: str, old: AdrText, new: AdrText) -> list[st
     return failures
 
 
+def _adr_numbers(ctx: Context) -> set[str]:
+    """The numbers of the ADR files in the working tree."""
+    pattern = re.compile(ctx.config.harness["adr"]["name_pattern"])
+    found = (pattern.fullmatch(posixpath.basename(p)) for p in ctx.adr_files())
+    return {match[1] for match in found if match}
+
+
 def _frozen_edits(ctx: Context, path: str, old_text: str, new_text: str) -> list[str]:
     settings = ctx.config.harness["adr"]
+    prefix = settings["ref_prefix"]
     old, new = split_adr(old_text), split_adr(new_text)
     return (
-        _status_change(path, new)
-        + _note_change(path, settings["ref_prefix"], old, new)
+        _status_change(path, prefix, _adr_numbers(ctx), old, new)
+        + _note_change(path, prefix, old, new)
+        + _header_change(path, old, new)
         + _body_change(path, settings["amendment_heading"], old, new)
     )
 

@@ -275,7 +275,9 @@ def test_r10_a_note_on_the_base_is_frozen_with_the_body(tmp_path, capsys):
     superseded = noted.replace("accepted", "superseded by 0003")
     edit(tmp_path, ADR1, superseded.replace("0002\n", "0003\n", 1) + BODY)
     assert failures(tmp_path, capsys, "--base", "HEAD") == [
-        f"R10: {ADR1}:2: the supersession note of a frozen ADR may not change"
+        f"R10: {ADR1}:3: Status: superseded by 0003 needs a '> Superseded by "
+        "ADR-0003' note added under the title",
+        f"R10: {ADR1}:2: the supersession note of a frozen ADR may not change",
     ]
     edit(tmp_path, ADR1, HEAD + BODY)
     assert failures(tmp_path, capsys, "--base", "HEAD") == [
