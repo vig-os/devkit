@@ -45,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - With `--base`, the rules and their inputs are read at that ref and the working tree's files are judged by them; a bad base or an unreadable file fails closed. The checked files are those git tracks or would track, so file names with spaces or Unicode and renames are seen as they are
   - Markdown is parsed as CommonMark (new `vig-utils` dependency `markdown-it-py`): references and links are read from rendered prose only, never from code or raw HTML, and a code fence or HTML block (`<!--`, `<pre>`, `<script>`, …) that is never closed fails R1 and R2 instead of hiding the rest of the file
   - The `tracking.views` path rule also refuses a `*.yaml` view under `tracking.dir`, a view file matching `harness_files`, and a briefs directory inside a file view
+- **harness: `harness judge record` and `verdict`** ([#2120](https://github.com/vig-os/devkit/issues/2120))
+  - `harness judge record` validates the provider's answer against the prepared call's type, computes the confidence (s1's probability, or the haiku majority share over `judge.haiku_samples` samples; none for `self`), applies the owner-only, high-stakes and low-confidence escalation and emits `harness.judge`; a caller can never pass a confidence
+  - Model names are lowercased before they are recorded (`Clef` becomes `clef`); a call is recorded once, only after `prepare`, and a provider other than a pinned `judge.provider` is refused
+  - `harness judge verdict <call_id> right|wrong|unsure` emits `harness.judge.verdict` for a recorded call
 
 ### Changed
 

@@ -338,15 +338,20 @@ harness render [--root PATH] [--check]
   own, an unreadable view, a failed write, or drift under `--check`; `2` usage
   error.
 
-### `harness judge prepare`
+### `harness judge`
 
-The first step of the fast judge of [ADR-harness](../../docs/rfcs/ADR-harness.md)
-§4: it renders the request for one judgment and issues its call id. `record`
-and `verdict` follow in the next slice of
-[#2120](https://github.com/vig-os/devkit/issues/2120).
+The fast judge of [ADR-harness](../../docs/rfcs/ADR-harness.md) §4, as the
+three steps an agent session runs: `prepare` the request, ask the provider
+(the s1 MCP, a Haiku subagent sampled `judge.haiku_samples` times, or the
+agent's own judgment), then `record` the answer. `verdict` rates a recorded
+call once the truth is known. `harness judge run` (the script path with the
+Haiku API) is the next slice of [#2120](https://github.com/vig-os/devkit/issues/2120).
 
 ```bash
 harness judge prepare <type> --input NAME=VALUE|NAME=@FILE [--input ...] [--root PATH]
+harness judge record --call-id ID --provider s1|haiku|self \
+  (--label L [--p P] | --samples A,B,C) [--model M] [--provider-call-id X] [--root PATH]
+harness judge verdict <call_id> right|wrong|unsure [--root PATH]
 ```
 
 - The judgment types are data: `vig_utils/harness/judgments/<type>.json`, each
@@ -377,8 +382,36 @@ harness judge prepare <type> --input NAME=VALUE|NAME=@FILE [--input ...] [--root
   only, created exclusively (an existing call's state is never overwritten),
   in one write and fsynced. The inputs are never written anywhere: they stay in the process. A
   symlinked `.harness/` or `.harness/judge/` is refused.
-- Exit codes: `0` request printed, `1` config or I/O error, `2` the call is
-  refused (unknown type, bad input) or a usage error.
+- `record` computes the confidence; a caller can never pass one. `s1` takes
+  `--label` and `--p`, the probability s1 returned: `p_yes` for `yes_no` (the
+  confidence is `p_yes` for the first, yes, label and `1 - p_yes` for the
+  other), `p` for `choice`, the probability of `most_likely` for `score`.
+  `haiku` takes `--samples` with exactly `judge.haiku_samples` labels: the label
+  is the most frequent, the confidence its share (with 3 samples only unanimity
+  reaches 0.85); a tie has no majority and always escalates. `self` takes
+  `--label` only and has no confidence, model or provider call id.
+- Escalation, in order: an `owner_only` label goes to the owner; a
+  `high_stakes` label goes to the calling agent; a confidence below
+  `min_confidence` goes to the agent (never for `self`). `min_confidence` is
+  `judge.types.<type>.min_confidence`, else the type's own, else
+  `judge.min_confidence`.
+- `--model` is lowercased before it is checked and recorded, because System
+  One names are capitalised (`Clef` is recorded as `clef`); it must then match
+  `^[a-z0-9][a-z0-9._-]{0,63}$`. `--provider-call-id` must match
+  `^[A-Za-z0-9_-]{1,64}$`. A provider other than a pinned `judge.provider` is
+  refused.
+- `record` prints `{label, confidence, escalate, to}` (`to` is `owner`,
+  `agent` or `null`) and emits `harness.judge`. A call is recorded once, and
+  only after `prepare` issued its call id. `latency_ms` is the time from
+  `prepare` to `record`, so it includes the caller's own overhead.
+- `verdict` needs a recorded call; it prints `{call_id, type, label, verdict}`
+  and emits `harness.judge.verdict`. In an agent session with s1, the skill
+  also rates the call with `s1_rate`.
+- Telemetry never gates: when the resource stamp or the event file fails,
+  `record` and `verdict` warn and the decision stands.
+- Exit codes: `0` JSON printed, `1` config or I/O error, `2` the call is
+  refused (unknown type, bad input, unknown or already recorded call) or a
+  usage error.
 
 ### Harness events (`vig_utils.harness.events`)
 
