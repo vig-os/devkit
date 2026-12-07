@@ -76,8 +76,14 @@ record that cannot be stamped or written is a warning and never changes the
 exit code.
 
 The checked Markdown files are those matching ``refcheck.markdown.include`` and
-no ``exclude`` glob (:mod:`.globs`); :mod:`.markdown` says what counts as a
-reference or a link. A code fence or HTML block that is never closed fails R1
+no ``exclude`` glob (:mod:`.globs`), less the files devkit manages: the paths
+listed in ``.vig-os.managed``, which the scaffold rewrites on every run (one
+path per line, ``#`` lines are comments; ADR-harness §5). The files a consumer
+does not own are checked in devkit, where they are source. Without that list,
+as in devkit's own repo or a consumer not yet re-scaffolded, every Markdown
+file is checked and the run says so once. The list is read from the working
+tree like the files it names; a symlinked or unreadable list fails closed.
+:mod:`.markdown` says what counts as a reference or a link. A code fence or HTML block that is never closed fails R1
 and R2 for its file, because everything after it would otherwise go
 unchecked. A symlinked Markdown file is not read; its target is checked under
 its own path.
@@ -144,6 +150,11 @@ _BARE_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 _DEFAULT = re.compile(r" \(default\b")
 _MISSING = object()
 EVENT = "harness.refcheck"
+MANAGED_LIST = ".vig-os.managed"
+_NO_MANAGED_LIST = (
+    f"note: no {MANAGED_LIST}, so every Markdown file is checked,"
+    " devkit-managed ones included"
+)
 # After the ADR reference, a note may carry one link, bare or in parentheses.
 _NOTE_LINK = r"(?:\s+\(?\[[^\]]*\]\([^)\s]+\)\)?)?"
 
@@ -157,6 +168,7 @@ class Context:
     tree: Tree
     tracking: Tracking
     base: GitRef | None = None
+    managed: frozenset[str] | None = None
     _texts: dict[str, str | None] = field(default_factory=dict)
 
     @property
@@ -164,11 +176,11 @@ class Context:
         return self.config.harness["refcheck"]
 
     def markdown_files(self) -> list[str]:
-        """The checked Markdown files, sorted; symlinks are not read."""
+        """The checked Markdown files, sorted; symlinks and managed files are not read."""
         globs = self.refcheck["markdown"]
         return sorted(
             path
-            for path in self.tree.paths - self.tree.links
+            for path in self.tree.paths - self.tree.links - (self.managed or set())
             if match_any(path, globs["include"])
             and not match_any(path, globs["exclude"])
         )
@@ -715,7 +727,17 @@ def load_context(root: Path, ref: GitRef | None) -> Context:
     config = load_config(ref or head)
     for warning in config.warnings:
         _warn(warning)
-    return Context(config, head, head.tree(), load_tracking(head, config), ref)
+    tracking = load_tracking(head, config)
+    return Context(config, head, head.tree(), tracking, ref, managed_paths(head))
+
+
+def managed_paths(head: WorkTree) -> frozenset[str] | None:
+    """The paths in :data:`MANAGED_LIST`, or None when the tree has no list."""
+    text = head.read(MANAGED_LIST)
+    if text is None:
+        return None
+    lines = re.split(r"\r\n?|\n", text)
+    return frozenset(line for line in lines if line and not line.startswith("#"))
 
 
 def _warn(message: str) -> None:
@@ -770,6 +792,8 @@ def run_refcheck(root: Path, base: str | None) -> int:
         failures += [f"{rule}: {message}" for message in found]
         if found:
             counts[rule] = len(found)
+    if ctx.managed is None:
+        print(f"{PROG}: {_NO_MANAGED_LIST}")
     outcome = "error" if errored else "fail" if failures else "pass"
     attributes = {
         "outcome": outcome,
