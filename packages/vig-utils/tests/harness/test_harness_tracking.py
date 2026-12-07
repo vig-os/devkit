@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 import yaml
 from harness_fixtures import git, write_repo
+from vig_utils.harness import contract as contract_module
 from vig_utils.harness.cli import main
 from vig_utils.harness.config import ConfigError, load_config
 from vig_utils.harness.source import GitRef, WorkTree
@@ -261,3 +262,56 @@ def test_validate_and_check_exit_codes(tmp_path: Path, capsys):
     assert (code, out) == (1, "")
     assert err.endswith("harness validate: FAILED (1 error)\n")
     assert run(tmp_path, capsys, "check")[0] == 1
+
+
+REQUIRED = (
+    *("key", "title", "kind", "milestone", "areas"),
+    *("status", "summary", "source", "verify"),
+)
+
+
+@pytest.mark.parametrize("field", REQUIRED)
+def test_every_required_item_field_is_required(tmp_path: Path, field: str):
+    """Kills: a field dropped from the schema's ``required`` list going unnoticed."""
+    raw = {k: v for k, v in item("a").items() if k != field}
+    assert f"'{field}' is a required property" in errors(tmp_path, raw)
+
+
+@pytest.mark.parametrize("field", REQUIRED)
+def test_a_field_the_schema_misses_fails_closed_not_with_a_crash(
+    tmp_path, monkeypatch, field: str
+):
+    """Kills: ``_build`` raising a bare KeyError once the schema stops requiring a field."""
+    original = contract_module.schema
+
+    def loose(name: str, major: int) -> dict:
+        found = original(name, major)
+        if name == "items":
+            found["items"]["required"].remove(field)
+        return found
+
+    monkeypatch.setattr(contract_module, "schema", loose)
+    raw = {k: v for k, v in item("a").items() if k != field}
+    assert f"item 1: missing field {field!r}" in errors(tmp_path, raw)
+
+
+def test_a_long_depends_on_chain_is_checked_without_recursion(tmp_path: Path):
+    """Kills: a recursive cycle walk dying with RecursionError on a long chain."""
+    count = 5000
+    chain = [item(f"k{n}", depends_on=[f"k{(n + 1) % count}"]) for n in range(count)]
+    found = errors(tmp_path, *chain)
+    assert found.count("depends_on cycle: k0 -> k1 -> k2") == 1
+    assert found.endswith("k4999 -> k0")
+
+
+@pytest.mark.parametrize(
+    ("status", "is_open"),
+    [
+        *((s, True) for s in ("idea", "evidence", "decided", "in-progress")),
+        *((s, False) for s in ("done", "rejected")),
+    ],
+)
+def test_only_closed_role_statuses_are_closed(tmp_path: Path, status, is_open):
+    """Kills: open/closed read from a hard-coded list or inverted."""
+    config, tracking = load(tmp_path, **{ITEMS: items_yaml(item("a", status=status))})
+    assert tracking.is_open(tracking.items[0], config.vocabulary) is is_open

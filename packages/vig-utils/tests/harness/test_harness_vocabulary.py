@@ -163,3 +163,22 @@ def test_reserved_urgencies_keep_their_relative_order():
         "triage.urgency must list blocking, attached, next, backlog in that order"
         in rejection("triage: {urgency: [blocking, next, attached, backlog]}\n")
     )
+
+
+def test_derived_sits_directly_below_next_when_urgencies_are_added_around_it():
+    """Kills: ``derived`` placed above ``backlog`` instead of directly below ``next``.
+
+    An urgency a consumer adds between ``next`` and ``backlog`` stays below
+    ``derived``.
+    """
+    vocab = vocabulary(
+        """\
+        triage: {urgency: [blocking, attached, next, soon, backlog]}
+        tracking:
+          vocabulary:
+            severities: {add: [{name: later, urgency: soon}]}
+        """,
+    )
+    assert vocab.ordered_severities() == ("later", "deferred", "attached", "blocking")
+    assert vocab.meets("next", "soon")
+    assert not vocab.meets("soon", "next")
