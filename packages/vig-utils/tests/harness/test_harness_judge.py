@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 from typing import TYPE_CHECKING
 
@@ -341,3 +342,18 @@ def test_a_symlinked_state_directory_is_refused(capsys, root, tmp_path_factory):
     assert (code, out) == (1, None)
     assert "harness: judge:" in err
     assert list(target.iterdir()) == []
+
+
+def test_the_call_state_is_fsynced(capsys, root, monkeypatch):
+    """Guards durability: the state file is fsynced before prepare reports its call_id."""
+    synced = []
+    original = judge.os.fsync
+    monkeypatch.setattr(
+        judge.os, "fsync", lambda fd: synced.append(os.fstat(fd).st_ino) or original(fd)
+    )
+    code, request, _ = run(
+        capsys, *prepare_args(root, "--input=finding=a", "--input=candidate=b")
+    )
+    assert code == 0
+    state = root / ".harness/judge" / f"{request['call_id']}.prepared.json"
+    assert synced == [state.stat().st_ino]
