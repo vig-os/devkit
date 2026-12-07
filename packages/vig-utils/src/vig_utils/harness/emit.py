@@ -38,8 +38,8 @@ refusal is a failed write: a warning, never a raised error.
 record (an invalid event, an unwritable sink): it prints a warning and returns
 ``False``, and the caller's verdict stays as it was.
 
-**Resource.** The values the harness computes itself (:class:`Stamp`) are
-always used as given. From ``OTEL_RESOURCE_ATTRIBUTES`` only ``role`` and
+**Resource.** The values the harness computes itself (:class:`Stamp`, built by
+:meth:`Stamp.from_config`) are always used as given. From ``OTEL_RESOURCE_ATTRIBUTES`` only ``role`` and
 ``lane`` are read: ``role`` must be one of :data:`ROLES` and ``lane`` a member
 of config ``events.lanes``. An unset value, or one outside its set, is
 recorded as ``unknown`` with a warning that names the key, never the value.
@@ -59,6 +59,7 @@ the context work (#2124), which owns that set.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import fcntl
 import json
@@ -71,11 +72,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from vig_utils.harness import events
-from vig_utils.harness.errors import EventError
+from jsonschema import Draft202012Validator
+
+from vig_utils.harness import events, stamp
+from vig_utils.harness.config import read_yaml
+from vig_utils.harness.contract import HARNESS_PATH, schema, validate_harness
+from vig_utils.harness.errors import ConfigError, EventError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
+
+    from vig_utils.harness.config import Source
 
 SERVICE_NAME = "vigos-harness"
 SCOPE_NAME = "vig_utils.harness"
@@ -108,6 +115,40 @@ class Stamp:
     files_hash: str
     contract: str
     devkit_version: str
+
+    @classmethod
+    def from_config(cls, source: Source) -> Stamp:
+        """Compute the stamp from one source; raise ConfigError on any gap (fail closed).
+
+        - ``repo``: ``DEVKIT_REPO`` from ``.vig-os``, the ``owner/name`` slug;
+        - ``devkit_version``: ``DEVKIT_VERSION`` from ``.vig-os``, the consumer's
+          pinned devkit, not the installed package's version;
+        - ``harness_version`` and ``contract``: ``version`` and ``contract`` from
+          ``harness.yaml``; the contract is stamped as ``major.minor``;
+        - ``files_hash``: :func:`vig_utils.harness.stamp.files_hash` over the
+          ``harness_files`` globs, read from the same source.
+
+        Each value is checked against event schema 1's resource definitions, so a
+        malformed manifest value is refused here, not at emit time. A caller
+        that only records telemetry turns the error into a warning, because
+        telemetry never gates.
+        """
+        harness = validate_harness(read_yaml(source, HARNESS_PATH))
+        repo = _manifest_resource(source, "DEVKIT_REPO", "repo")
+        devkit_version = _manifest_resource(source, "DEVKIT_VERSION", "version")
+        files_hash = stamp.files_hash(source, harness.settings["harness_files"])
+        return cls(
+            repo, harness.version, files_hash, str(harness.contract), devkit_version
+        )
+
+
+def _manifest_resource(source: Source, key: str, definition: str) -> str:
+    """A ``.vig-os`` value that must match an event schema resource definition."""
+    value = stamp.manifest_value(source, key)
+    rule = schema("events", events.EVENT_SCHEMA)["$defs"][definition]
+    if not Draft202012Validator(rule).is_valid({"stringValue": value}):
+        raise ConfigError([f"{stamp.MANIFEST_PATH}: {key} is malformed"])
+    return value
 
 
 def _warn(message: str) -> None:
@@ -256,11 +297,15 @@ def _open_directory(directory: Path) -> int:
     return os.open(directory, flags)
 
 
-def _open_sink(directory: Path) -> int:
-    """Open ``events.jsonl`` for appending without following a symlink."""
+def _open_sink(dir_fd: int) -> int:
+    """Open ``events.jsonl`` for appending, relative to the locked directory's fd.
+
+    Resolving the name against the fd, not the path, closes the race between
+    the directory's symlink check and this open.
+    """
     flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
-        return os.open(directory / SINK_FILE, flags, 0o644)
+        return os.open(SINK_FILE, flags, 0o644, dir_fd=dir_fd)
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise OSError(
@@ -277,7 +322,10 @@ def _write_record(fd: int, line: bytes) -> None:
     try:
         _write_all(fd, line)
     except BaseException:
-        os.ftruncate(fd, start)
+        # A failed rollback must not replace the original exception: the
+        # fragment it leaves is isolated by the next write's newline check.
+        with contextlib.suppress(OSError):
+            os.ftruncate(fd, start)
         raise
 
 
@@ -287,7 +335,7 @@ def append(root: Path | str, line: bytes) -> None:
     dir_fd = _open_directory(directory)
     try:
         fcntl.flock(dir_fd, fcntl.LOCK_EX)
-        fd = _open_sink(directory)
+        fd = _open_sink(dir_fd)
         try:
             _write_record(fd, line)
         finally:

@@ -269,6 +269,15 @@
       # generation surface (mkProjectShell's `hooks`/`hooksExcludes`).
       hooksModule = import ./nix/hooks.nix { inherit (nixpkgs) lib; };
 
+      # Tools devkit's own shells need and consumers do not. They ride in
+      # devkit's `devShells` via `extraPackages`, never in `devTools`, so they
+      # stay out of every consumer shell and the image. The OTel Collector
+      # (`otelcol-contrib`, which carries the `otlpjsonfile` receiver) is the
+      # oracle of the harness Collector round trip (ADR-harness §3,
+      # packages/vig-utils/tests/harness/test_collector_roundtrip.py); it is
+      # pinned through flake.lock with the rest of nixpkgs. Refs #2119.
+      devkitOnlyPackages = pkgs: [ pkgs.opentelemetry-collector-contrib ];
+
       # Binary names exposed for the parity test. Prefer the package's declared
       # `meta.mainProgram` (the canonical executable name, e.g. ripgrep -> rg,
       # neovim -> nvim, claude-code -> claude); fall back to the pname.
@@ -1214,14 +1223,23 @@
         };
       in
       {
-        devShells.default = mkProjectShell { inherit pkgs; };
+        devShells.default = mkProjectShell {
+          inherit pkgs;
+          extraPackages = devkitOnlyPackages pkgs;
+        };
         devShells.with-agent-cli = mkProjectShell {
           inherit pkgs;
           withAgentCli = true;
+          extraPackages = devkitOnlyPackages pkgs;
         };
 
         # Binary names of every tool in devTools — read by the parity test.
         devShellTools = devShellToolNames pkgs;
+
+        # devkit's own extraPackages, exposed so the zero-argument parity tests
+        # (hooks, modules, python) build `mkProjectShell` with exactly what
+        # `devShells.default` adds, without restating the list. Refs #2119.
+        devkitShellPackages = devkitOnlyPackages pkgs;
 
         # ------------------------------------------------------------------
         # formatter — `nix fmt` runs treefmt over every supported language

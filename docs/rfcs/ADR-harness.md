@@ -491,6 +491,14 @@ enabled), and the harness emitter reads the same variable for `role` and
 - Values the harness computes itself (`repo`, `harness.version`,
   `devkit.version`, `harness.files_hash`, `harness.contract`) override the
   variable, so an environment can never mis-stamp them.
+  `Stamp.from_config(source)` computes them from the same working tree or git
+  ref as the loader:
+  `repo` is `.vig-os` `DEVKIT_REPO` and `devkit.version` is `.vig-os`
+  `DEVKIT_VERSION`, and a missing or malformed value fails closed.
+  `harness.version` and `harness.contract` come from `harness.yaml`.
+  `harness.files_hash` is `sha256:<hex>` over `path\0content\0` of every file
+  the `harness_files` globs match, sorted by path.
+  A glob that matches nothing fails closed.
 - `role` is checked against a closed set: `architect`, `lead`, `implementer`,
   `reviewer`, `owner`, `ci`.
 - `lane` is checked against the closed enum `events.lanes` from config. Each

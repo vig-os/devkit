@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `role` and `lane` are read from `OTEL_RESOURCE_ATTRIBUTES` (parsed per the OTel spec; a malformed value is discarded) and checked against their closed sets; anything unset or unlisted is recorded as `unknown` with a warning naming the key, and the harness-computed resource values always win
   - A record that cannot be written only warns, including when `.harness/` or `events.jsonl` is a symlink, which is refused: telemetry never changes a guard's verdict
   - Event schema 1 now rejects a float `severityNumber`, bounds the version prerelease and build segments, and gives `round`/`samples` their own `positive` definition
+- **harness: computed resource stamp and the Collector round trip** ([#2119](https://github.com/vig-os/devkit/issues/2119))
+  - `Stamp.from_config(source)` computes the resource values from the working tree or a git ref: `repo` and `devkit.version` from `.vig-os` (`DEVKIT_REPO`, `DEVKIT_VERSION`), the harness version and contract from `harness.yaml`, and `harness.files_hash` as a sha256 over the files `harness_files` matches; a missing or malformed value, or a glob that matches no file, fails closed
+  - devkit's own dev shell ships `otelcol-contrib` (OpenTelemetry Collector contrib 0.151.0, pinned through `flake.lock`); consumer shells and the image do not
+  - A `collector`-marked conformance test runs every event type through the Collector's `otlpjsonfile` receiver and checks that every record comes out unchanged, including past garbage and torn lines; CI runs it with `HARNESS_COLLECTOR_REQUIRED=1`, so it never skips there
+  - The emitter opens `events.jsonl` relative to the locked `.harness/` directory, and a failed rollback no longer replaces the original exception
 
 ### Changed
 
