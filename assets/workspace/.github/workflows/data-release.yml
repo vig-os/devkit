@@ -8,7 +8,8 @@
 # namespace (DEVKIT_DATA_TAG_PREFIX), its own concurrency group, no changelog
 # freeze, no release branch, no release PR. Merging a change to
 # DEVKIT_DATA_VERSION_SOURCE on main IS the release; the PR review is the
-# human gate. See docs/rfcs/ADR-data-release-lane.md.
+# human gate. See the ADR for the lane:
+# https://github.com/vig-os/devkit/blob/main/docs/rfcs/ADR-data-release-lane.md
 #
 # Jobs, in order:
 #   1. preflight — version source readable, pubkey committed, secrets present
@@ -335,7 +336,7 @@ jobs:
             # bash try to run `just data-pack` as a command substitution
             # and bury the real message (J1 / J2 lesson).
             echo '::error::`just data-pack` is not defined in this consumer''s justfile.project.'
-            echo "Define it so the workflow can stage the dataset tree at <outdir>/payload/ for version ${VERSION}. See ADR-data-release-lane §3 and docs/DATA_RELEASE.md."
+            echo "Define it so the workflow can stage the dataset tree at <outdir>/payload/ for version ${VERSION}. See ADR-data-release-lane §3 and https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md."
             exit 1
           fi
 
@@ -442,7 +443,7 @@ jobs:
           # moves (publish is a separate job, so this still blocks the
           # tag push).
           if [ -z "${DATA_SIGNING_KEY:-}" ]; then
-            echo "::error::DATA_SIGNING_KEY is not set on the data-release environment; configure the environment secret before releasing (see docs/DATA_RELEASE.md)."
+            echo "::error::DATA_SIGNING_KEY is not set on the data-release environment; configure the environment secret before releasing (see https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md)."
             exit 1
           fi
           umask 077
@@ -513,7 +514,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${RELEASE_APP_CLIENT_ID:-}" ] || [ -z "${RELEASE_APP_PRIVATE_KEY:-}" ]; then
-            echo "::error::RELEASE_APP_CLIENT_ID and RELEASE_APP_PRIVATE_KEY must be set on the data-release environment (see docs/DATA_RELEASE.md)."
+            echo "::error::RELEASE_APP_CLIENT_ID and RELEASE_APP_PRIVATE_KEY must be set on the data-release environment (see https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md)."
             exit 1
           fi
 
@@ -546,7 +547,8 @@ jobs:
           path: ${{ runner.temp }}/data-release-out
 
       # Tag push via `git push` with the Release App token (ADR §4 W6) —
-      # the tag-ruleset bypass actor (docs/RELEASE_CYCLE.md). A lightweight
+      # the tag-ruleset bypass actor (see
+      # https://github.com/vig-os/devkit/blob/main/docs/RELEASE_CYCLE.md). A lightweight
       # ref, so no tagger identity to sign (same reasoning as
       # release-publish.yml #1378). The existence probe classifies HTTP 404
       # specifically; a silent 403 / 5xx must NOT be read as "no tag" and

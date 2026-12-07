@@ -3475,6 +3475,17 @@ render_release_optout() {
 # (#1754). Mirror of render_release_optout above; the opt-in key is
 # DEVKIT_DATA_RELEASE and the feature group is `data-release` (auto-added to
 # DISABLED_FEATURES upstream when the key is not `true`).
+#
+# The block is the file's tail AND sits one blank line after the
+# devkit:release block above, so when BOTH feature groups are disabled the
+# single `${/^$/d}` pass render_release_optout uses is insufficient: the
+# separator blanks above the data-release block compound with the pre-release
+# blank line left over from the earlier excision, and end-of-file-fixer
+# then rewrites the managed file on the consumer's next commit (BATS #1656
+# "the release opt-out keeps the rest of justfile.gh intact" + Consumer
+# matrix's first-commit gate). Strip ALL trailing blank lines after the
+# range delete so the managed file never ends on a blank regardless of
+# which combination of blocks was excised.
 render_data_release_optout() {
     local jg
     feature_disabled data-release || return 0
@@ -3483,7 +3494,10 @@ render_data_release_optout() {
     grep -qE '^[[:space:]]*# >>> devkit:data-release([[:space:]]|$)' "$jg" || return 0
 
     sed -i -E '/^[[:space:]]*# >>> devkit:data-release([[:space:]]|$)/,/^[[:space:]]*# <<< devkit:data-release([[:space:]]|$)/d' "$jg"
-    sed -i '${/^$/d}' "$jg"
+    # Strip all trailing blank lines (GNU sed): iterate while the pattern
+    # space is only whitespace — append the next line via N, re-check, and
+    # delete the pattern space when it reaches the last input line.
+    sed -i -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' "$jg"
     echo "Dropped the data-release recipes from .devcontainer/justfile.gh (DEVKIT_DATA_RELEASE off, #1754)."
 }
 

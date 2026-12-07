@@ -86,6 +86,20 @@ on:  # yamllint disable-line rule:truthy
         required: false
         default: ''
         type: string
+    # A workflow_call workflow has a CLOSED secrets set: every secret the
+    # workflow reads via a ``${{ secrets.<name> }}`` expression must be
+    # declared here, or the caller cannot forward it (even with
+    # ``secrets: inherit`` the undeclared name is unreadable). Both tokens
+    # below are optional — ci.yml falls back to ``github.token`` for
+    # registry reads and tolerates a missing Cachix auth token — so the
+    # caller may leave them unset.
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        description: "Cachix auth token for the devkit cache (optional)"
+        required: false
+      GHCR_PULL_TOKEN:
+        description: "GHCR read token for the container image (falls back to github.token)"
+        required: false
 
 # Cancel a superseded run instead of letting it burn runner slots (#1602): a
 # force-push or rapid follow-up leaves the previous run's every lane finishing

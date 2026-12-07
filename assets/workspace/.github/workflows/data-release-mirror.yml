@@ -6,8 +6,9 @@
 # No-op workflow_call seam. Opt-in per the ADR §4 note: a mirror is enabled
 # by a repository variable, and a missing token must FAIL rather than silently
 # skip (nucl-parquet #283 was exactly a mirror that stayed green while
-# pushing nothing). HF/OCI/Zenodo recipes live in
-# docs/DATA_RELEASE.md; copy the one you want and replace the default job.
+# pushing nothing). HF/OCI/Zenodo recipes live in the upstream data-release
+# runbook: https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md
+# (copy the one you want and replace the default job).
 #
 # This file is seeded on first scaffold when DEVKIT_DATA_RELEASE=true and is
 # preserved thereafter. Called from the consumer's own workflow that extends
@@ -25,8 +26,10 @@ on:  # yamllint disable-line rule:truthy
         type: string
     # fix-round-2 B4: named optional secrets so the caller forwards
     # tokens explicitly instead of relying on ``secrets: inherit``. Each
-    # recipe in docs/DATA_RELEASE.md uses one of these; a consumer may
-    # add more by extending this list in their own fork of the seam.
+    # recipe in the upstream DATA_RELEASE runbook uses one of these; a
+    # consumer may add more by extending this list in their own fork of
+    # the seam.
+    # https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md
     secrets:
       HF_TOKEN:
         description: "Hugging Face write token (for the HF recipe)"
@@ -67,4 +70,4 @@ jobs:
           echo "Replace this job to publish the archive to HF / OCI / Zenodo etc."
           echo "A mirror enabled by a repo variable must FAIL when its token is"
           echo "absent — a silent skip is the nucl-parquet #283 failure mode."
-          echo "See docs/DATA_RELEASE.md for recipes."
+          echo "See https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md for recipes."

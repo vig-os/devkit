@@ -17,7 +17,7 @@ The downstream template uses a split release architecture:
 
 All files are deployed from `assets/workspace/` by `init-workspace.sh`.
 
-Consumers that ship a **dataset** on its own CalVer cadence opt into a second, standalone release train documented in [`docs/DATA_RELEASE.md`](DATA_RELEASE.md) (`DEVKIT_DATA_RELEASE=true`; tags `data-YYYY.M.MICRO`, independent of the code train described here) ([#1754](https://github.com/vig-os/devkit/issues/1754)).
+Consumers that ship a **dataset** on its own CalVer cadence opt into a second, standalone release train documented in [`docs/DATA_RELEASE.md`](https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md) (`DEVKIT_DATA_RELEASE=true`; tags `data-YYYY.M.MICRO`, independent of the code train described here) ([#1754](https://github.com/vig-os/devkit/issues/1754)).
 
 On failure, the orchestrator runs a single consolidated rollback that reverts only the finalize commit(s) this run wrote — it no-ops when finalize never ran and refuses to touch a branch that moved during the run ([#1462](https://github.com/vig-os/devkit/issues/1462)) — does **not** delete tags (forward-fix policy), and opens a failure issue with forward-fix guidance.
 

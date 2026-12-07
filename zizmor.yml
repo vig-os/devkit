@@ -60,6 +60,7 @@ rules:
   github-app:
     ignore:
       - abandon-release.yml
+      - data-release.yml
       - prepare-hotfix.yml
       - prepare-release.yml
       - promote-release.yml
@@ -71,12 +72,15 @@ rules:
   secrets-inherit:
     ignore:
       - ci.yml
+      - data-release.yml
       - prepare-hotfix.yml
       - prepare-release.yml
       - release.yml
   unpinned-images:
     ignore:
       - ci.yml
+      - data-release.yml
+      - data-release-reconcile.yml
       - prepare-hotfix.yml
       - prepare-release.yml
       - promote-release.yml
