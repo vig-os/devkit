@@ -132,6 +132,11 @@ PRESERVE_FILES=(
     # the default no-op with crates.io / PyPI / registry publishes, so an upgrade
     # must never clobber it — same preserved class as the two seams above.
     ".github/workflows/publish-release-extension.yml"
+    # Data release mirror seam (#1754): seeded on first scaffold when the lane
+    # is opted in, consumer-owned from then on (HF / OCI / Zenodo recipes
+    # replace the no-op). Preserved across upgrades in the same class as the
+    # three release-process seams above, but for the data lane.
+    ".github/workflows/data-release-mirror.yml"
     # CI extension seam (#1761): the fourth consumer-owned seam, called
     # unconditionally from the managed ci.yml as the `extension` job and
     # aggregated by the CI Summary gate — same preserved class as the three
@@ -449,6 +454,16 @@ MANIFEST_FLAKE_PIN_ADVANCE="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_FLAK
 # ships the key empty, so without the read an upgrade would erase the declaration.
 MANIFEST_LANGUAGES="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_LANGUAGES || true)"
 
+# Data release lane (#1754): opt-in via a dedicated key, orthogonal to
+# DEVKIT_FEATURES_DISABLED. Read BEFORE the DISABLED_FEATURES build-up below,
+# because an off-by-default lane is modelled here as a `data-release` entry
+# auto-added to DISABLED_FEATURES when the opt-in is not set. Written back
+# round-trip so an upgrade preserves the opt-in.
+MANIFEST_DATA_RELEASE="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_DATA_RELEASE || true)"
+MANIFEST_DATA_TAG_PREFIX="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_DATA_TAG_PREFIX || true)"
+MANIFEST_DATA_VERSION_SOURCE="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_DATA_VERSION_SOURCE || true)"
+MANIFEST_DATA_PUBKEY="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_DATA_PUBKEY || true)"
+
 # The pin this workspace carried BEFORE this run rewrites it (#1348). Read here,
 # far ahead of the #852 rewrite further down, because it is the only evidence of
 # which devkit generation produced the tree we are upgrading — and the
@@ -593,6 +608,12 @@ fi
 # DISABLED_FEATURES[], with a feature_disabled helper the copy/prune/notice
 # mechanisms below all consult. Pure `.vig-os` key (no CLI flag), so only a
 # format guard: no contradiction guard as for --mode / --workflow.
+#
+# `data-release` (#1754) is a parallel feature group, opt-IN via the dedicated
+# DEVKIT_DATA_RELEASE key (not DEVKIT_FEATURES_DISABLED), so an opt-out via
+# the usual DEVKIT_FEATURES_DISABLED=release does NOT strip it from a data-only
+# repo (ADR §1). It is appended to DISABLED_FEATURES below when the opt-in is
+# off, so the three data-release workflows ship only when a consumer asked.
 VALID_FEATURES=(release renovate sync-issues scanning gh-templates skills worktree devkit-upgrade actionlint)
 DISABLED_FEATURES=()
 if [[ -n "$MANIFEST_FEATURES_DISABLED" ]]; then
@@ -614,7 +635,63 @@ if [[ -n "$MANIFEST_FEATURES_DISABLED" ]]; then
     done
 fi
 
-# True when scaffold feature group $1 is in DISABLED_FEATURES (#1284).
+# Data release lane (#1754): opt-IN via DEVKIT_DATA_RELEASE=true. Model as a
+# `data-release` feature group auto-disabled when the opt-in is not set, so
+# feature_paths/MODE_CONFIG_EXCLUDES/the --preview classifier all exclude the
+# three workflows by default; a `true` opt-in leaves `data-release` OFF the
+# disabled list and the scaffold ships them. Validate the companion keys only
+# when the lane is on — a non-empty manifest with empty version source would
+# ship a broken preflight.
+RESOLVED_DATA_RELEASE="false"
+case "$(printf '%s' "${MANIFEST_DATA_RELEASE:-}" | tr '[:upper:]' '[:lower:]')" in
+    true) RESOLVED_DATA_RELEASE="true" ;;
+    ""|false) RESOLVED_DATA_RELEASE="false" ;;
+    *)
+        echo "Error: Invalid DEVKIT_DATA_RELEASE in $VIG_OS_MANIFEST: $MANIFEST_DATA_RELEASE (expected: true | false; empty means false) (#1754)" >&2
+        exit 1
+        ;;
+esac
+if [[ "$RESOLVED_DATA_RELEASE" == "true" ]]; then
+    # Prefix validation: an explicit empty is refused loudly (delete the key
+    # to opt into the default); the resolved value must not equal or share a
+    # string prefix with DEVKIT_TAG_PREFIX — a shared OR overlapping
+    # namespace would let a code tag match the data-lane guard's prefix
+    # check and vice versa (fix-round J3).
+    if [[ -f "$VIG_OS_MANIFEST" ]] \
+        && grep -qE '^[[:space:]]*DEVKIT_DATA_TAG_PREFIX=[[:space:]]*(""|'"''"')?[[:space:]]*$' \
+            "$VIG_OS_MANIFEST"; then
+        echo "Error: DEVKIT_DATA_TAG_PREFIX is explicitly empty in $VIG_OS_MANIFEST; delete the key to use the default 'data-', or set a non-empty prefix (#1754)" >&2
+        exit 1
+    fi
+    RESOLVED_DATA_TAG_PREFIX="${MANIFEST_DATA_TAG_PREFIX:-data-}"
+    if [[ -z "$RESOLVED_DATA_TAG_PREFIX" ]]; then
+        echo "Error: DEVKIT_DATA_TAG_PREFIX must be non-empty when DEVKIT_DATA_RELEASE=true (#1754)" >&2
+        exit 1
+    fi
+    if [[ "$RESOLVED_DATA_TAG_PREFIX" == "${MANIFEST_TAG_PREFIX:-}" ]]; then
+        echo "Error: DEVKIT_DATA_TAG_PREFIX ($RESOLVED_DATA_TAG_PREFIX) must not equal DEVKIT_TAG_PREFIX — the code and data lanes need distinct tag namespaces (#1754)" >&2
+        exit 1
+    fi
+    # Prefix-of-prefix guard (J3): code prefix `v` + data prefix `v2` would
+    # route `v2026.12.0` through BOTH lanes' tag classifiers. Enforce only
+    # when both are non-empty; an empty code prefix (= bare tags) is
+    # orthogonal to any data prefix that is not itself empty.
+    if [[ -n "${MANIFEST_TAG_PREFIX:-}" && -n "$RESOLVED_DATA_TAG_PREFIX" ]]; then
+        if [[ "$RESOLVED_DATA_TAG_PREFIX" == "${MANIFEST_TAG_PREFIX}"* \
+            || "${MANIFEST_TAG_PREFIX}" == "${RESOLVED_DATA_TAG_PREFIX}"* ]]; then
+            echo "Error: DEVKIT_DATA_TAG_PREFIX ($RESOLVED_DATA_TAG_PREFIX) and DEVKIT_TAG_PREFIX ($MANIFEST_TAG_PREFIX) must not share a string prefix — a code tag would match the data guard and vice versa (#1754)" >&2
+            exit 1
+        fi
+    fi
+    if [[ -z "${MANIFEST_DATA_VERSION_SOURCE:-}" ]]; then
+        echo "Error: DEVKIT_DATA_VERSION_SOURCE is required when DEVKIT_DATA_RELEASE=true (#1754): expected <path>#<json-pointer>" >&2
+        exit 1
+    fi
+else
+    DISABLED_FEATURES+=("data-release")
+fi
+
+# True when scaffold feature group $1 is in DISABLED_FEATURES (#1284, #1754).
 feature_disabled() {
     local name="$1" f
     for f in "${DISABLED_FEATURES[@]}"; do
@@ -2018,6 +2095,15 @@ feature_paths() {
             printf '%s\n' \
                 ".github/actionlint.yaml"
             ;;
+        data-release)
+            # Opt-IN feature group (#1754): the three workflows ship only when
+            # DEVKIT_DATA_RELEASE=true. The mirror file is preserved (seeded,
+            # never regenerated); the managed pair is regenerated.
+            printf '%s\n' \
+                ".github/workflows/data-release.yml" \
+                ".github/workflows/data-release-reconcile.yml" \
+                ".github/workflows/data-release-mirror.yml"
+            ;;
     esac
 }
 
@@ -3385,6 +3471,36 @@ render_release_optout() {
     echo "Dropped the release recipes from .devcontainer/justfile.gh (feature disabled via DEVKIT_FEATURES_DISABLED, #1656)."
 }
 
+# Excise the devkit:data-release recipe block when the lane is not opted in
+# (#1754). Mirror of render_release_optout above; the opt-in key is
+# DEVKIT_DATA_RELEASE and the feature group is `data-release` (auto-added to
+# DISABLED_FEATURES upstream when the key is not `true`).
+#
+# The block is the file's tail AND sits one blank line after the
+# devkit:release block above, so when BOTH feature groups are disabled the
+# single `${/^$/d}` pass render_release_optout uses is insufficient: the
+# separator blanks above the data-release block compound with the pre-release
+# blank line left over from the earlier excision, and end-of-file-fixer
+# then rewrites the managed file on the consumer's next commit (BATS #1656
+# "the release opt-out keeps the rest of justfile.gh intact" + Consumer
+# matrix's first-commit gate). Strip ALL trailing blank lines after the
+# range delete so the managed file never ends on a blank regardless of
+# which combination of blocks was excised.
+render_data_release_optout() {
+    local jg
+    feature_disabled data-release || return 0
+    jg="$WORKSPACE_DIR/.devcontainer/justfile.gh"
+    [[ -f "$jg" ]] || return 0
+    grep -qE '^[[:space:]]*# >>> devkit:data-release([[:space:]]|$)' "$jg" || return 0
+
+    sed -i -E '/^[[:space:]]*# >>> devkit:data-release([[:space:]]|$)/,/^[[:space:]]*# <<< devkit:data-release([[:space:]]|$)/d' "$jg"
+    # Strip all trailing blank lines (GNU sed): iterate while the pattern
+    # space is only whitespace — append the next line via N, re-check, and
+    # delete the pattern space when it reaches the last input line.
+    sed -i -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' "$jg"
+    echo "Dropped the data-release recipes from .devcontainer/justfile.gh (DEVKIT_DATA_RELEASE off, #1754)."
+}
+
 # Managed docs are rendered after the template copy, just like workflow knobs.
 # Keep the default text byte-identical; use the validator's resolved exemption
 # list so explicit DEVKIT_REFS_OPTIONAL_TYPES overrides the policy here too.
@@ -4446,6 +4562,12 @@ render_actionlint_optout
 # anchors intact when the feature is enabled.
 render_release_optout
 
+# Data release lane recipes excision (#1754). Independent of render_release_optout
+# above — the data lane's opt-in key is DEVKIT_DATA_RELEASE and the feature
+# group is `data-release`, so a repo with release disabled but the data lane on
+# keeps the devkit:data-release block.
+render_data_release_optout
+
 upgrade_has_runner_variable() {
     local name="DEVKIT_UPGRADE_CI_RUNNER_${1^^}" value
     value="${!name-}"
@@ -4807,6 +4929,25 @@ if [[ -f "$VIG_OS_MANIFEST" ]]; then
     # union and keeps the bare template line.
     if [[ ${#DECLARED_LANGUAGES[@]} -gt 0 ]]; then
         write_manifest_value DEVKIT_LANGUAGES "$(IFS=','; echo "${DECLARED_LANGUAGES[*]}")"
+    fi
+    # Data release lane (#1754): bare in the template (DEVKIT_DATA_RELEASE= /
+    # DATA_TAG_PREFIX= / DATA_VERSION_SOURCE= / DATA_PUBKEY=), so an opted-in
+    # consumer's values are written back — else an upgrade would silently
+    # erase the opt-in and the three workflows would stop shipping. Written
+    # back only for non-default values, like the other round-tripped keys.
+    if [[ "$RESOLVED_DATA_RELEASE" == "true" ]]; then
+        write_manifest_value DEVKIT_DATA_RELEASE "true"
+        # Always write the RESOLVED data prefix (default `data-` when the
+        # consumer did not set one). Writing an explicit value prevents the
+        # template's bare `DEVKIT_DATA_TAG_PREFIX=` placeholder from tripping
+        # the J3 explicit-empty guard on the next --force upgrade.
+        write_manifest_value DEVKIT_DATA_TAG_PREFIX "$RESOLVED_DATA_TAG_PREFIX"
+        if [[ -n "${MANIFEST_DATA_VERSION_SOURCE:-}" ]]; then
+            write_manifest_value DEVKIT_DATA_VERSION_SOURCE "$MANIFEST_DATA_VERSION_SOURCE"
+        fi
+        if [[ -n "${MANIFEST_DATA_PUBKEY:-}" ]]; then
+            write_manifest_value DEVKIT_DATA_PUBKEY "$MANIFEST_DATA_PUBKEY"
+        fi
     fi
 fi
 

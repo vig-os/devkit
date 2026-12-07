@@ -53,6 +53,13 @@ with pkgs;
   nixfmt # nix file formatter, RFC style (treefmt `nix fmt`, pre-commit hook)
   ruff # python linter/formatter (pre-commit ruff/ruff-format hooks)
   typos # source typo checker (pre-commit typos hook)
+
+  # Minisign (ADR-data-release-lane §3): the signing/verify binary the
+  # data-release lane shells out to. Shipped in the devshell so the
+  # vig-utils test suite's `sign` and `verify` tests run (and fail on
+  # CI), and so a local operator can call `data-release sign`/`verify`
+  # without a separate `nix shell nixpkgs#minisign -c …`. Refs #1754.
+  minisign
   # pymarkdownlnt packaged from PyPI (nix/pymarkdown.nix): the `pymarkdown`
   # markdown-lint hook resolves this binary as a `language: system` hook from
   # PATH — like ruff/typos/shellcheck — instead of pre-commit's own

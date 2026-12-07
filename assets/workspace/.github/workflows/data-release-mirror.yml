@@ -1,0 +1,73 @@
+# Seeded by vigOS devkit — yours to edit; upgrades never overwrite this file.
+# Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# Data Release Mirror seam (#1754)
+#
+# No-op workflow_call seam. Opt-in per the ADR §4 note: a mirror is enabled
+# by a repository variable, and a missing token must FAIL rather than silently
+# skip (nucl-parquet #283 was exactly a mirror that stayed green while
+# pushing nothing). HF/OCI/Zenodo recipes live in the upstream data-release
+# runbook: https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md
+# (copy the one you want and replace the default job).
+#
+# This file is seeded on first scaffold when DEVKIT_DATA_RELEASE=true and is
+# preserved thereafter. Called from the consumer's own workflow that extends
+# data-release.yml, or directly `gh workflow run data-release-mirror.yml -f
+# tag=data-2026.12.0`.
+
+name: Data Release Mirror
+
+on:  # yamllint disable-line rule:truthy
+  workflow_call:
+    inputs:
+      tag:
+        description: "Data tag to mirror (e.g. data-2026.12.0)"
+        required: true
+        type: string
+    # fix-round-2 B4: named optional secrets so the caller forwards
+    # tokens explicitly instead of relying on ``secrets: inherit``. Each
+    # recipe in the upstream DATA_RELEASE runbook uses one of these; a
+    # consumer may add more by extending this list in their own fork of
+    # the seam.
+    # https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md
+    secrets:
+      HF_TOKEN:
+        description: "Hugging Face write token (for the HF recipe)"
+        required: false
+      OCI_PASSWORD:
+        description: "OCI registry password (for the ORAS recipe)"
+        required: false
+      ZENODO_TOKEN:
+        description: "Zenodo access token (for the Zenodo recipe)"
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Data tag to mirror (e.g. data-2026.12.0)"
+        required: true
+        type: string
+
+concurrency:
+  group: data-release-mirror-${{ inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    name: Mirror (Default No-op)
+    runs-on: ${{ (github.event.pull_request && (github.event.pull_request.head.repo.fork || github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-26.04') || vars.CI_RUNNER_SMALL || 'ubuntu-26.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Default mirror summary
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "No mirror configured for $TAG."
+          echo "Replace this job to publish the archive to HF / OCI / Zenodo etc."
+          echo "A mirror enabled by a repo variable must FAIL when its token is"
+          echo "absent — a silent skip is the nucl-parquet #283 failure mode."
+          echo "See https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md for recipes."

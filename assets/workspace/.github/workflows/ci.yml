@@ -68,6 +68,38 @@ on:  # yamllint disable-line rule:truthy
         description: 'Container image tag to use'
         required: false
         type: string
+  # Reusable from the data-release lane (#1754): "no bytes are published that
+  # CI has not passed". A reused workflow runs in the caller's context, so
+  # `github.workflow` becomes the caller's — the workflow-level `concurrency`
+  # group below (`ci-${{ github.workflow }}-${{ github.ref }}`) stays
+  # distinct per caller workflow + ref, i.e. a data-release run on main
+  # cannot cancel a PR's CI run on a topic branch.
+  workflow_call:
+    inputs:
+      test-suite:
+        description: 'Test suite to run'
+        required: false
+        default: 'all'
+        type: string
+      image-tag:
+        description: 'Container image tag to use'
+        required: false
+        default: ''
+        type: string
+    # A workflow_call workflow has a CLOSED secrets set: every secret the
+    # workflow reads via a ``${{ secrets.<name> }}`` expression must be
+    # declared here, or the caller cannot forward it (even with
+    # ``secrets: inherit`` the undeclared name is unreadable). Both tokens
+    # below are optional — ci.yml falls back to ``github.token`` for
+    # registry reads and tolerates a missing Cachix auth token — so the
+    # caller may leave them unset.
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        description: "Cachix auth token for the devkit cache (optional)"
+        required: false
+      GHCR_PULL_TOKEN:
+        description: "GHCR read token for the container image (falls back to github.token)"
+        required: false
 
 # Cancel a superseded run instead of letting it burn runner slots (#1602): a
 # force-push or rapid follow-up leaves the previous run's every lane finishing

@@ -120,6 +120,8 @@ RESOLVE_TOOLCHAIN_WORKFLOWS = (
     "promote-release.yml",
     "release.yml",
     "devkit-upgrade.yml",
+    "data-release.yml",
+    "data-release-reconcile.yml",
 )
 
 
@@ -800,6 +802,7 @@ SEEDED_HOOKS = (
     "release-extension.yml",
     "prepare-release-extension.yml",
     "publish-release-extension.yml",
+    "data-release-mirror.yml",
 )
 
 

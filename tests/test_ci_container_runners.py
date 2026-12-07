@@ -491,6 +491,8 @@ def _assert_gated(workflow: str, name: str, job: dict, jobs: dict) -> None:
 CLIENT_PROBE_JOBS = {
     ("abandon-release.yml", "resolve-toolchain"),
     ("ci.yml", "resolve-toolchain"),
+    ("data-release-reconcile.yml", "resolve-toolchain"),
+    ("data-release.yml", "resolve-toolchain"),
     ("devkit-upgrade.yml", "resolve-toolchain"),
     ("prepare-hotfix.yml", "resolve-toolchain"),
     ("prepare-release.yml", "validate"),

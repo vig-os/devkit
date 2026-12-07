@@ -160,6 +160,22 @@ outputs:
       EXPLICIT EMPTY STRING when the key is absent/empty (nothing declared), so
       a language-neutral repo — and any consumer predating the key — stays green.
     value: ${{ steps.resolve.outputs.languages }}
+  data-tag-prefix:
+    description: >-
+      Data release tag namespace from DEVKIT_DATA_TAG_PREFIX (#1754). Empty
+      (default) => `data-`. Only the data-release workflows consume it; a
+      consumer that has not opted into the lane never reads this.
+    value: ${{ steps.resolve.outputs.data-tag-prefix }}
+  data-version-source:
+    description: >-
+      Data version source from DEVKIT_DATA_VERSION_SOURCE (#1754): a
+      `<path>#<json-pointer>` tuple. Empty when the lane is off.
+    value: ${{ steps.resolve.outputs.data-version-source }}
+  data-pubkey:
+    description: >-
+      Committed minisign public key path from DEVKIT_DATA_PUBKEY (#1754).
+      Empty (default) => `docs/security/data-signing-key.pub`.
+    value: ${{ steps.resolve.outputs.data-pubkey }}
 
 runs:
   using: composite
@@ -199,6 +215,9 @@ runs:
         BRANCH_TYPES=""
         DRIFT_CHECK=""
         LANGUAGES=""
+        DATA_TAG_PREFIX=""
+        DATA_VERSION_SOURCE=""
+        DATA_PUBKEY=""
 
         if [[ -f .vig-os ]]; then
           # Tolerant KEY=VALUE parsing shared with resolve-image (#781): capture
@@ -210,7 +229,7 @@ runs:
             [[ "$line" =~ ^[[:space:]]*# ]] && continue
 
             case "$line" in
-              DEVKIT_MODE=*|DEVKIT_VERSION=*|DEVCONTAINER_VERSION=*|DEVKIT_TAG_PREFIX=*|DEVKIT_RELEASE_REQUIRED_APPROVALS=*|DEVKIT_PRERELEASE_FORMAT=*|DEVKIT_FLOATING_TAGS=*|DEVKIT_CI_RUNNER=*|DEVKIT_CI_LANE_SIZES=*|DEVKIT_CI_CONTAINER_RUNNERS=*|DEVKIT_DEV_PROFILE_PATH=*|DEVKIT_REFS_POLICY=*|DEVKIT_REFS_OPTIONAL_TYPES=*|DEVKIT_COMMIT_TYPES=*|DEVKIT_BRANCH_TYPES=*|DEVKIT_DRIFT_CHECK=*|DEVKIT_LANGUAGES=*)
+              DEVKIT_MODE=*|DEVKIT_VERSION=*|DEVCONTAINER_VERSION=*|DEVKIT_TAG_PREFIX=*|DEVKIT_RELEASE_REQUIRED_APPROVALS=*|DEVKIT_PRERELEASE_FORMAT=*|DEVKIT_FLOATING_TAGS=*|DEVKIT_CI_RUNNER=*|DEVKIT_CI_LANE_SIZES=*|DEVKIT_CI_CONTAINER_RUNNERS=*|DEVKIT_DEV_PROFILE_PATH=*|DEVKIT_REFS_POLICY=*|DEVKIT_REFS_OPTIONAL_TYPES=*|DEVKIT_COMMIT_TYPES=*|DEVKIT_BRANCH_TYPES=*|DEVKIT_DRIFT_CHECK=*|DEVKIT_LANGUAGES=*|DEVKIT_DATA_TAG_PREFIX=*|DEVKIT_DATA_VERSION_SOURCE=*|DEVKIT_DATA_PUBKEY=*)
                 key="${line%%=*}"
                 value="${line#*=}"
                 value="${value#"${value%%[![:space:]]*}"}"
@@ -240,6 +259,9 @@ runs:
                   DEVKIT_BRANCH_TYPES) BRANCH_TYPES="$value" ;;
                   DEVKIT_DRIFT_CHECK) DRIFT_CHECK="$value" ;;
                   DEVKIT_LANGUAGES) LANGUAGES="$value" ;;
+                  DEVKIT_DATA_TAG_PREFIX) DATA_TAG_PREFIX="$value" ;;
+                  DEVKIT_DATA_VERSION_SOURCE) DATA_VERSION_SOURCE="$value" ;;
+                  DEVKIT_DATA_PUBKEY) DATA_PUBKEY="$value" ;;
                 esac
                 ;;
             esac
@@ -664,6 +686,13 @@ runs:
           done
         fi
         echo "languages=$RESOLVED_LANGUAGES" >> "$GITHUB_OUTPUT"
+
+        # Data release lane keys (#1754). Defaults mirror the .vig-os template
+        # defaults. Only the data-release* workflows consume these — a
+        # consumer that has not opted in never reads them.
+        echo "data-tag-prefix=${DATA_TAG_PREFIX:-data-}" >> "$GITHUB_OUTPUT"
+        echo "data-version-source=$DATA_VERSION_SOURCE" >> "$GITHUB_OUTPUT"
+        echo "data-pubkey=${DATA_PUBKEY:-docs/security/data-signing-key.pub}" >> "$GITHUB_OUTPUT"
 
         # Resolve the version tag: explicit override wins, else DEVKIT_VERSION,
         # else the legacy DEVCONTAINER_VERSION.

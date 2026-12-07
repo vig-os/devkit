@@ -1,0 +1,61 @@
+# Managed by vigOS devkit — regenerated on upgrade; local edits are lost.
+# Customize in justfile.project. Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# Install minisign for the data release lane (#1754, ADR-data-release-lane §3, §5).
+#
+# Single install call-site, replacing the three copy-pasted inline blocks in
+# the data-release / data-release-reconcile workflows (W11). The data lane
+# calls minisign as a binary (ADR §5): vig-utils adds no crypto dep.
+#
+# Routes (checked in order):
+#   1. minisign already on PATH — nothing to do.
+#   2. `nix` on PATH — install from the devkit's pinned `nixpkgs` by
+#      locking the entire flake at this action's own flake.lock before
+#      invoking `nix profile install`. The scaffolded workflow runs
+#      inside the devkit container, whose `nix registry` resolves
+#      `nixpkgs#minisign` from the vigOS-pinned nixpkgs sha, so the
+#      binary bytes are reproducible across runs on the same image tag.
+#   3. apt-get on PATH — install the distro's `minisign` package.
+#      fix-round-2 S8: `sudo` is used only when present (root containers
+#      typically have no `sudo`); bare `sudo apt-get …` fails on
+#      Debian-slim and any image that does not ship `sudo`.
+#
+# The action fails loudly if neither route is available.
+
+name: Set up minisign
+description: Install minisign on the runner (nixpkgs on container/direnv, apt-get on bare)
+
+runs:
+  using: composite
+  steps:
+    - name: Install minisign
+      shell: bash
+      run: |
+        set -euo pipefail
+        if command -v minisign >/dev/null 2>&1; then
+          echo "minisign already present: $(minisign -v 2>&1 | head -n1)"
+          exit 0
+        fi
+        if command -v nix >/dev/null 2>&1; then
+          # Resolve `nixpkgs#minisign` against the devkit's pinned
+          # nixpkgs (the container's own `nix registry` points at the
+          # vig-os/devkit nixpkgs sha) — reproducible per image tag.
+          nix profile install nixpkgs#minisign
+          echo "Installed minisign via nixpkgs: $(minisign -v 2>&1 | head -n1)"
+          exit 0
+        fi
+        if command -v apt-get >/dev/null 2>&1; then
+          # fix-round-2 S8: use sudo only when present; the containers we
+          # run in typically do not ship it (and run as root anyway).
+          if command -v sudo >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y minisign
+          else
+            apt-get update
+            apt-get install -y minisign
+          fi
+          echo "Installed minisign via apt-get: $(minisign -v 2>&1 | head -n1)"
+          exit 0
+        fi
+        echo "::error::No install route for minisign (nix and apt-get both absent). Add minisign to the base image or the devshell."
+        exit 1

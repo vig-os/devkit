@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A `collector`-marked conformance test runs every event type through the Collector's `otlpjsonfile` receiver and checks that every record comes out unchanged, including past garbage and torn lines; CI runs it with `HARNESS_COLLECTOR_REQUIRED=1`, so it never skips there
   - The emitter opens `events.jsonl` relative to the locked `.harness/` directory, and a failed rollback no longer replaces the original exception
 
+- **Data release lane: CalVer data artefacts with a signed per-file manifest** ([#1754](https://github.com/vig-os/devkit/issues/1754))
+  - Opt-in second release train (`DEVKIT_DATA_RELEASE=true`) on its own `data-YYYY.M.MICRO` tags, independent of the code train. Merging a change to the version file on `main` cuts the release.
+  - Managed `data-release.yml` (verify via `ci.yml`, package, sign in the `data-release` environment, publish, landing check) and `data-release-reconcile.yml` (weekly invariant check with a tracking issue), plus a consumer-owned `data-release-mirror.yml` seam.
+  - Package format: a deterministic `tar.zst`, a `MANIFEST.json` of per-file sha256, and a minisign signature that binds repo, tag, version and manifest digest, verified against the committed public key before upload.
+  - `data-release` CLI in `vig-utils` (`version`, `package`, `sign`, `verify`, `reconcile`, `preflight`), with `just data-bump` and `just data-release-status`. `verify` works offline, on extracted trees and against private repos.
+  - Consumer guide in [`docs/DATA_RELEASE.md`](docs/DATA_RELEASE.md); design in [`docs/rfcs/ADR-data-release-lane.md`](docs/rfcs/ADR-data-release-lane.md).
+
 ### Changed
 
 - **2.x releases are published without the GitHub "Latest" mark** ([#2135](https://github.com/vig-os/devkit/issues/2135))

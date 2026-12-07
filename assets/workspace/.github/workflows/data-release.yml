@@ -1,0 +1,744 @@
+# Managed by vigOS devkit — regenerated on upgrade; local edits are lost.
+# Customize in justfile.project. Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# Data Release Lane (#1754)
+#
+# Opt-in second release train for dataset artefacts, scaffolded when
+# DEVKIT_DATA_RELEASE=true. It runs beside the code train — its own tag
+# namespace (DEVKIT_DATA_TAG_PREFIX), its own concurrency group, no changelog
+# freeze, no release branch, no release PR. Merging a change to
+# DEVKIT_DATA_VERSION_SOURCE on main IS the release; the PR review is the
+# human gate. See the ADR for the lane:
+# https://github.com/vig-os/devkit/blob/main/docs/rfcs/ADR-data-release-lane.md
+#
+# Jobs, in order:
+#   1. preflight — version source readable, pubkey committed, secrets present
+#   2. resolve   — reads claimed version; green-with-no-outputs when there is
+#                  nothing to do (tag+release); refuses tag-missing+release
+#   3. verify    — uses: ./.github/workflows/ci.yml (no bytes published that CI
+#                  has not passed). Grants the UNION of every called ci.yml
+#                  job's permissions; a reusable workflow fails validation
+#                  when the caller cannot vouch for a called job's request
+#                  (even a skipped one on some paths).
+#   4. package   — just data-pack <v> <out> (NO signing env), data-release
+#                  package (with --commit $SHA), then a SEPARATE sign step
+#                  that writes DATA_SIGNING_KEY to RUNNER_TEMP under umask 077
+#                  with a shred trap (ADR §3), then data-release verify
+#                  --offline. On RESUME the checkout targets the tag's commit
+#                  (ADR §4 step 2) so the archive is bit-identical to the
+#                  first attempt.
+#   5. publish   — push tag with Release App token via `git push` (the
+#                  tag-ruleset bypass actor; ADR §4); create draft, upload
+#                  ONLY MANIFEST.json + MANIFEST.json.minisig + the archives
+#                  the signed manifest lists; attest; undraft with GITHUB_TOKEN
+#                  + --latest=false (GITHUB_TOKEN fires no release: published
+#                  workflows, so code publish lanes never run on a data tag).
+#                  Binds to the `data-release` deployment environment so
+#                  signing / Release-App secrets stay gated by branch policy
+#                  = main plus any owner-configured reviewer approval.
+#   6. landed    — data-release verify <tag>, then data-release reconcile
+#                  --tag <tag> which cross-checks asset state and digest
+#                  against the signed manifest (ADR §4.6).
+#   7. mirror    — opt-in seam (data-release-mirror.yml), always called so a
+#                  consumer who wires a publisher cannot forget to flip a gate.
+#
+# Both package and publish carry `if: github.ref == 'refs/heads/main'` so a
+# workflow_dispatch from a topic branch never signs or publishes (ADR §4 W4).
+#
+# There is no `paths:` filter: paths only evaluates 300 changed files; the
+# resolve job compares versions and exits green when nothing changed.
+
+name: Data Release
+
+on:  # yamllint disable-line rule:truthy
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: data-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  resolve-toolchain:
+    name: Resolve toolchain
+    runs-on: ${{ (github.event.pull_request && (github.event.pull_request.head.repo.fork || github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-26.04') || vars.CI_RUNNER_SMALL || vars.DEVKIT_CI_RESOLVE_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 2
+    outputs:
+      mode: ${{ steps.resolve.outputs.mode }}
+      image: ${{ steps.resolve.outputs.image }}
+      image-tag: ${{ steps.resolve.outputs.image-tag }}
+      runners: ${{ steps.resolve.outputs.runners }}
+      runner-sources: ${{ steps.resolve.outputs.runner-sources }}
+      runner-json: ${{ steps.resolve.outputs.runner-json }}
+      data-tag-prefix: ${{ steps.resolve.outputs.data-tag-prefix }}
+      data-version-source: ${{ steps.resolve.outputs.data-version-source }}
+      data-pubkey: ${{ steps.resolve.outputs.data-pubkey }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: |
+            .vig-os
+            .github/actions/resolve-toolchain
+          sparse-checkout-cone-mode: false
+          path: .devkit-resolve
+          persist-credentials: false
+
+      - name: Resolve toolchain
+        id: resolve
+        uses: ./.devkit-resolve/.github/actions/resolve-toolchain
+        with:
+          runner-small: ${{ vars.CI_RUNNER_SMALL }}
+          runner-large: ${{ vars.CI_RUNNER_LARGE }}
+          runner-xlarge: ${{ vars.CI_RUNNER_XLARGE }}
+          legacy-resolve-runner: ${{ vars.DEVKIT_CI_RESOLVE_RUNNER }}
+          working-directory: .devkit-resolve
+          registry-token: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+          registry-username: ${{ github.actor }}
+
+  preflight:
+    name: Preflight
+    needs: [resolve-toolchain]
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      - name: Preflight — version source and pubkey
+        env:
+          DEVKIT_DATA_VERSION_SOURCE: ${{ needs.resolve-toolchain.outputs.data-version-source }}
+          DEVKIT_DATA_PUBKEY: ${{ needs.resolve-toolchain.outputs.data-pubkey }}
+        # The signing key and Release App credentials are secrets of the
+        # `data-release` environment. This job is not bound to it, so they
+        # read as empty here; the `sign` and `publish` jobs check them.
+        run: |
+          set -euo pipefail
+          data-release preflight
+
+  resolve:
+    name: Resolve data version state
+    needs: [resolve-toolchain, preflight]
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      action: ${{ steps.state.outputs.action }}
+      version: ${{ steps.state.outputs.version }}
+      tag: ${{ steps.state.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # `version check --tag` compares the new tag against every
+          # published data tag read from stdin; without the tags fetched
+          # locally, `git tag --list` is empty and "strictly newer" becomes
+          # a no-op (ADR §4 step 2).
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      - name: Read claimed version
+        id: ver
+        env:
+          DEVKIT_DATA_VERSION_SOURCE: ${{ needs.resolve-toolchain.outputs.data-version-source }}
+        run: |
+          set -euo pipefail
+          # The CLI emits `version=<v>` on stdout — the exact key $GITHUB_OUTPUT
+          # needs. Redirecting straight in avoids capturing the whole
+          # `key=value` string into a shell $VERSION.
+          data-release version get >> "$GITHUB_OUTPUT"
+
+      - name: Compute (tag x release) state
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG_PREFIX: ${{ needs.resolve-toolchain.outputs.data-tag-prefix }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG_PREFIX}${VERSION}"
+
+          # Tag existence: HTTP 404 specifically, same classifier as the
+          # release lookup below. A silent `gh api --silent` would swallow
+          # 403 / 5xx / network as "no tag" and mint a duplicate (ADR §4
+          # step 2).
+          TAG_HTTP=$(gh api -i "repos/${GH_REPO}/git/ref/tags/${TAG}" 2>/dev/null \
+            | head -n1 | awk '{print $2}' || true)
+          case "$TAG_HTTP" in
+            200) TAG_EXISTS=true ;;
+            404) TAG_EXISTS=false ;;
+            *)
+              echo "::error::unexpected HTTP $TAG_HTTP from git/ref/tags/$TAG"
+              exit 1
+              ;;
+          esac
+
+          # Release existence: HTTP 404 specifically. A command failure for
+          # any other reason (403, 5xx, network) must NOT be classified as
+          # "no release" — that would resume publishing over a release that
+          # already exists (ADR §4 resolve table).
+          RELEASE_HTTP=$(gh api -i "repos/${GH_REPO}/releases/tags/${TAG}" 2>/dev/null \
+            | head -n1 | awk '{print $2}' || true)
+          case "$RELEASE_HTTP" in
+            200) RELEASE_EXISTS=true ;;
+            404) RELEASE_EXISTS=false ;;
+            *)
+              echo "::error::unexpected HTTP $RELEASE_HTTP from releases/tags/$TAG"
+              exit 1
+              ;;
+          esac
+
+          # (yes, yes) no-op; (no, yes) refuse; (yes, no) resume; (no, no) release.
+          # When we DO call `version check`, we pipe the published data tags
+          # (fetched above via checkout.fetch-tags) in on stdin so the CLI
+          # can enforce "strictly newer" — ADR §2 forbids reusing an older
+          # identifier. `check_tag` already excludes the tag itself, so the
+          # resume path (tag exists, release does not) stays green.
+          if [ "$TAG_EXISTS" = true ] && [ "$RELEASE_EXISTS" = true ]; then
+            ACTION=noop
+          elif [ "$TAG_EXISTS" = false ] && [ "$RELEASE_EXISTS" = true ]; then
+            echo "::error::release present without a tag for $TAG — refusing"
+            exit 1
+          elif [ "$TAG_EXISTS" = true ] && [ "$RELEASE_EXISTS" = false ]; then
+            ACTION=resume
+            git tag --list "${TAG_PREFIX}*" | data-release version check --tag "$TAG"
+          else
+            ACTION=release
+            git tag --list "${TAG_PREFIX}*" | data-release version check --tag "$TAG"
+          fi
+          {
+            echo "action=$ACTION"
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: Verify (CI)
+    needs: [resolve]
+    if: ${{ needs.resolve.outputs.action != 'noop' }}
+    uses: ./.github/workflows/ci.yml
+    # Permissions must be ⊇ every called ci.yml job's job-level permissions.
+    # dependency-review requests pull-requests: write for the summary comment
+    # (its `if:` skips on non-pull_request events, but the caller must still
+    # vouch for the grant or GitHub refuses the call). A shape test
+    # (test_verify_caller_permissions_cover_every_called_job) pins this
+    # invariant against future ci.yml changes.
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: write
+    secrets: inherit
+
+  package:
+    name: Package (no signing secrets)
+    needs: [resolve-toolchain, resolve, verify]
+    if: ${{ needs.resolve.outputs.action != 'noop' && github.ref == 'refs/heads/main' }}
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    # No `environment:` here on purpose (fix-round-2 B2): a package job
+    # that binds to the deployment environment would have access to the
+    # signing secret via the env secret pull, defeating the point of the
+    # pack / sign split. All actual signing lives in the separate `sign`
+    # job below.
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      outdir: ${{ steps.pack.outputs.outdir }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # On RESUME the tag already exists at the first attempt's commit;
+          # rebuilding from github.sha (HEAD of main) would produce a
+          # different archive. Target the tag so the package is bit-identical
+          # to what the signature over the first attempt's MANIFEST.json
+          # would cover (ADR §4 W5).
+          ref: ${{ needs.resolve.outputs.action == 'resume' && needs.resolve.outputs.tag || github.sha }}
+          persist-credentials: false
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      # The pack step runs the consumer's `just data-pack` recipe (ADR §3).
+      # NO signing secrets in this step's env (W3): a consumer recipe has
+      # no business reading the signing key. The `sign` job runs
+      # afterwards (environment-scoped) and is the only place that sees
+      # the key material.
+      - name: Probe consumer data-pack recipe
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Fail actionably when the consumer has not implemented data-pack
+          # (ADR §3 J1): the devkit no longer ships a stub, because `just`
+          # errors on duplicate recipes imported from justfile.gh and
+          # justfile.project — the stub blocked the consumer override.
+          if ! just --summary 2>/dev/null | tr ' ' '\n' | grep -qx 'data-pack'; then
+            # Single-quoted so the backticks around `just data-pack` stay
+            # literal in the ::error:: annotation; double quotes would make
+            # bash try to run `just data-pack` as a command substitution
+            # and bury the real message (J1 / J2 lesson).
+            echo '::error::`just data-pack` is not defined in this consumer''s justfile.project.'
+            echo "Define it so the workflow can stage the dataset tree at <outdir>/payload/ for version ${VERSION}. See ADR-data-release-lane §3 and https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md."
+            exit 1
+          fi
+
+      - name: Pack payload (no signing secrets in env)
+        id: pack
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          OUTDIR="$RUNNER_TEMP/data-release-out"
+          mkdir -p "$OUTDIR"
+
+          just data-pack "$VERSION" "$OUTDIR"
+
+          # Record the source commit in MANIFEST.json so a resume rebuild
+          # (and any later audit) can tie the signed archive to a git SHA
+          # (ADR §3 C5). After checkout, HEAD is either the tag's commit
+          # (resume) or github.sha (release) — rev-parse works for both.
+          SHA="$(git rev-parse HEAD)"
+          data-release package "$OUTDIR" \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --repo "$REPO" \
+            --commit "$SHA"
+
+          echo "outdir=$OUTDIR" >> "$GITHUB_OUTPUT"
+
+      - name: Upload unsigned package for sign job
+        uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
+        with:
+          # Named distinctly from the signed artifact `sign` uploads so
+          # the publish job never picks this one up by accident.
+          name: data-release-unsigned-${{ needs.resolve.outputs.tag }}
+          # The manifest and every declared archive (never payload/). The
+          # minisig file does not exist yet; it is produced by `sign`.
+          path: |
+            ${{ steps.pack.outputs.outdir }}/MANIFEST.json
+            ${{ steps.pack.outputs.outdir }}/*.tar.zst
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    name: Sign bundle (environment-scoped)
+    needs: [resolve-toolchain, resolve, package]
+    if: ${{ needs.resolve.outputs.action != 'noop' && github.ref == 'refs/heads/main' }}
+    # fix-round-2 B2: the signing secret is an ENVIRONMENT secret on
+    # `data-release`. A job without this binding reads an empty string
+    # for secrets.DATA_SIGNING_KEY, so the sign step would fail only at
+    # minisign time — too late. Binding here keeps the key reachable
+    # only from main, gates it behind the environment's branch policy,
+    # and reports the "not wired" case loudly inline.
+    environment: data-release
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # Only needed for ./.github/actions/setup-* calls.
+          persist-credentials: false
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      - name: Set up minisign
+        uses: ./.github/actions/setup-minisign
+
+      - name: Download unsigned package
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16  # v4.1.8
+        with:
+          name: data-release-unsigned-${{ needs.resolve.outputs.tag }}
+          path: ${{ runner.temp }}/data-release-out
+
+      - name: Sign MANIFEST.json
+        env:
+          OUTDIR: ${{ runner.temp }}/data-release-out
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
+          # The CLI reads the password from the env var named by
+          # --password-env, so this must stay exported into the step.
+          DATA_SIGNING_KEY_PASSWORD: ${{ secrets.DATA_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # Inline presence check (fix-round-2 B2): the preflight job
+          # cannot see env-scoped secrets, so the loud-refusal gate for
+          # DATA_SIGNING_KEY lives inside the only job that binds the
+          # environment. An unwired secret fails here before any ref
+          # moves (publish is a separate job, so this still blocks the
+          # tag push).
+          if [ -z "${DATA_SIGNING_KEY:-}" ]; then
+            echo "::error::DATA_SIGNING_KEY is not set on the data-release environment; configure the environment secret before releasing (see https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md)."
+            exit 1
+          fi
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/minisign.key"
+          # Shred on exit no matter how the step ends (success, failure, cancel).
+          trap 'shred -u "$KEY_FILE" 2>/dev/null || rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$DATA_SIGNING_KEY" > "$KEY_FILE"
+
+          data-release sign "$OUTDIR" \
+            --secret-key "$KEY_FILE" \
+            --password-env DATA_SIGNING_KEY_PASSWORD
+
+      - name: Verify bundle offline
+        env:
+          OUTDIR: ${{ runner.temp }}/data-release-out
+          DEVKIT_DATA_PUBKEY: ${{ needs.resolve-toolchain.outputs.data-pubkey }}
+        run: |
+          set -euo pipefail
+          data-release verify "$OUTDIR" --offline
+
+      - name: Upload signed artefacts for publish
+        uses: actions/upload-artifact@50769540e7f4bd5e21e526ee35c689e35e0d6874  # v4.4.0
+        with:
+          # The publish job pulls this artifact. Distinct from the
+          # unsigned one so a leftover from a partial run never ends up
+          # on the Release.
+          name: data-release-${{ needs.resolve.outputs.tag }}
+          path: |
+            ${{ runner.temp }}/data-release-out/MANIFEST.json
+            ${{ runner.temp }}/data-release-out/MANIFEST.json.minisig
+            ${{ runner.temp }}/data-release-out/*.tar.zst
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish data release
+    needs: [resolve-toolchain, resolve, sign]
+    if: ${{ needs.resolve.outputs.action != 'noop' && github.ref == 'refs/heads/main' }}
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    # Bind to a deployment environment so the Release App and signing secrets
+    # stay gated by the environment's branch policy (= main) and any
+    # owner-configured approval (ADR §4 W4). A consumer who has not set the
+    # `data-release` environment up in GitHub gets default (open) semantics,
+    # equivalent to the previous behavior; they can tighten it without a
+    # re-scaffold.
+    environment: data-release
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      release_url: ${{ steps.undraft.outputs.release_url }}
+    steps:
+      - name: Check Release App secrets
+        env:
+          RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_APP_CLIENT_ID:-}" ] || [ -z "${RELEASE_APP_PRIVATE_KEY:-}" ]; then
+            echo "::error::RELEASE_APP_CLIENT_ID and RELEASE_APP_PRIVATE_KEY must be set on the data-release environment (see https://github.com/vig-os/devkit/blob/main/docs/DATA_RELEASE.md)."
+            exit 1
+          fi
+
+      - name: Generate release app token
+        id: release_app_token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          # The Release App token must NOT be persisted to .git/config (W7);
+          # the tag push step supplies it only for that one `git push`.
+          persist-credentials: false
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      - name: Download packaged artefacts
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16  # v4.1.8
+        with:
+          name: data-release-${{ needs.resolve.outputs.tag }}
+          path: ${{ runner.temp }}/data-release-out
+
+      # Tag push via `git push` with the Release App token (ADR §4 W6) —
+      # the tag-ruleset bypass actor (see
+      # https://github.com/vig-os/devkit/blob/main/docs/RELEASE_CYCLE.md). A lightweight
+      # ref, so no tagger identity to sign (same reasoning as
+      # release-publish.yml #1378). The existence probe classifies HTTP 404
+      # specifically; a silent 403 / 5xx must NOT be read as "no tag" and
+      # push a duplicate.
+      - name: Push data tag
+        env:
+          GH_TOKEN: ${{ steps.release_app_token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          SHA: ${{ github.sha }}
+          RELEASE_APP_TOKEN: ${{ steps.release_app_token.outputs.token }}
+        run: |
+          set -euo pipefail
+          TAG_HTTP=$(gh api -i "repos/${GH_REPO}/git/ref/tags/${TAG}" 2>/dev/null \
+            | head -n1 | awk '{print $2}' || true)
+          case "$TAG_HTTP" in
+            200)
+              echo "Tag ${TAG} already exists (resume path); skipping push."
+              exit 0
+              ;;
+            404) ;;
+            *)
+              echo "::error::unexpected HTTP $TAG_HTTP probing git/ref/tags/$TAG; refusing to push"
+              exit 1
+              ;;
+          esac
+          # fix-round-2 S9: the token is supplied through an
+          # ``http.<base>.extraheader`` under GIT_CONFIG_COUNT /
+          # GIT_CONFIG_KEY_0 / GIT_CONFIG_VALUE_0 — carried in the
+          # request header, never in argv. An embedded
+          # ``x-access-token:$TOKEN@github.com`` URL would land in ps(1)
+          # and the shell's audit log every time this step runs.
+          AUTH_B64="$(printf 'x-access-token:%s' "$RELEASE_APP_TOKEN" | base64 -w0)"
+          git tag "$TAG" "$SHA"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}" \
+            git push "https://github.com/${GH_REPO}.git" "refs/tags/${TAG}"
+
+      - name: Find or create draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ steps.release_app_token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          # `releases/tags/<tag>` only returns published releases, so a
+          # draft left by a failed run is found by listing every page of
+          # /releases. An API error fails the step: reading it as "no
+          # draft" would create a duplicate.
+          MATCHES=$(gh api --paginate "repos/${GH_REPO}/releases" \
+            | jq -c --arg tag "$TAG" '.[] | select(.tag_name == $tag) | {id, draft}')
+          if printf '%s\n' "$MATCHES" | jq -e 'select(.draft == false)' >/dev/null; then
+            echo "::error::A published release already exists for ${TAG}; the resolve job should have made this run a no-op."
+            exit 1
+          fi
+          RELEASE_ID=$(printf '%s\n' "$MATCHES" | jq -r 'select(.draft == true) | .id' | head -n1)
+          if [ -n "$RELEASE_ID" ]; then
+            echo "Adopting draft release ${RELEASE_ID} for ${TAG}."
+          else
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes "Data release $VERSION. Verify with \`data-release verify $TAG\`." \
+              --target "$GITHUB_SHA" \
+              --draft
+          fi
+          echo "release_id=${RELEASE_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed assets
+        env:
+          GH_TOKEN: ${{ steps.release_app_token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          OUTDIR: ${{ runner.temp }}/data-release-out
+        run: |
+          set -euo pipefail
+          # Upload ONLY the signed manifest, its minisig, and the archives
+          # MANIFEST.json declares (ADR §3 W2). A `"$OUTDIR"/*` catch-all
+          # would publish the raw payload/ tree (unsigned bytes).
+          MANIFEST="$OUTDIR/MANIFEST.json"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "::error::$MANIFEST missing from the packaged artefacts"
+            exit 1
+          fi
+          cd "$OUTDIR"
+          ASSETS=("MANIFEST.json" "MANIFEST.json.minisig")
+          while IFS= read -r archive; do
+            [ -z "$archive" ] && continue
+            if [ ! -f "$archive" ]; then
+              echo "::error::archive $archive listed in MANIFEST.json is missing from the packaged artefacts"
+              exit 1
+            fi
+            ASSETS+=("$archive")
+          done < <(jq -r '.archives[].name' MANIFEST.json)
+          gh release upload "$TAG" "${ASSETS[@]}" --clobber
+
+      # Attestation is a SEPARATE provenance claim (ADR §3). The payload
+      # already carries a signed manifest; attest-build-provenance adds a
+      # sigstore attestation keyed on the archive bytes.
+      - name: Attest archive provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/data-release-out/*.tar.zst
+
+      # Undraft with GITHUB_TOKEN + --latest=false (ADR §4):
+      # - GITHUB_TOKEN fires NO `release: published` workflows, so the code
+      #   train's publish-release-extension.yml never runs on a data tag.
+      # - --latest=false keeps /releases/latest pointing at the code train's
+      #   most recent published release.
+      - name: Undraft release (GITHUB_TOKEN)
+        id: undraft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false --latest=false
+          echo "release_url=${GITHUB_SERVER_URL}/${GH_REPO}/releases/tag/${TAG}" >> "$GITHUB_OUTPUT"
+
+  landed:
+    name: Landed probe
+    needs: [resolve-toolchain, resolve, publish]
+    if: ${{ needs.resolve.outputs.action != 'noop' }}
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up devkit toolchain
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+
+      # minisign is a hard dep of `data-release verify`, which checks the
+      # committed signature over the downloaded manifest (ADR §3, §6).
+      - name: Set up minisign
+        uses: ./.github/actions/setup-minisign
+
+      - name: Verify published release and reconcile
+        env:
+          DEVKIT_DATA_PUBKEY: ${{ needs.resolve-toolchain.outputs.data-pubkey }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          # GH_TOKEN lets the CLI authenticate downloads against a private
+          # repo (brief: "downloads authenticate with GH_TOKEN when present
+          # → pass GH_TOKEN to landed/reconcile").
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Signature + archive verify against the committed public key.
+          data-release verify "$TAG"
+          # Cross-check asset state=uploaded and .digest == manifest (ADR
+          # §4.6, W12). This reuses the reconcile logic rather than
+          # re-implementing a weaker check inline.
+          data-release reconcile --tag "$TAG"
+
+  mirror:
+    name: Mirror
+    needs: [resolve, landed]
+    if: ${{ needs.resolve.outputs.action != 'noop' }}
+    # Call the consumer-seeded mirror seam (data-release-mirror.yml). Least
+    # privilege (fix-round-2 B4): named secrets are declared on the called
+    # workflow and forwarded explicitly here, instead of a blanket
+    # ``secrets: inherit``. Each secret is `required: false` on the seam
+    # so a consumer without the recipe's token still exports an empty
+    # string, which the recipe's shell guard refuses loudly — a silent
+    # skip is the nucl-parquet #283 failure mode (ADR §4 W10).
+    uses: ./.github/workflows/data-release-mirror.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}
+    secrets:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      OCI_PASSWORD: ${{ secrets.OCI_PASSWORD }}
+      ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}

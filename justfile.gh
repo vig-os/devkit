@@ -151,3 +151,50 @@ reset-changelog:
 [group('release')]
 pull version="latest":
     podman pull "ghcr.io/vig-os/devcontainer:{{ version }}"
+
+# >>> devkit:data-release — excised from the scaffold when the data-release lane is not opted into (#1754)
+# -------------------------------------------------------------------------------
+# DATA RELEASE LANE HELPERS (#1754, docs/rfcs/ADR-data-release-lane.md)
+# -------------------------------------------------------------------------------
+
+# Thin forward to `data-release version write $(data-release version next ...)`.
+# `version next` reads tags WITH the prefix on stdin and emits `version=<v>`
+# + `tag=<t>` on stdout (ADR §5). Pipe raw tags in and parse the `version=`
+# line out: a bare `$(…)` would capture both key=value lines.
+#
+# Bump DEVKIT_DATA_VERSION_SOURCE to the next CalVer data version.
+[group('data-release')]
+data-bump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    PREFIX="$(grep -E '^DEVKIT_DATA_TAG_PREFIX=' .vig-os | cut -d= -f2- | tr -d '"' || true)"
+    PREFIX="${PREFIX:-data-}"
+    NEXT_OUT="$(git tag --list "${PREFIX}*" | uv run data-release version next)"
+    NEXT="$(printf '%s\n' "$NEXT_OUT" | awk -F= '$1=="version"{print $2; exit}')"
+    if [ -z "$NEXT" ]; then
+        # Single-quoted so the backticks around `version=<v>` and
+        # `data-release version next` stay literal — a double-quoted
+        # string with bare backticks would execute each as a command
+        # substitution and produce the wrong (silently empty) message.
+        echo 'ERROR: could not parse `version=<v>` from `data-release version next` output:' >&2
+        printf '%s\n' "$NEXT_OUT" >&2
+        exit 1
+    fi
+    uv run data-release version write "$NEXT"
+    echo "✓ $NEXT written to DEVKIT_DATA_VERSION_SOURCE. Commit the change — merging it to main is the release."
+
+# Reconcile the lane: version claimed on the default branch is published, complete and verified.
+[group('data-release')]
+data-release-status:
+    uv run data-release reconcile
+
+# NOTE: `data-pack` is a REPO-OWNED recipe (ADR-data-release-lane §3 / #1754).
+# It is not defined here because `just` errors on duplicate recipes imported
+# from justfile.gh and justfile.project — a stub would permanently shadow the
+# consumer's own implementation, which is the opposite of what the ADR asks.
+# Define it in your justfile.project so the data-release workflow's
+# `just data-pack <version> <outdir>` probe passes; the recipe must stage the
+# dataset tree at <outdir>/payload/ for <version>. The devkit's
+# `data-release package` then produces the archive, manifest and signature
+# in <outdir>/. See docs/DATA_RELEASE.md for the full contract.
+# <<< devkit:data-release
