@@ -1,0 +1,359 @@
+"""``harness refcheck`` R1–R5 and its runner (ADR-harness §2, §5; test port 8).
+
+Every case runs against synthetic fixture config in a temp git repo. Its
+docstring names the bypass it kills.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import yaml
+from harness_fixtures import git, write_repo
+from vig_utils.harness.cli import main
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+
+ITEMS = "docs/tracking/items.yaml"
+INDEX = "docs/adr/README.md"
+ADR1 = "docs/adr/0001-core-layout.md"
+ONE_ROW = "# ADR index\n\n- [0001](0001-core-layout.md)\n"
+
+
+def item(key: str, **fields) -> dict:
+    """A valid open item; ``fields`` override."""
+    return {
+        "key": key,
+        "title": f"Title {key}",
+        "kind": "feature",
+        "milestone": "m1",
+        "areas": ["core"],
+        "status": "decided",
+        "summary": "S.",
+        "source": ["src/core/a.py"],
+        "verify": [{"method": "test", "ref": "tests/core/test_a.py"}],
+        **fields,
+    }
+
+
+def make(root: Path, rules: str, refcheck: str = "", **files: str) -> Path:
+    """A git repo (nothing committed) whose refcheck lists ``rules``."""
+    content = {
+        ITEMS: yaml.safe_dump([item("alpha", aliases=["old-alpha"])]),
+        "src/core/a.py": "",
+        "tests/core/test_a.py": "",
+        **files,
+    }
+    write_repo(root, f"refcheck: {{rules: [{rules}]{refcheck}}}\n", **content)
+    git(root, "init", "-q", "-b", "main")
+    return root
+
+
+def commit(root: Path, message: str = "c") -> None:
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", message)
+
+
+def run(root: Path, capsys: pytest.CaptureFixture[str], *args: str):
+    code = main(["refcheck", "--root", str(root), *args])
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def failures(root: Path, capsys: pytest.CaptureFixture[str], *args: str) -> list[str]:
+    code, _, err = run(root, capsys, *args)
+    lines = [line.removeprefix("harness refcheck: ") for line in err.splitlines()]
+    assert (code == 0) is (lines == [])
+    return [line for line in lines if not line.startswith("FAILED")]
+
+
+# --- runner -------------------------------------------------------------------
+
+
+def test_listed_rules_report_ok_and_unlisted_ones_disabled(tmp_path, capsys):
+    """Kills: an unlisted rule running anyway, or a run that prints nothing."""
+    make(tmp_path, "R1, R3", **{"docs/a.md": "[gone](missing.md) [[alpha]]\n"})
+    code, out, err = run(tmp_path, capsys)
+    assert (code, err) == (0, "")
+    lines = out.splitlines()
+    assert lines[:3] == ["R1: ok", "R2: disabled", "R3: ok"]
+    assert lines[3:10] == [f"R{n}: disabled" for n in range(4, 11)]
+    assert lines[10].startswith("harness refcheck: OK (2 rules, ")
+
+
+def test_a_listed_rule_this_devkit_lacks_fails_closed(tmp_path, capsys):
+    """Kills: R6–R10 listed (as the seed does) but silently passing."""
+    make(tmp_path, "R1, R6")
+    assert failures(tmp_path, capsys) == ["R6: listed but not implemented yet"]
+
+
+def test_r5_listed_without_its_input_is_a_config_error(tmp_path, capsys):
+    """Kills: a listed rule with no inputs skipping instead of failing."""
+    make(tmp_path, "R5")
+    assert failures(tmp_path, capsys) == [
+        "docs/process/harness.yaml: refcheck.rules lists R5 but probe_index is "
+        "not configured"
+    ]
+
+
+def test_outside_a_git_repository_it_fails_closed(tmp_path, capsys):
+    """Kills: listing files from disk when git cannot say what is tracked."""
+    write_repo(tmp_path, "refcheck: {rules: [R2]}\n")
+    (found,) = failures(tmp_path, capsys)
+    assert found.startswith("cannot list the files of")
+
+
+# --- base-ref invariants (test port 8) ----------------------------------------
+
+
+def test_rules_and_inputs_come_from_the_base_not_the_change(tmp_path, capsys):
+    """Kills: a PR switching R2 off, or excluding its file, in its own config."""
+    make(tmp_path, "R2")
+    commit(tmp_path)
+    harness = tmp_path / "docs/process/harness.yaml"
+    harness.write_text(
+        "contract: 1\nversion: 1.0.0\n"
+        "refcheck: {rules: [R1], markdown: {exclude: [docs/a.md]}}\n"
+    )
+    (tmp_path / "docs/a.md").write_text("[x](missing.md)\n")
+    assert failures(tmp_path, capsys) == []
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        "R2: docs/a.md:1: link target docs/missing.md does not exist"
+    ]
+
+
+def test_a_bad_base_fails_closed(tmp_path, capsys):
+    """Kills: an unresolvable base falling back to the working tree's config."""
+    make(tmp_path, "R1")
+    commit(tmp_path)
+    (found,) = failures(tmp_path, capsys, "--base", "no-such-ref")
+    assert "cannot resolve git ref 'no-such-ref'" in found
+
+
+def test_a_rename_breaks_the_old_link_and_resolves_the_new(tmp_path, capsys):
+    """Kills: a renamed file still resolving under its old name."""
+    make(tmp_path, "R2", **{"docs/a.md": "[b](b.md)\n", "docs/b.md": "# B\n"})
+    commit(tmp_path)
+    git(tmp_path, "mv", "docs/b.md", "docs/b ü.md")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        "R2: docs/a.md:1: link target docs/b.md does not exist"
+    ]
+    (tmp_path / "docs/a.md").write_text("[b](<b ü.md>) [c](b%20%C3%BC.md#b)\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
+
+
+def test_ignored_files_are_neither_checked_nor_link_targets(tmp_path, capsys):
+    """Kills: a link resolving only on the author's disk, or a vendored tree."""
+    make(
+        tmp_path,
+        "R2",
+        **{
+            ".gitignore": "build/\n",
+            "build/x.md": "[x](nowhere.md)\n",
+            "docs/a.md": "[x](../build/x.md)\n",
+        },
+    )
+    assert failures(tmp_path, capsys) == [
+        "R2: docs/a.md:1: link target build/x.md does not exist"
+    ]
+
+
+def test_a_symlinked_markdown_file_is_not_followed(tmp_path, capsys):
+    """Kills: a link escaping the tree, or a crash on a CLAUDE.md shim symlink."""
+    make(tmp_path, "R1, R2", **{"AGENTS.md": "[[alpha]] [a](docs/x.md)\n"})
+    (tmp_path / "docs/x.md").write_text("x\n")
+    (tmp_path / "CLAUDE.md").symlink_to("AGENTS.md")
+    assert failures(tmp_path, capsys) == []
+
+
+# --- R1 -----------------------------------------------------------------------
+
+
+def test_r1_every_reference_resolves_to_a_key_or_alias(tmp_path, capsys):
+    """Kills: a dangling [[key]] passing, or an alias not resolving."""
+    text = "[[alpha]] and [[old-alpha]]\n\nsee [[beta]], [[Not A Key]]\n"
+    make(tmp_path, "R1", **{"docs/a.md": text})
+    assert failures(tmp_path, capsys) == [
+        "R1: docs/a.md:3: [[beta]] resolves to no key or alias",
+        "R1: docs/a.md:3: [[Not A Key]] resolves to no key or alias",
+    ]
+
+
+def test_r1_skips_code_comments_and_files_outside_the_globs(tmp_path, capsys):
+    """Kills: false positives on documented syntax, excluded or non-Markdown files."""
+    text = "`[[x]]` ``a [[y]]``\n```\n[[z]]\n```\n~~~~\n[[w]]\n~~~~\n<!-- [[v]] -->\n"
+    make(
+        tmp_path,
+        "R1",
+        refcheck=", markdown: {include: ['docs/**'], exclude: ['docs/old/**']}",
+        **{
+            "docs/a.md": text,
+            "docs/old/b.md": "[[gone]]\n",
+            "README.md": "[[gone]]\n",
+        },
+    )
+    assert failures(tmp_path, capsys) == []
+
+
+def test_r1_items_are_read_at_the_head_with_the_base_rules(tmp_path, capsys):
+    """Kills: a key the PR removes still resolving because items came from the base."""
+    make(tmp_path, "R1", **{"docs/a.md": "[[alpha]]\n"})
+    commit(tmp_path)
+    (tmp_path / ITEMS).write_text(yaml.safe_dump([item("beta")]))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        "R1: docs/a.md:1: [[alpha]] resolves to no key or alias"
+    ]
+
+
+# --- R2 -----------------------------------------------------------------------
+
+
+def test_r2_relative_links_resolve_and_external_ones_are_skipped(tmp_path, capsys):
+    """Kills: a broken relative, root-relative or reference-style link passing."""
+    text = (
+        "[ok](b.md) [dir](../src) [root](/src/core/a.py) [web](https://x.example/y)\n"
+        "[mail](mailto:a@example.com) [q](b.md?plain=1) ![img](pic.png)\n"
+        "[ref][r]\n\n[r]: gone.md\n[up](../../outside.md)\n"
+    )
+    make(tmp_path, "R2", **{"docs/a.md": text, "docs/b.md": "b\n"})
+    assert failures(tmp_path, capsys) == [
+        "R2: docs/a.md:2: link target docs/pic.png does not exist",
+        "R2: docs/a.md:5: link target docs/gone.md does not exist",
+        "R2: docs/a.md:6: link target ../../outside.md leaves the repository",
+    ]
+
+
+def test_r2_anchors_resolve_to_headings_and_html_ids(tmp_path, capsys):
+    """Kills: a link to a renamed heading passing because only the file exists."""
+    b = '# Intro: `The` Thing!\n## Dup\n## Dup\nSetext\n---\n<a id="pin"></a>\n'
+    text = (
+        "[a](#local) [b](b.md#intro-the-thing) [c](b.md#dup-1) [d](b.md#setext)\n"
+        "[e](b.md#pin) [f](b.md#nope) [g](#Local) [h](../src/core/a.py#L3)\n"
+        "## Local\n"
+    )
+    make(tmp_path, "R2", **{"docs/a.md": text, "docs/b.md": b})
+    assert failures(tmp_path, capsys) == [
+        "R2: docs/a.md:2: anchor #nope is not in docs/b.md",
+        "R2: docs/a.md:2: anchor #Local is not in docs/a.md",
+    ]
+
+
+def test_r2_links_inside_code_are_not_links(tmp_path, capsys):
+    """Kills: false positives on example links in code blocks and spans."""
+    text = "`[x](missing.md)`\n```md\n[y](missing.md)\n```\n"
+    make(tmp_path, "R2", **{"docs/a.md": text})
+    assert failures(tmp_path, capsys) == []
+
+
+# --- R3 -----------------------------------------------------------------------
+
+
+def test_r3_sources_and_test_refs_exist(tmp_path, capsys):
+    """Kills: an item citing a deleted file or test, or a typo in a source path."""
+    items = [
+        item("alpha", source=["src/core", "src/core/gone.py"]),
+        item(
+            "beta",
+            verify=[
+                {"method": "test", "ref": "tests/core/test_gone.py"},
+                {"method": "analysis", "ref": "free text, not a path"},
+            ],
+        ),
+    ]
+    make(tmp_path, "R3", **{ITEMS: yaml.safe_dump(items)})
+    assert failures(tmp_path, capsys) == [
+        f"R3: {ITEMS}: alpha: source src/core/gone.py does not exist",
+        f"R3: {ITEMS}: beta: test ref tests/core/test_gone.py does not exist",
+    ]
+
+
+# --- R4 -----------------------------------------------------------------------
+
+
+def test_r4_passes_with_one_index_row_per_adr(tmp_path, capsys):
+    """Kills: a false positive on a well-formed ADR directory."""
+    make(tmp_path, "R4", **{INDEX: ONE_ROW, "docs/adr/diagram.png": "x"})
+    assert failures(tmp_path, capsys) == []
+
+
+def test_r4_markdown_names_must_match_the_pattern(tmp_path, capsys):
+    """Kills: a misnamed ADR silently dropped by the loader."""
+    files = {INDEX: ONE_ROW, "docs/adr/7-misnamed.md": "# M\n- Status: accepted\n"}
+    make(tmp_path, "R4", **files)
+    assert failures(tmp_path, capsys) == [
+        "R4: docs/adr/7-misnamed.md: file name does not match adr.name_pattern"
+    ]
+
+
+def test_r4_numbers_are_unique_and_statuses_valid(tmp_path, capsys):
+    """Kills: two ADR-0001s, a typo'd status, a supersession pointing nowhere."""
+    rows = "".join(f"- [{n}]({n}.md)\n" for n in ("0001-b", "0002-c", "0003-d"))
+    files = {
+        INDEX: ONE_ROW + rows,
+        "docs/adr/0001-b.md": "# B\n- Status: accepted\n",
+        "docs/adr/0002-c.md": "# C\n- Status: Accepted\n",
+        "docs/adr/0003-d.md": "# D\n- Status: superseded by 0009\n",
+    }
+    make(tmp_path, "R4", **files)
+    assert failures(tmp_path, capsys) == [
+        "R4: docs/adr/0001-core-layout.md: number 0001 is also used by "
+        "docs/adr/0001-b.md",
+        "R4: docs/adr/0002-c.md: status 'Accepted' is not proposed, accepted, "
+        "rejected or superseded by <number>",
+        "R4: docs/adr/0003-d.md: superseded by 0009, which is not an ADR",
+    ]
+
+
+def test_r4_every_adr_has_exactly_one_index_row(tmp_path, capsys):
+    """Kills: an ADR missing from the index, or listed twice."""
+    files = {
+        INDEX: ONE_ROW + "| 0001 | [again](./0001-core-layout.md) |\n",
+        "docs/adr/0002-new.md": "# N\n- Status: proposed\n",
+    }
+    make(tmp_path, "R4", **files)
+    assert failures(tmp_path, capsys) == [
+        f"R4: {INDEX}: docs/adr/0001-core-layout.md has 2 index rows, not one",
+        f"R4: {INDEX}: docs/adr/0002-new.md has 0 index rows, not one",
+    ]
+
+
+def test_r4_a_missing_index_fails(tmp_path, capsys):
+    """Kills: deleting the index to dodge the row check."""
+    make(tmp_path, "R4")
+    (tmp_path / INDEX).unlink()
+    assert failures(tmp_path, capsys) == [f"R4: {INDEX}: index not found"]
+
+
+# --- R5 -----------------------------------------------------------------------
+
+PROBES = ", probe_index: {file: docs/probes.md, glob: 'probes/**'}"
+
+
+def test_r5_lists_every_probe_and_nothing_else(tmp_path, capsys):
+    """Kills: an unlisted probe, a stale entry, or an entry outside the glob."""
+    index = (
+        "- [a](../probes/a.py)\n- [gone](../probes/gone.py)\n- [x](../src/core/a.py)\n"
+    )
+    files = {
+        "docs/probes.md": index,
+        "probes/a.py": "",
+        "probes/deep/b c.py": "",
+    }
+    make(tmp_path, "R5", refcheck=PROBES, **files)
+    assert failures(tmp_path, capsys) == [
+        "R5: docs/probes.md: probes/deep/b c.py matches probes/** but is not listed",
+        "R5: docs/probes.md: lists probes/gone.py, which is not a probes/** file",
+        "R5: docs/probes.md: lists src/core/a.py, which is not a probes/** file",
+    ]
+
+
+def test_r5_passes_when_the_index_matches_and_fails_without_one(tmp_path, capsys):
+    """Kills: a false positive on an exact index; a deleted index passing."""
+    files = {"docs/probes.md": "[a](../probes/a.py) [a again](../probes/a.py)\n"}
+    make(tmp_path, "R5", refcheck=PROBES, **files, **{"probes/a.py": ""})
+    assert failures(tmp_path, capsys) == []
+    (tmp_path / "docs/probes.md").unlink()
+    assert failures(tmp_path, capsys) == ["R5: docs/probes.md: index not found"]
