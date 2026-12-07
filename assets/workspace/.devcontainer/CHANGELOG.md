@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `harness refcheck [--root PATH] [--base REF]` runs each rule listed in `refcheck.rules`, prints `Rn: disabled` for the others and fails (exit 1) on a listed rule this devkit does not implement yet
   - R1 `[[key]]` references resolve to an item key or alias; R2 relative links and their heading anchors resolve; R3 item sources and `test` verify refs exist; R4 ADR file names, unique numbers, status values and one index row per ADR; R5 the probe index lists exactly the files matching the probe glob
   - With `--base`, the rules and their inputs are read at that ref and the working tree's files are judged by them; a bad base or an unreadable file fails closed. The checked files are those git tracks or would track, so file names with spaces or Unicode and renames are seen as they are
-  - Fenced code, inline code and HTML comments are not references or links
+  - Fenced code, inline code and HTML comments are not references or links; a code span never crosses a blank line, and a code fence that is never closed fails R1 and R2 instead of hiding the rest of the file
   - The `tracking.views` path rule also refuses a `*.yaml` view under `tracking.dir`, a view file matching `harness_files`, and a briefs directory inside a file view
 
 ### Changed

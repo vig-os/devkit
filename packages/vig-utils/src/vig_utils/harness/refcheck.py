@@ -26,7 +26,8 @@ rule never silently passes. Implemented so far:
 
 The checked Markdown files are those matching ``refcheck.markdown.include`` and
 no ``exclude`` glob (:mod:`.globs`); :mod:`.markdown` says what counts as a
-reference or a link. A symlinked Markdown file is not read; its target is
+reference or a link. A code fence that is never closed fails R1 and R2 for its
+file, because everything after it would otherwise go unchecked. A symlinked Markdown file is not read; its target is
 checked under its own path.
 
 **Base-ref invariant.** With ``--base <ref>``, the config (which rules run and
@@ -157,21 +158,37 @@ def _link_failure(ctx: Context, target: Target) -> str | None:
     return None
 
 
+def _unclosed_fence(path: str, text: str) -> list[str]:
+    """A never-closed fence hides the rest of the file, so it is a failure."""
+    line = markdown.unclosed_fence(text)
+    if line is None:
+        return []
+    return [
+        f"{path}:{line}: code fence is never closed; the rest of the file is not checked"
+    ]
+
+
 def r1_references(ctx: Context) -> list[str]:
     """R1: every ``[[name]]`` resolves to an item key or alias."""
-    return [
-        f"{path}:{line}: [[{name}]] resolves to no key or alias"
-        for path in ctx.markdown_files()
-        for line, name in markdown.references(ctx.text(path) or "")
-        if ctx.tracking.resolve(name) is None
-    ]
+    failures = []
+    for path in ctx.markdown_files():
+        text = ctx.text(path) or ""
+        failures += _unclosed_fence(path, text)
+        failures += [
+            f"{path}:{line}: [[{name}]] resolves to no key or alias"
+            for line, name in markdown.references(text)
+            if ctx.tracking.resolve(name) is None
+        ]
+    return failures
 
 
 def r2_links(ctx: Context) -> list[str]:
     """R2: relative links and their anchors resolve."""
     failures = []
     for path in ctx.markdown_files():
-        for link, target in _resolved(path, ctx.text(path) or ""):
+        text = ctx.text(path) or ""
+        failures += _unclosed_fence(path, text)
+        for link, target in _resolved(path, text):
             failure = _link_failure(ctx, target)
             if failure:
                 failures.append(f"{path}:{link.line}: {failure}")

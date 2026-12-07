@@ -96,7 +96,7 @@ class WorkTree:
         command = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
         try:
             result = subprocess.run(
-                ["git", "-C", str(self.root), *command],
+                ["git", "--literal-pathspecs", "-C", str(self.root), *command],
                 capture_output=True,
                 check=False,
             )

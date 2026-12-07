@@ -3,7 +3,13 @@
 Only rendered prose counts. Fenced code blocks (backtick or tilde fences),
 inline code spans and HTML comments are masked before anything is extracted,
 so an example such as ```[[key]]``` or a commented-out link is not a reference.
-Masking keeps every newline, so line numbers stay those of the file.
+Masking keeps every newline, so line numbers stay those of the file. CRLF line
+endings are read as LF.
+
+As in CommonMark, a code span never crosses a blank line, so a stray backtick
+masks nothing beyond its own paragraph. A fence that is never closed runs to the
+end of the file, as CommonMark says; :func:`unclosed_fence` reports where it
+opened, so refcheck fails on it rather than silently skipping the rest.
 
 Known limits, each a deliberate simplification of CommonMark:
 
@@ -24,6 +30,7 @@ from dataclasses import dataclass
 
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_BLANK_LINE = re.compile(r"(\n[ \t]*\n)")
 _CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
 _REFERENCE = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _TARGET = r"(<[^<>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)"
@@ -49,12 +56,13 @@ def _blank(match: re.Match[str]) -> str:
     return re.sub(r"[^\n]", " ", match[0])
 
 
-def _mask_fences(text: str) -> str:
-    lines, fence = text.split("\n"), None
+def _mask_fences(text: str) -> tuple[str, int | None]:
+    """The text with fenced code masked, and the 1-based line of an unclosed fence."""
+    lines, fence, opened_on = text.replace("\r\n", "\n").split("\n"), None, None
     for n, line in enumerate(lines):
         opened = _FENCE.match(line)
         if fence is None and opened:
-            fence = opened[1]
+            fence, opened_on = opened[1], n + 1
         elif fence is not None:
             closing = re.fullmatch(rf" {{0,3}}({re.escape(fence[0])}+)[ \t]*", line)
             if closing and len(closing[1]) >= len(fence):
@@ -62,17 +70,28 @@ def _mask_fences(text: str) -> str:
         else:
             continue
         lines[n] = ""
-    return "\n".join(lines)
+    return "\n".join(lines), opened_on if fence is not None else None
+
+
+def unclosed_fence(text: str) -> int | None:
+    """The line a never-closed code fence opens on, or None."""
+    return _mask_fences(text)[1]
 
 
 def _blocks(text: str) -> str:
     """The text with fenced code and HTML comments masked."""
-    return _COMMENT.sub(_blank, _mask_fences(text))
+    return _COMMENT.sub(_blank, _mask_fences(text)[0])
 
 
 def prose(text: str) -> str:
-    """The text with fenced code, HTML comments and inline code masked."""
-    return _CODE_SPAN.sub(_blank, _blocks(text))
+    """The text with fenced code, HTML comments and inline code masked.
+
+    Code spans are matched within one paragraph: a blank line ends them.
+    """
+    parts = _BLANK_LINE.split(_blocks(text))
+    return "".join(
+        part if n % 2 else _CODE_SPAN.sub(_blank, part) for n, part in enumerate(parts)
+    )
 
 
 def _line(text: str, offset: int) -> int:
