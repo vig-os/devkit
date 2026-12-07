@@ -242,7 +242,7 @@ def test_a_symlinked_harness_directory_is_refused(tmp_path: Path):
     written, warnings = run(root)
     assert written is False
     assert len(warnings) == 1
-    assert "symlink" in warnings[0]
+    assert ".harness is a symlink;" in warnings[0]
     assert list(elsewhere.iterdir()) == []
 
 
@@ -254,7 +254,7 @@ def test_a_symlinked_events_file_is_refused(tmp_path: Path):
     written, warnings = run(root)
     assert written is False
     assert len(warnings) == 1
-    assert "symlink" in warnings[0]
+    assert ".harness/events.jsonl is a symlink;" in warnings[0]
     assert target.read_text() == ""
 
 

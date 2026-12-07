@@ -21,10 +21,18 @@ regular file, so every append, as in vigil's ADR-0002:
 3. closes the file, then releases the lock.
 
 The line is serialised before the lock is taken, so the critical section is
-the write alone. Should a write fail part way, the file is truncated back to
-its length before the write, still under the lock, so a failure never leaves a
-torn line for the next record to be glued to. Local filesystems only: on NFS
-``flock`` gives no ordering guarantee.
+the write alone. Should a write stop part way for any reason, an ``OSError`` or
+an interrupt such as ``KeyboardInterrupt``, the file is truncated back to its
+length before the write, still under the lock, and the exception propagates.
+A process killed outright (``SIGKILL``, power loss) can still leave a torn
+tail. So before writing, the emitter checks under the lock whether the file
+ends in a newline. If it does not, it writes one first, so the fragment stays
+a garbage line of its own that the Collector skips, and the new record stays
+whole. Local filesystems only: on NFS ``flock`` gives no ordering guarantee.
+
+**No symlinks.** A symlinked ``.harness/`` or ``events.jsonl`` is refused
+(``lstat`` and ``O_NOFOLLOW``), as the config sources refuse symlinks. The
+refusal is a failed write: a warning, never a raised error.
 
 **Telemetry never gates.** :func:`emit` never raises for an event it cannot
 record (an invalid event, an unwritable sink): it prints a warning and returns
@@ -51,10 +59,12 @@ the context work (#2124), which owns that set.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
 import re
+import stat
 import sys
 import time
 from dataclasses import dataclass
@@ -237,22 +247,49 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[written:]
 
 
+def _open_directory(directory: Path) -> int:
+    """Open ``.harness/`` without following a symlink; create it when missing."""
+    directory.mkdir(exist_ok=True)
+    if stat.S_ISLNK(os.lstat(directory).st_mode):
+        raise OSError(f"{SINK_DIR} is a symlink; harness writes a real directory only")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    return os.open(directory, flags)
+
+
+def _open_sink(directory: Path) -> int:
+    """Open ``events.jsonl`` for appending without following a symlink."""
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        return os.open(directory / SINK_FILE, flags, 0o644)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise OSError(
+                f"{SINK_DIR}/{SINK_FILE} is a symlink; harness writes a regular file only"
+            ) from error
+        raise
+
+
+def _write_record(fd: int, line: bytes) -> None:
+    """Write one line after any torn tail; on any exception, roll the file back."""
+    start = os.fstat(fd).st_size
+    if start and os.pread(fd, 1, start - 1) != b"\n":
+        line = b"\n" + line
+    try:
+        _write_all(fd, line)
+    except BaseException:
+        os.ftruncate(fd, start)
+        raise
+
+
 def append(root: Path | str, line: bytes) -> None:
     """Append one line to the sink under the directory lock; raise OSError on failure."""
     directory = Path(root) / SINK_DIR
-    directory.mkdir(exist_ok=True)
-    dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    dir_fd = _open_directory(directory)
     try:
         fcntl.flock(dir_fd, fcntl.LOCK_EX)
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
-        fd = os.open(directory / SINK_FILE, flags, 0o644)
+        fd = _open_sink(directory)
         try:
-            start = os.fstat(fd).st_size
-            try:
-                _write_all(fd, line)
-            except OSError:
-                os.ftruncate(fd, start)
-                raise
+            _write_record(fd, line)
         finally:
             os.close(fd)
         fcntl.flock(dir_fd, fcntl.LOCK_UN)
