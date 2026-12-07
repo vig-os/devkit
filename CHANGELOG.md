@@ -70,8 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `refcheck.settings.file` must be a `.toml` file
   - Every `harness refcheck` run appends one `harness.refcheck` event (outcome, failures per rule, enabled rules, files checked, duration) to `.harness/events.jsonl`, stamped from the same source as the config; `outcome` is `error` when the config or a rule's inputs cannot be read. A failed record is a warning and never changes the verdict
 - **harness: the `harness prcheck` PR body parser** ([#2121](https://github.com/vig-os/devkit/issues/2121))
-  - `vig_utils.harness.prbody` cleans a PR body of HTML comments, fenced code and quoted lines (keeping line numbers; an unclosed comment or fence hides the rest), then parses `Implements:` lines (optionally indented and bulleted, only `[[key]]` references separated by commas or whitespace; any other text or no key is an error; lines merge and a key counts once) and `Cross-scope: [[key]] <reason>` / `Cross-scope: <adr.ref_prefix>NNNN <reason>` escapes
-  - Implements-like text anywhere in the raw body (`implements\W{0,4}:`, any case, hidden forms included) is reported separately, so it can revoke the planning-PR exemption
+  - `vig_utils.harness.prbody` parses a PR body as CommonMark (the parser refcheck uses) and reads declarations only from plain prose lines: paragraphs at top level or in `-`/`*` bullet items, outside blockquotes, holding only text. Nothing in a comment or other raw HTML, a code span, a fenced or indented code block, a heading, an ordered or `+` list, or a blockquote (lazy continuation lines included) is ever a declaration
+  - `Implements:` lines hold only `[[key]]` references separated by commas or whitespace (any other text or no key is an error; lines merge and a key counts once); `Cross-scope: [[key]] <reason>` and `Cross-scope: <adr.ref_prefix>NNNN <reason>` are escapes
+  - Implements-like text anywhere in the raw body (`implements\W{0,4}:`, any case, after NFKC, removal of Unicode format characters and mapping of Cyrillic and Greek look-alike letters) is reported separately, so hidden and look-alike forms revoke the planning-PR exemption
+  - `vig_utils.harness.markdown.prose_lines` exposes those prose lines with their source line numbers
 
 ### Changed
 
