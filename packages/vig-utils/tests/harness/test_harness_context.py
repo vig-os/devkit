@@ -185,7 +185,8 @@ def test_the_root_budget_holds_at_its_limit_and_fails_past_it(tmp_path, capsys):
     assert failures(tmp_path, capsys) == []
     layout(tmp_path / "over", "root_max_lines: 4", **{"AGENTS.md": "x\n" * 5})
     assert failures(tmp_path / "over", capsys) == [
-        "R7: .: AGENTS.md and CLAUDE.md hold 5 lines, above context.root_max_lines 4"
+        "R7: .: AGENTS.md, CLAUDE.md and their imports hold 5 lines, above "
+        "context.root_max_lines 4"
     ]
 
 
@@ -197,8 +198,25 @@ def test_claude_md_content_counts_towards_the_budget_beside_it(tmp_path, capsys)
     files["src/core/CLAUDE.md"] += "z\n"
     layout(tmp_path / "over", "nested_max_lines: 3", **files)
     assert failures(tmp_path / "over", capsys) == [
-        "R7: src/core: AGENTS.md and CLAUDE.md hold 4 lines, above "
+        "R7: src/core: AGENTS.md, CLAUDE.md and their imports hold 4 lines, above "
         "context.nested_max_lines 3"
+    ]
+
+
+def test_the_budget_counts_the_lines_of_imported_files(tmp_path, capsys):
+    """Kills: rules moved into an imported file escaping the budget, since an
+    imported file is loaded too; a file imported twice counts once."""
+    files = {
+        "AGENTS.md": "@docs/rules.md\n@docs/rules.md\n",
+        "docs/rules.md": "x\n" * 2,
+    }
+    layout(tmp_path, "root_max_lines: 4", **files)
+    assert failures(tmp_path, capsys) == []
+    files["docs/rules.md"] += "x\n"
+    layout(tmp_path / "over", "root_max_lines: 4", **files)
+    assert failures(tmp_path / "over", capsys) == [
+        "R7: .: AGENTS.md, CLAUDE.md and their imports hold 5 lines, above "
+        "context.root_max_lines 4"
     ]
 
 
@@ -282,6 +300,18 @@ def test_a_volatile_file_imported_through_another_file_fails(tmp_path, capsys):
     ]
 
 
+def test_importing_through_a_symlink_fails(tmp_path, capsys):
+    """Kills: NOW laundered through a symlinked file or a symlinked directory,
+    whose written name matches no volatile glob."""
+    layout(tmp_path, **{"AGENTS.md": "@notes.md\n@d/NOW.md\n", "docs/NOW.md": "now\n"})
+    (tmp_path / "notes.md").symlink_to("docs/NOW.md")
+    (tmp_path / "d").symlink_to("docs")
+    assert failures(tmp_path, capsys) == [
+        "R7: AGENTS.md:1: imports notes.md, which is a symlink; import the file itself",
+        "R7: AGENTS.md:2: imports d/NOW.md, which is a symlink; import the file itself",
+    ]
+
+
 def test_embedding_a_volatile_file_fails(tmp_path, capsys):
     """Kills: NOW embedded with image syntax, written relative or root-absolute."""
     files = {
@@ -341,6 +371,39 @@ def test_path_bytes_sum_the_ancestor_context_files_only(tmp_path, capsys):
     assert "R7: src/core: 54 auto-loaded bytes from the root, above " in " ".join(
         failures(tmp_path / "over", capsys)
     )
+
+
+def test_path_bytes_count_imported_files_once(tmp_path, capsys):
+    """Kills: bytes moved into an imported file escaping path_max_bytes, or a
+    file imported from two directories on one path counted twice.
+
+    Along src/core: root (15 + 11) + src/core (19 + 11) + docs/big.md (100) =
+    156 bytes; the root and src/core both import docs/big.md.
+    """
+    files = {
+        "AGENTS.md": "@docs/big.md\nr\n",
+        "src/core/AGENTS.md": "@../../docs/big.md\n",
+        "docs/big.md": "x" * 100,
+    }
+    layout(tmp_path, "path_max_bytes: 156", **files)
+    assert failures(tmp_path, capsys) == []
+    layout(tmp_path / "over", "path_max_bytes: 155", **files)
+    assert failures(tmp_path / "over", capsys) == [
+        "R7: src/core: 156 auto-loaded bytes from the root, above "
+        "context.path_max_bytes 155"
+    ]
+
+
+def test_managed_files_are_not_exempt(tmp_path, capsys):
+    """Kills: R7 reusing refcheck's .vig-os.managed exemption, so a context file
+    listed there would escape every guard."""
+    managed = "src/core/AGENTS.md\nsrc/core/CLAUDE.md\n"
+    files = {".vig-os.managed": managed, "src/core/CLAUDE.md": "# rules\n"}
+    layout(tmp_path, **files)
+    assert failures(tmp_path, capsys) == [
+        "R7: src/core/CLAUDE.md:1: the first non-blank line must be @AGENTS.md; "
+        "move the content into AGENTS.md and leave the shim, or add the import line"
+    ]
 
 
 # --- harness context template ----------------------------------------------------
