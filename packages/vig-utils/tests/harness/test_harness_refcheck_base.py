@@ -486,3 +486,18 @@ def test_r10_a_plain_text_amendment_heading_fails_instead_of_crashing(tmp_path, 
     assert failures(tmp_path, capsys, "--base", "HEAD") == [
         f"R10: {ADR1}:14: appended text must start with a 'Amendment' heading"
     ]
+
+
+def test_r10_an_indented_atx_amendment_heading_is_accepted(tmp_path, capsys):
+    """Kills: an amendment under an indented depth-6 heading (a heading CommonMark
+    reads at depth 6, which the configured text does not start with '#' for)
+    rejected as not under the amendment heading."""
+    make(tmp_path, "R10")
+    harness = tmp_path / "docs/process/harness.yaml"
+    heading = " ###### Amendment"
+    harness.write_text(
+        harness.read_text() + f"adr: {{amendment_heading: '{heading}'}}\n"
+    )
+    commit(tmp_path)
+    edit(tmp_path, ADR1, HEAD + BODY + f"\n{heading}\n\nx\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []

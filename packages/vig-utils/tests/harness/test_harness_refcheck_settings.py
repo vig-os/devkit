@@ -218,3 +218,20 @@ def test_r8_a_single_quoted_key_says_quoted_keys_are_unsupported(tmp_path, capsy
     assert failures(tmp_path, capsys) == [
         "R8: docs/a.md:1: setting:batch.'size': quoted keys are unsupported"
     ]
+
+
+def test_r8_a_frozen_header_with_a_dangling_default_fails(tmp_path, capsys):
+    """Kills: a frozen ADR's header text rebuilt so that a reference ending its
+    line in '(default' no longer reads as a malformed shown default, on a middle
+    header line or the last one."""
+    dangling = "- Tuning: `setting:batch.size` (default\n"
+    head = "# Core layout\n- Status: accepted\n- Scope: `src/core/**`\n"
+    for header, line in (
+        (head + dangling + "- Areas: core\n", 4),
+        (head + "- Areas: core\n" + dangling, 5),
+    ):
+        with_settings(tmp_path, "", **{ADR1: header + "\nBody.\n"})
+        assert failures(tmp_path, capsys) == [
+            f"R8: {ADR1}:{line}: setting:batch.size: write a shown default as "
+            "(default `VALUE`)"
+        ]
