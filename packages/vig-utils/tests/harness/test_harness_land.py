@@ -46,6 +46,7 @@ class FakeGh:
         self.merge_fails = False
         self.merges: list[list[str]] = []
         self.merge_sha = ""
+        self.after_merge: dict | None = None  # what gh reports after the merge
         self.views = 0
 
     def read(self, argv: list[str], cwd: Path) -> str:
@@ -71,7 +72,8 @@ class FakeGh:
         if self.moved_to and self.views > 1:
             view["headRefOid"] = self.moved_to
         if self.merge_sha:
-            view |= {"state": "MERGED", "mergeCommit": {"oid": self.merge_sha}}
+            merged = {"state": "MERGED", "mergeCommit": {"oid": self.merge_sha}}
+            view |= merged if self.after_merge is None else self.after_merge
         fields = argv[argv.index("--json") + 1].split(",")
         return json.dumps({field: view.get(field) for field in fields})
 
@@ -360,6 +362,28 @@ def test_a_context_present_as_both_must_pass_as_both(tmp_path: Path) -> None:
     assert gh.merges == []
 
 
+def test_a_passing_status_does_not_cover_a_failed_newest_run(tmp_path: Path) -> None:
+    root = make(tmp_path)
+    gh = FakeGh(root)
+    gh.statuses = [{"context": "CI Summary", "state": "success"}]
+    gh.check_runs = [run_("CI Summary", id_=1), run_("CI Summary", "failure", id_=2)]
+    assert run(root, gh) == 1
+    assert gh.merges == []
+    assert records(root)["harness.land"]["outcome"] == "gate_red"
+
+
+def test_a_passing_status_does_not_cover_a_running_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make(tmp_path)
+    gh = FakeGh(root)
+    gh.statuses = [{"context": "CI Summary", "state": "success"}]
+    gh.check_runs = [run_("CI Summary", None, "in_progress")]
+    assert run(root, gh) == 1
+    assert gh.merges == []
+    assert "gate still running" in capsys.readouterr().err
+
+
 def test_a_listed_local_context_runs_ci_local_first(
     tmp_path: Path, ci_local: dict
 ) -> None:
@@ -415,6 +439,29 @@ def test_a_failed_merge_is_an_error(
     assert "merge_sha" not in event
     assert "not mergeable" in capsys.readouterr().err
     assert "harness.deliver" not in records(root)
+
+
+@pytest.mark.parametrize(
+    "after_merge",
+    [
+        {"state": "OPEN", "mergeCommit": None},  # queued, as by a merge queue
+        {"state": "OPEN", "mergeCommit": {"oid": "b" * 40}},
+        {"state": "MERGED", "mergeCommit": {"oid": "not-a-sha"}},
+    ],
+)
+def test_an_unconfirmed_merge_is_an_error_and_delivers_nothing(
+    tmp_path: Path, after_merge: dict, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make(tmp_path)
+    gh = FakeGh(root)
+    gh.after_merge = after_merge
+    assert run(root, gh) == 1
+    assert len(gh.merges) == 1
+    event = records(root)["harness.land"]
+    assert event["outcome"] == "error"
+    assert "merge_sha" not in event
+    assert "harness.deliver" not in records(root)
+    assert f"gh pr view {PR}" in capsys.readouterr().err
 
 
 def test_a_red_delivery_keeps_the_merge_and_exits_1(tmp_path: Path) -> None:
