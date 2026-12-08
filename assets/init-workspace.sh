@@ -2415,34 +2415,37 @@ copy_excluded() {
 
 # ── managed-path list (#2164) ─────────────────────────────────────────────────
 # MANAGED_LIST records, after every scaffold or upgrade, the paths this run
-# manages: the template files (plus the smoke-test overlay in --smoke-test runs)
-# that landed as regular files, minus the preserved class (PRESERVE_FILES, which
-# the consumer owns after the first write) and the copy-excluded paths above,
-# plus the docs module's justfile.devkit-docs when devkit wrote it. One
-# workspace-relative path per line, byte-sorted, after a banner comment; every
-# run rewrites it, so a path an upgrade stops managing drops out. `harness
-# refcheck` skips exactly these paths (ADR-harness §5). The list names itself
-# and .vig-os nowhere: both are scaffold state.
+# manages: the template files that landed as regular files, minus the preserved
+# class (PRESERVE_FILES, which the consumer owns after the first write) and the
+# copy-excluded paths above, plus the docs module's justfile.devkit-docs when
+# devkit wrote it. One workspace-relative path per line, byte-sorted, after a
+# banner comment; every run rewrites it, so a path an upgrade stops managing
+# drops out. `harness refcheck` skips exactly these paths (ADR-harness §5). The
+# list names itself and .vig-os nowhere: both are scaffold state.
+#
+# The list is a function of the template, mode, feature groups, workflow model
+# and preserve/exclude rules only, so a fresh scaffold and an upgrade agree and
+# Scaffold Drift (which re-runs `--force` without `--smoke-test`) reproduces it
+# byte for byte. Two consequences (#2197): the walk reads the template, never
+# the working tree, so a consumer's own file under a managed directory (say
+# .github/workflows/) is never listed; and the --smoke-test overlay is never
+# listed either. The overlay is the smoke fixture's own content, layered on by
+# a flag the drift re-run does not pass, so listing it made every smoke deploy
+# fail Scaffold Drift.
 MANAGED_LIST=".vig-os.managed"
 
 emit_managed_paths() {
-    local rel dest src
-    local -a sources=("$TEMPLATE_DIR")
-    if [[ "$SMOKE_TEST" == "true" && -n "${SMOKE_TEST_DIR:-}" && -d "$SMOKE_TEST_DIR" ]]; then
-        sources+=("$SMOKE_TEST_DIR")
-    fi
-    for src in "${sources[@]}"; do
-        while IFS= read -r -d '' dest; do
-            rel="${dest#"$WORKSPACE_DIR"/}"
-            [[ "$rel" == ".vig-os" || "$rel" == "$MANAGED_LIST" ]] && continue
-            is_preserved_file "$rel" && continue
-            copy_excluded "$rel" && continue
-            # Invariant, not a filter in use today: every path a post-copy
-            # prune removes is already copy-excluded or preserved. It keeps a
-            # future prune without a copy exclude from listing a missing file.
-            [[ -f "$dest" && ! -L "$dest" ]] && printf '%s\n' "$rel"
-        done < <(emit_template_candidates "$src" -type f)
-    done
+    local rel dest
+    while IFS= read -r -d '' dest; do
+        rel="${dest#"$WORKSPACE_DIR"/}"
+        [[ "$rel" == ".vig-os" || "$rel" == "$MANAGED_LIST" ]] && continue
+        is_preserved_file "$rel" && continue
+        copy_excluded "$rel" && continue
+        # Invariant, not a filter in use today: every path a post-copy
+        # prune removes is already copy-excluded or preserved. It keeps a
+        # future prune without a copy exclude from listing a missing file.
+        [[ -f "$dest" && ! -L "$dest" ]] && printf '%s\n' "$rel"
+    done < <(emit_template_candidates "$TEMPLATE_DIR" -type f)
     if [[ -f "$WORKSPACE_DIR/justfile.devkit-docs" ]] && ! docs_recipes_consumer_owned; then
         printf '%s\n' "justfile.devkit-docs"
     fi

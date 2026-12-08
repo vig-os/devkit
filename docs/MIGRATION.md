@@ -879,9 +879,14 @@ less the preserved class (the seeds and other files the repo owns after the
 first write, such as `README.md`, `justfile.project` or
 `docs/process/harness.yaml`) and the paths this run's mode, features or
 workflow model exclude, plus `justfile.devkit-docs` when the `docs` module
-wrote it. An upgrade that stops managing a file drops it from the list.
-Commit it like every managed file; Scaffold Drift regenerates it and fails
-on a hand edit. `harness refcheck` skips exactly these paths, because their
+wrote it. The list is read from the template, never from the working tree,
+so the repo's own files under a managed directory (its own workflows in
+`.github/workflows/`, say) are never listed, and a fresh scaffold and an
+upgrade write the same list
+([#2197](https://github.com/vig-os/devkit/issues/2197)). The `--smoke-test`
+overlay is not listed either. An upgrade that stops managing a file drops it
+from the list. Commit it like every managed file; Scaffold Drift regenerates
+it and fails on a hand edit. `harness refcheck` skips exactly these paths, because their
 links point at devkit paths the repo does not have and devkit's own CI
 checks them as source. Without the list, as in devkit itself or a repo not
 yet re-scaffolded, refcheck checks every file and says so once. With
