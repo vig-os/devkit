@@ -13,7 +13,8 @@ Implemented invariants, run only once every config file is valid:
   no file view is a ``*.yaml`` under ``tracking.dir`` (it would load as items),
   none is a harness config file or under ``docs/process/``, and no view file
   (each ``<briefs>/<milestone>.md`` included) matches ``harness_files``.
-  ``harness render`` checks the same rule before it writes anything;
+  ``harness render`` checks the same rule before it writes anything, and
+  ``harness prcheck`` before it judges a PR (:func:`require_distinct_views`);
 - every filed edge item passes triage (:func:`.tracking.triage_failures`).
 
 ``harness check`` also loads the tracking items, so an invalid item fails it as
@@ -118,6 +119,17 @@ def view_path_failures(config: Config) -> list[str]:
             failures.append(f"{where} is under {PROCESS_DIR}/")
     failures += _harness_file_views(config)
     return [f"{HARNESS_PATH}: {failure}" for failure in failures]
+
+
+def require_distinct_views(config: Config) -> None:
+    """Raise :class:`ConfigError` naming every :func:`view_path_failures` collision.
+
+    ``harness render`` and ``harness prcheck`` call it after loading the config,
+    so neither writes nor judges views from a config ``harness check`` rejects.
+    """
+    collisions = view_path_failures(config)
+    if collisions:
+        raise ConfigError(collisions)
 
 
 def _harness_file_views(config: Config) -> list[str]:

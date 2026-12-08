@@ -66,6 +66,20 @@ def test_a_bad_base_or_an_unreadable_diff_fails_closed(tmp_path, capsys):
     assert last_event(tmp_path)["outcome"] == {"stringValue": "error"}
 
 
+def test_colliding_view_paths_fail_closed(tmp_path, capsys):
+    """Kills: prcheck loading a config that harness check rejects, so a matrix
+    view on the roadmap's path exempts the roadmap's hand-written lines from
+    size_cap (#2179)."""
+    views = "tracking: {views: {matrix: docs/ROADMAP.md}}\n"
+    make(tmp_path, "size_cap", views)
+    change(tmp_path, **{"docs/ROADMAP.md": "# Roadmap\n" + "hand\n" * 30})
+    assert failures(tmp_path, capsys, "Implements: [[alpha]]") == [
+        "docs/process/harness.yaml: tracking.views.roadmap and tracking.views.matrix "
+        "are the same path 'docs/ROADMAP.md'"
+    ]
+    assert last_event(tmp_path)["outcome"] == {"stringValue": "error"}
+
+
 def test_the_fixture_repo_keeps_its_objects_loose(tmp_path, monkeypatch):
     """Kills: auto-maintenance packing the fixture repo (#2181), which leaves the
     unreadable-object cases no loose object file to delete."""

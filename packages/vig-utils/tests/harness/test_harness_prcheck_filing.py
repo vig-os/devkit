@@ -516,16 +516,14 @@ def test_roadmap_lines_add_to_the_other_files(tmp_path, capsys):
 
 def test_a_rename_between_two_generated_views_counts_nothing(tmp_path, capsys):
     """Kills: the view exemption needing a proper subset, so a rename between
-    the only two generated views (a config prcheck loads: one milestone,
-    matrix and now on one path) is counted."""
-    views = "tracking: {views: {matrix: docs/V.md, now: docs/V.md}}\n"
+    the only two generated views (no milestones, so no briefs: matrix and now)
+    is counted."""
+    views = "tracking: {views: {matrix: docs/M.md, now: docs/N.md}}\n"
     text = "".join(f"{n}\n" for n in range(30))
-    milestones = {"docs/tracking/milestones.yaml": "- {id: m1, title: First}\n"}
-    make(tmp_path, "size_cap", views, **milestones, **{"docs/V.md": text})
-    brief = tmp_path / "docs/tracking/briefs/m1.md"
-    brief.parent.mkdir(parents=True)
-    (tmp_path / "docs/V.md").rename(brief)
-    brief.write_text(text.replace("29\n", "x\n"))
+    empty = {"docs/tracking/milestones.yaml": "[]\n", ITEMS: "[]\n"}
+    make(tmp_path, "size_cap", views, **empty, **{"docs/M.md": text})
+    (tmp_path / "docs/M.md").rename(tmp_path / "docs/N.md")
+    (tmp_path / "docs/N.md").write_text(text.replace("29\n", "x\n"))
     change(tmp_path)
     failures(tmp_path, capsys, "Implements: [[alpha]]")
     assert counted(tmp_path) == 0

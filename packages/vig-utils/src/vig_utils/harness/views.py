@@ -37,7 +37,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from vig_utils.harness.check import fail, load_all, view_path_failures
+from vig_utils.harness.check import fail, load_all, require_distinct_views
 from vig_utils.harness.errors import ConfigError
 
 if TYPE_CHECKING:
@@ -262,9 +262,7 @@ def run_render(root: Path, check: bool) -> int:
     """Write (or with ``check``, compare) every view; exit 0, or 1 on any failure."""
     try:
         source, config, tracking = load_all(root, None, PROG)
-        collisions = view_path_failures(config)
-        if collisions:
-            raise ConfigError(collisions)
+        require_distinct_views(config)
         pages = plan(config, tracking, source)
         stale = [path for path, text in pages.items() if source.read(path) != text]
     except ConfigError as error:

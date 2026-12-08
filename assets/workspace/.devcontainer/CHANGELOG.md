@@ -149,6 +149,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **harness tests no longer fail when git repacks a fixture repo** ([#2181](https://github.com/vig-os/devkit/issues/2181))
   - From git 2.54 the default "geometric" auto-maintenance repacks once 2 loose objects land in `.git/objects/17/`, which a tiny repo can hit by chance; the tests that delete an object to make it unreadable then found no loose file and failed
   - The prcheck and refcheck fixture repos now turn off `maintenance.auto` and `gc.auto`, and the deletion helper fails with a clear message if the object is not loose
+- **harness: prcheck rejects colliding `tracking.views` paths** ([#2179](https://github.com/vig-os/devkit/issues/2179))
+  - `harness prcheck` now applies the view-path rule of `harness check` and `harness render` to the base config and fails closed (exit 1, an `error` event) when the paths collide
+  - Before, a matrix view on the roadmap's path made the roadmap count as wholly generated, so its hand-written lines escaped `size_cap`
 
 ### Security
 
