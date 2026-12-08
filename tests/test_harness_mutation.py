@@ -279,6 +279,20 @@ def test_every_shard_runs_and_the_floor_sees_them_all():
     assert '--base-ref "origin/${BASE_REF}"' in check
 
 
+def test_every_guard_module_is_mutated_with_its_tests():
+    """Kills: a guard module of ADR-harness §8 escaping mutation testing.
+
+    The guards are prbody and prcheck, refcheck, tracking (validate) and the R7
+    context guards; each is mutated and its test files kill the mutants.
+    """
+    package = tomllib.loads((ROOT / "packages/vig-utils/pyproject.toml").read_text())
+    config = package["tool"]["mutmut"]
+    for module in ("prbody", "prcheck", "refcheck", "tracking", "context"):
+        assert f"src/vig_utils/harness/{module}.py" in config["only_mutate"]
+        tests = config["pytest_add_cli_args_test_selection"]
+        assert any(t.startswith(f"tests/harness/test_harness_{module}") for t in tests)
+
+
 def test_every_mutant_run_is_bounded_per_test():
     """Kills: a mutant that makes a test loop forever stalling its shard.
 
