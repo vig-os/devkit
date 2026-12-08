@@ -140,6 +140,36 @@ def test_without_the_list_every_file_is_checked_and_it_says_so_once(tmp_path, ca
     ]
 
 
+def test_with_a_base_the_list_comes_from_the_base(tmp_path, capsys):
+    """Kills: a PR listing its own broken file as managed to skip the check."""
+    make(
+        tmp_path,
+        "R1",
+        **{MANAGED_LIST: "docs/managed.md\n", "docs/managed.md": "[[alpha]]\n"},
+    )
+    commit(tmp_path)
+    (tmp_path / "docs/managed.md").write_text(BROKEN)
+    (tmp_path / "docs/mine.md").write_text(BROKEN)
+    (tmp_path / MANAGED_LIST).write_text("docs/managed.md\ndocs/mine.md\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        "R1: docs/mine.md:1: [[beta]] resolves to no key or alias",
+    ]
+
+
+def test_a_list_the_base_lacks_skips_nothing(tmp_path, capsys):
+    """Kills: a PR creating the list in a repo without one, as in devkit."""
+    make(tmp_path, "R1", **{"docs/mine.md": "[[alpha]]\n"})
+    commit(tmp_path)
+    (tmp_path / "docs/mine.md").write_text(BROKEN)
+    (tmp_path / MANAGED_LIST).write_text("docs/mine.md\n")
+    code, out, _ = run(tmp_path, capsys, "--base", "HEAD")
+    assert code == 1
+    assert out.splitlines().count(NO_LIST) == 1
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        "R1: docs/mine.md:1: [[beta]] resolves to no key or alias",
+    ]
+
+
 def test_a_symlinked_managed_list_fails_closed(tmp_path, capsys):
     """Kills: a list read through a symlink from outside the checkout."""
     make(tmp_path, "R1", **{"docs/own.md": "[[alpha]]\n", "elsewhere": "docs/own.md\n"})
