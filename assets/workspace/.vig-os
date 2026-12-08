@@ -180,7 +180,9 @@ DEVKIT_FEATURES_DISABLED=
 # again on the next `--force`. Each group name has exactly one meaningful key,
 # so a default-on group named here, a default-off group named in
 # DEVKIT_FEATURES_DISABLED, or an unknown name aborts the scaffold loudly.
-# `harness` is registered but scaffolds no files yet (#2122).
+# `harness` scaffolds justfile.harness, the harness-context.yml workflow and
+# write-once seeds: AGENTS.md, CLAUDE.md, docs/NOW.md and the docs/process/
+# and docs/tracking/ config (#2122, #2124).
 DEVKIT_FEATURES_ENABLED=
 
 # License the scaffold ships: apache-2.0 (default) | proprietary | none. Empty

@@ -1,8 +1,9 @@
 """``harness context diff <before> <after>``: measure a push (ADR-harness §7).
 
 The **measured set** of each side is the auto-loaded ``AGENTS.md``/``CLAUDE.md``
-files plus ``context.prefix_files`` (:func:`.context.measured`), derived from
-that side's own config and files. A file of the union whose content differs
+files, every file their ``@`` imports reach (transitively, with R7's symlink and
+out-of-repository rules), plus ``context.prefix_files``
+(:func:`.context.measured`), derived from that side's own config and files. A file of the union whose content differs
 between the two commits changed; equal sizes do not hide an edit. When any did,
 one ``context.prefix_changed`` event is recorded, stamped from ``<after>``:
 
@@ -57,7 +58,7 @@ def _config(ref: GitRef) -> Config | None:
 
 
 def _measured(ref: GitRef, config: Config | None) -> list[str]:
-    return [] if config is None else context.measured(config, set(ref.walk()))
+    return [] if config is None else context.measured(config, ref.tree(), ref.read)
 
 
 def _bytes(text: str | None) -> int:

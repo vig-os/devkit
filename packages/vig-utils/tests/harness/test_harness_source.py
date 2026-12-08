@@ -71,6 +71,25 @@ def test_symlinks_are_refused_alike_on_disk_and_at_a_ref(tmp_path: Path):
             source.list_files("docs/linked")
 
 
+def test_a_ref_lists_its_tree_like_the_checkout(tmp_path: Path):
+    """Kills: a commit's file set or symlinks differing from the checkout's, so a
+    measured set derived at a ref follows a link the working tree refuses."""
+    (tmp_path / "docs/deep").mkdir(parents=True)
+    (tmp_path / "docs/deep/a.md").write_text("a\n")
+    (tmp_path / "docs/real.md").write_text("r\n")
+    (tmp_path / "docs/link.md").symlink_to("real.md")
+    (tmp_path / "linked").symlink_to("docs")
+    ref = committed(tmp_path)
+    assert ref.tree() == WorkTree(tmp_path).tree()
+    assert ref.tree().links == {"docs/link.md", "linked"}
+    assert ref.tree().paths == {
+        "docs/deep/a.md",
+        "docs/link.md",
+        "docs/real.md",
+        "linked",
+    }
+
+
 def test_numstat_parses_plain_changes_renames_and_binary_records():
     """Kills: a rename's two paths misread, counts swapped, or ``-`` read as 0."""
     output = b"3\t1\ta b.py\x00" + b"0\t0\t\x00old.py\x00n\xc3\xbc.py\x00"

@@ -63,7 +63,7 @@ from vig_utils.harness.globs import match_any
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator
 
-    from vig_utils.harness.config import Config
+    from vig_utils.harness.config import Adr, Config
     from vig_utils.harness.source import Tree
 
 ROOT = ""
@@ -117,15 +117,23 @@ def auto_loaded(config: Config, paths: Collection[str]) -> list[str]:
     return [p for d in context_dirs(config) for p in pair(d) if p in paths]
 
 
-def measured(config: Config, paths: Collection[str]) -> list[str]:
-    """The measured set among ``paths``: the auto-loaded files plus every
-    ``context.prefix_files`` path, present or not (a deleted one changed too)."""
-    found = auto_loaded(config, paths)
+def measured(
+    config: Config, tree: Tree, read: Callable[[str], str | None]
+) -> list[str]:
+    """The measured set of ``tree``: the auto-loaded files, every file their
+    ``@`` imports reach (:meth:`Layout.follow`, so a symlink, a path through a
+    symlinked directory or one outside the repository is not followed), and
+    every ``context.prefix_files`` path, present or not (a deleted one changed
+    too). A symlinked auto-loaded file stays in the set, so reading it fails
+    closed."""
+    found = auto_loaded(config, tree.paths)
+    layout = Layout(config, tree, read)
+    found += [path for path in layout.follow(layout.files)[0] if path not in found]
     extra = config.harness["context"]["prefix_files"]
     return [*found, *(path for path in extra if path not in found)]
 
 
-def governing(config: Config, folder: str) -> list:
+def governing(config: Config, folder: str) -> list[Adr]:
     """The live ADRs with a ``Scope`` glob rooting at ``folder``, by number."""
     return sorted(
         (

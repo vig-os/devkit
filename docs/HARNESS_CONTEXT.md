@@ -44,7 +44,8 @@ import it (`@docs/NOW.md`) or embed it (`![..](docs/NOW.md)`).
   every agent working below that folder. Batch them: collect folder-rule
   changes and land them together, not one per PR.
 - **Measurement.** The managed `harness-context.yml` workflow records one
-  `context.prefix_changed` event for every change to the measured set that
+  `context.prefix_changed` event for every change to the measured set (the
+  auto-loaded files, the files they import, and `context.prefix_files`) that
   reaches the trunk, with the PR and whether it carried the marker. Join it
   with Claude Code's own cache metrics to see what each change cost.
 

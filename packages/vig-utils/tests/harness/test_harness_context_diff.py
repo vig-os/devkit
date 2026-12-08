@@ -116,6 +116,44 @@ def test_prefix_files_are_measured(tmp_path, capsys):
     assert attributes["root_changed"] == {"boolValue": False}
 
 
+def test_imported_files_are_measured_transitively(tmp_path, capsys):
+    """Kills: an edit to a file an auto-loaded file imports (directly, or through
+    another import, from a nested pair too) changing the cached prefix
+    unrecorded (#2185)."""
+    imports = {
+        "AGENTS.md": "# Agents\n@docs/rules.md\n",
+        "docs/rules.md": "rules\n@more.md\n",
+        "docs/more.md": "more\n",
+        "src/core/AGENTS.md": "# Core\n@../../docs/core.md\n",
+        "docs/core.md": "core\n",
+    }
+    repo(tmp_path, **imports)
+    commit(tmp_path, **{"docs/rules.md": "rulez\n@more.md\n"})
+    _, _, attributes = diff(tmp_path, capsys)
+    assert files(attributes) == {"docs/rules.md": (15, 15)}
+    assert attributes["root_changed"] == {"boolValue": False}
+    commit(tmp_path, **{"docs/more.md": "more!\n", "docs/core.md": "core!\n"})
+    _, _, attributes = diff(tmp_path, capsys)
+    assert files(attributes) == {"docs/core.md": (5, 6), "docs/more.md": (5, 6)}
+
+
+def test_imports_follow_the_r7_rules(tmp_path, capsys):
+    """Kills: the measurement following an import R7 never follows: a symlink, a
+    path through a symlinked directory, or one outside the repository."""
+    imports = {
+        "AGENTS.md": "# Agents\n@docs/link.md\n@via/x.md\n@../out.md\n@~/home.md\n",
+        "docs/real.md": "real\n",
+        "notes/x.md": "x\n",
+    }
+    repo(tmp_path, **imports)
+    (tmp_path / "docs/link.md").symlink_to("real.md")
+    (tmp_path / "via").symlink_to("notes")
+    commit(tmp_path)
+    commit(tmp_path, **{"docs/real.md": "real!\n", "notes/x.md": "x!\n"})
+    code, out, attributes = diff(tmp_path, capsys)
+    assert (code, attributes) == (0, None), out
+
+
 def test_the_measured_set_is_the_union_of_both_sides(tmp_path, capsys):
     """Kills: a change that unlists its prefix file, or a new context directory
     whose files appear in the same push, escaping the measurement."""

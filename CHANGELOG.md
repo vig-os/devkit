@@ -162,6 +162,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **harness: `adr.amendment_heading` must be one unindented ATX heading** ([#2177](https://github.com/vig-os/devkit/issues/2177))
   - The config contract rejects an amendment heading that is not 1 to 6 `#`, one space and text on one line (plain text, an indented heading, `#Amendment` or any line break, including the ones `str.splitlines()` splits on), so the error names `harness.yaml` instead of every amendment failing R10
   - This tightens contract 1 without a new contract major: contract 1 is first consumable in 2.0.0 (1.20.0 shipped its schema files but no loader), so no released consumer config can newly fail (ADR-harness §2)
+- **harness: `harness context diff` measures imported context files** ([#2185](https://github.com/vig-os/devkit/issues/2185))
+  - The measured set now includes every file the auto-loaded `AGENTS.md`/`CLAUDE.md` files reach by `@` imports, transitively, with R7's symlink and out-of-repository rules, so an edit to an imported file records `context.prefix_changed` like an edit to the importing file
+  - Files are compared by content, not byte size, which ADR-harness §7 now states as the ruling
+  - The managed `harness-context.yml` runs `gh` with the job's own `github.token`, now pinned by a test
+  - The `.vig-os` comment on `DEVKIT_FEATURES_ENABLED` lists what `harness` scaffolds instead of saying it scaffolds nothing
 
 ### Security
 
