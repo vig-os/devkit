@@ -314,8 +314,9 @@ def test_the_shards_cap_each_process_address_space():
     its test, which is the kill it deserves.
     """
     run = run_text_of_job(_jobs()["harness-mutation"])
-    assert "ulimit -v 2097152" in run
-    assert run.index("ulimit -v") < run.index('"${mutmut[@]}" run')
+    # Only mutmut is capped: uv itself cannot start its thread pool under the
+    # cap on a many-core host, so uv starts uncapped and bash caps mutmut.
+    assert "bash -c 'ulimit -v 2097152 && exec mutmut run --max-children" in run
 
 
 def test_the_shards_reuse_results_only_for_identical_inputs():
