@@ -287,6 +287,54 @@ def test_a_context_that_has_not_passed_is_gate_red(
     assert "CI Summary" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("check_runs", "statuses"),
+    [
+        ([run_("CI Summary", None, "in_progress")], []),
+        ([run_("CI Summary", None, "queued")], []),
+        ([], [{"context": "CI Summary", "state": "pending"}]),
+    ],
+)
+def test_a_pending_gate_says_it_is_still_running(
+    tmp_path: Path, check_runs, statuses, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make(tmp_path)
+    gh = FakeGh(root)
+    gh.check_runs, gh.statuses = check_runs, statuses
+    assert run(root, gh) == 1
+    assert gh.merges == []
+    assert records(root)["harness.land"]["outcome"] == "gate_red"
+    err = capsys.readouterr().err
+    assert "gate still running" in err
+    assert "re-run land when it settles" in err
+    assert "gate red" not in err
+
+
+def test_a_failed_context_is_red_not_pending(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make(tmp_path)
+    gh = FakeGh(root)
+    gh.check_runs = [run_("CI Summary", "failure")]
+    assert run(root, gh) == 1
+    err = capsys.readouterr().err
+    assert "gate red" in err
+    assert "still running" not in err
+
+
+def test_a_failure_wins_over_pending_for_the_same_context(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make(tmp_path)
+    gh = FakeGh(root)
+    gh.check_runs = [run_("CI Summary", None, "in_progress")]
+    gh.statuses = [{"context": "CI Summary", "state": "failure"}]
+    assert run(root, gh) == 1
+    err = capsys.readouterr().err
+    assert "gate red" in err
+    assert "still running" not in err
+
+
 def test_the_newest_run_of_a_check_decides(tmp_path: Path) -> None:
     root = make(tmp_path)
     gh = FakeGh(root)
