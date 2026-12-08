@@ -356,3 +356,148 @@ def test_r10_an_adr_cannot_be_superseded_by_itself(tmp_path, capsys):
     assert failures(tmp_path, capsys, "--base", "HEAD") == [
         f"R10: {ADR1}:3: an ADR cannot be superseded by itself (0001)"
     ]
+
+
+# --- mutation-found cases (#2121 slice 5b) --------------------------------------
+
+
+def test_r9_a_misnamed_file_does_not_end_the_scan(tmp_path, capsys):
+    """Kills: one misnamed file in the ADR directory hiding every later ADR from R9."""
+    areas = NEXT.replace("- Areas: core", "- Areas: c`o`re")
+    make(tmp_path, "R9", **{"docs/adr/00-misnamed.md": "# M\n", ADR2: areas})
+    assert failures(tmp_path, capsys) == [
+        f"R9: {ADR2}: Areas must be — or area names, not 'c`o`re'"
+    ]
+
+
+def test_r10_a_change_outside_the_adrs_does_not_end_the_scan(tmp_path, capsys):
+    """Kills: an unrelated change listed first hiding a frozen ADR's edit from R10."""
+    make(tmp_path, "R10", **{"README.md": "# Readme\n"})
+    edit(tmp_path, "README.md", "# Readme, edited\n")
+    edit(tmp_path, ADR1, HEAD + BODY.replace("Keep it.", "Drop it."))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:8: changed in a frozen accepted ADR"
+    ]
+
+
+def test_r10_every_frozen_adr_is_reported(tmp_path, capsys):
+    """Kills: a second frozen ADR's verdict overwriting the first's."""
+    third = "docs/adr/0003-third.md"
+    make(
+        tmp_path,
+        "R10",
+        **{third: HEAD + BODY, INDEX: ROWS + "- [0003](0003-third.md)\n"},
+    )
+    git(tmp_path, "rm", "-q", ADR1)
+    edit(tmp_path, third, HEAD + BODY.replace("Keep it.", "Drop it."))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}: a frozen accepted ADR was deleted",
+        f"R10: {third}:8: changed in a frozen accepted ADR",
+    ]
+
+
+def test_r10_a_removed_status_with_a_new_note_fails_both_ways(tmp_path, capsys):
+    """Kills: deleting the Status line (read as no status) unfreezing an ADR."""
+    make(tmp_path, "R10")
+    no_status = HEAD.replace("- Status: accepted\n", "")
+    edit(
+        tmp_path,
+        ADR1,
+        no_status.replace("\n", "\n> Superseded by ADR-0002\n", 1) + BODY,
+    )
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:1: an accepted ADR's status may only become superseded by "
+        "<number>, not ''",
+        f"R10: {ADR1}:2: a supersession note needs Status: superseded by 0002",
+    ]
+
+
+def test_r10_a_malformed_note_says_how_to_write_one(tmp_path, capsys):
+    """Kills: a note without the ADR prefix accepted, or its fix left unexplained."""
+    make(tmp_path, "R10")
+    superseded = HEAD.replace("accepted", "superseded by 0002")
+    edit(tmp_path, ADR1, superseded.replace("\n", "\n> Superseded by 0002\n", 1) + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:2: a supersession note reads '> Superseded by ADR-<number>', "
+        "optionally followed by a link"
+    ]
+
+
+def test_r10_trailing_whitespace_added_to_a_note_is_no_change(tmp_path, capsys):
+    """Kills: whitespace an editor adds to an untouched note read as a change."""
+    noted = HEAD.replace("\n", "\n> Superseded by ADR-0002\n", 1)
+    make(tmp_path, "R10", **{ADR1: noted + BODY})
+    edit(tmp_path, ADR1, noted.replace("ADR-0002", "ADR-0002  ") + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
+
+
+def test_r10_unknown_header_lines_keep_their_count_not_their_spacing(tmp_path, capsys):
+    """Kills: trailing whitespace on a kept header line read as a change, or a
+    repeated unknown bullet counted twice when it is kept."""
+    owner = "- Owner: core team\n"
+    make(tmp_path, "R10", **{ADR1: HEAD + owner + owner + "- Team: x  \n" + BODY})
+    edit(tmp_path, ADR1, HEAD + "- Owner: core team  \n" + owner + "- Team: x\n" + BODY)
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []
+
+
+def test_r10_removed_lines_are_counted_in_the_message(tmp_path, capsys):
+    """Kills: a two-line deletion reported as one line (the count is the evidence)."""
+    make(tmp_path, "R10")
+    edit(tmp_path, ADR1, HEAD + BODY.replace("## Decision\n\nKeep it.\n", ""))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:6: 3 lines of the frozen body removed here"
+    ]
+    edit(tmp_path, ADR1, HEAD + BODY.replace("\nKeep it.\n", ""))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:7: 2 lines of the frozen body removed here"
+    ]
+
+
+def test_r10_every_body_edit_is_reported_with_the_others(tmp_path, capsys):
+    """Kills: a later edit or an appended section overwriting earlier failures."""
+    make(tmp_path, "R10")
+    removed = BODY.replace("## Decision\n", "").replace("## Not", "## Now")
+    edit(tmp_path, ADR1, HEAD + removed + "\nAn afterthought.\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:6: 1 line of the frozen body removed here",
+        f"R10: {ADR1}:10: changed in a frozen accepted ADR",
+        f"R10: {ADR1}:13: appended text must start with a '## Amendment' heading",
+    ]
+
+
+def test_r10_a_long_body_reports_exactly_the_changed_line(tmp_path, capsys):
+    """Kills: difflib's autojunk heuristic (bodies of 200+ lines) widening a
+    one-line edit, so the report names a line that did not change."""
+    body = "".join("x\n" if n % 2 else f"line {n}\n" for n in range(210))
+    make(tmp_path, "R10", **{ADR1: HEAD + body})
+    edit(tmp_path, ADR1, HEAD + body.replace("line 208\n", "CHANGED\n"))
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:213: changed in a frozen accepted ADR"
+    ]
+
+
+def test_r10_a_plain_text_amendment_heading_fails_instead_of_crashing(tmp_path, capsys):
+    """Kills: an amendment heading without '#' (the schema allows it) crashing R10."""
+    make(tmp_path, "R10")
+    harness = tmp_path / "docs/process/harness.yaml"
+    harness.write_text(harness.read_text() + "adr: {amendment_heading: Amendment}\n")
+    commit(tmp_path)
+    edit(tmp_path, ADR1, HEAD + BODY + "\nAmendment\n\nx\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        f"R10: {ADR1}:14: appended text must start with a 'Amendment' heading"
+    ]
+
+
+def test_r10_an_indented_atx_amendment_heading_is_accepted(tmp_path, capsys):
+    """Kills: an amendment under an indented depth-6 heading (a heading CommonMark
+    reads at depth 6, which the configured text does not start with '#' for)
+    rejected as not under the amendment heading."""
+    make(tmp_path, "R10")
+    harness = tmp_path / "docs/process/harness.yaml"
+    heading = " ###### Amendment"
+    harness.write_text(
+        harness.read_text() + f"adr: {{amendment_heading: '{heading}'}}\n"
+    )
+    commit(tmp_path)
+    edit(tmp_path, ADR1, HEAD + BODY + f"\n{heading}\n\nx\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == []

@@ -184,3 +184,54 @@ def test_r8_prose_after_a_reference_starting_with_default_fails(tmp_path, capsys
         "R8: docs/a.md:1: setting:batch.size: write a shown default as "
         "(default `VALUE`)"
     ]
+
+
+# --- mutation-found cases (#2121 slice 5b) --------------------------------------
+
+
+def test_r8_table_and_array_defaults_compare_key_by_key(tmp_path, capsys):
+    """Kills: a shown table or array passing with a missing key, another value or
+    another length, or an equal one failing."""
+    table = "[t]\nv = {a = 1, b = [1, 2]}\n"
+    text = (
+        "`setting:t.v` (default `{a = 1, b = [1, 2]}`)\n"
+        "`setting:t.v` (default `{a = 1}`)\n"
+        "`setting:t.v` (default `{a = 2, b = [1, 2]}`)\n"
+        "`setting:batch.deep.list` (default `[1]`)\n"
+        "`setting:batch.deep.list` (default `[1, 3]`)\n"
+    )
+    with_settings(tmp_path, text, **{SETTINGS: TOML + table})
+    has = f"but {SETTINGS} has"
+    assert failures(tmp_path, capsys) == [
+        f"R8: docs/a.md:2: setting:t.v shows default {{a = 1}}, {has} "
+        "{'a': 1, 'b': [1, 2]}",
+        f"R8: docs/a.md:3: setting:t.v shows default {{a = 2, b = [1, 2]}}, {has} "
+        "{'a': 1, 'b': [1, 2]}",
+        f"R8: docs/a.md:4: setting:batch.deep.list shows default [1], {has} [1, 2]",
+        f"R8: docs/a.md:5: setting:batch.deep.list shows default [1, 3], {has} [1, 2]",
+    ]
+
+
+def test_r8_a_single_quoted_key_says_quoted_keys_are_unsupported(tmp_path, capsys):
+    """Kills: a single-quoted key reported as a malformed path, hiding the rule."""
+    with_settings(tmp_path, "`setting:batch.'size'`\n")
+    assert failures(tmp_path, capsys) == [
+        "R8: docs/a.md:1: setting:batch.'size': quoted keys are unsupported"
+    ]
+
+
+def test_r8_a_frozen_header_with_a_dangling_default_fails(tmp_path, capsys):
+    """Kills: a frozen ADR's header text rebuilt so that a reference ending its
+    line in '(default' no longer reads as a malformed shown default, on a middle
+    header line or the last one."""
+    dangling = "- Tuning: `setting:batch.size` (default\n"
+    head = "# Core layout\n- Status: accepted\n- Scope: `src/core/**`\n"
+    for header, line in (
+        (head + dangling + "- Areas: core\n", 4),
+        (head + "- Areas: core\n" + dangling, 5),
+    ):
+        with_settings(tmp_path, "", **{ADR1: header + "\nBody.\n"})
+        assert failures(tmp_path, capsys) == [
+            f"R8: {ADR1}:{line}: setting:batch.size: write a shown default as "
+            "(default `VALUE`)"
+        ]
