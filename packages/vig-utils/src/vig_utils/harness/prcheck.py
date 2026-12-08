@@ -56,7 +56,8 @@ edge item (by its kind on the base) touches no ``ownership.yaml: surface`` path.
 ``batch.pr_max_changed_lines``. Not counted: paths (the new path of a rename)
 matching ``batch.uncounted``; the wholly generated views ``tracking.views.matrix``,
 ``tracking.views.now`` and ``<views.briefs>/<milestone id>.md`` (``harness render
---check`` keeps them generated); in ``views.roadmap``, the lines between the
+--check`` keeps them generated), when both paths of the change are such views,
+so renaming a hand-written file onto a view counts its lines; in ``views.roadmap``, the lines between the
 generated-block markers. Every file is counted as text, so a file git would
 call binary counts its lines too (list such paths in ``batch.uncounted`` to
 exempt them); a pure rename counts no lines.
@@ -70,7 +71,8 @@ Another open PR counts when its raw body holds Implements-like text: ``gh``
 gives no changed files to tell a planning PR apart, so the looser detection
 counts it, failing closed. Without ``--pr`` (a local run before the PR exists)
 the PR is not looked up and counts as one more, never as an owner. ``gh``
-missing, failing, or listing 1000 open PRs or more fails closed.
+missing, failing, taking over 60 s (``GH_TIMEOUT``), or listing 1000 open PRs or
+more (``GH_LIMIT``) fails closed.
 
 **context_marker** (§7): a PR that changes a prefix file, the root ``AGENTS.md``
 or ``CLAUDE.md`` or a ``context.prefix_files`` path (both paths of a rename,
@@ -131,6 +133,7 @@ PROG = "harness prcheck"
 EVENT = "harness.prcheck"
 RULE_IDS = ("scope", "edge_items", "size_cap", "open_pr_cap", "context_marker")
 GH_LIMIT = 1000
+GH_TIMEOUT = 60  # seconds
 _MODULE = re.compile(r"(?:[^*]*/)?([^*/]+)/\*\*")
 OUT = "{} is outside the scope of this PR"
 NO_LINE = (
@@ -408,7 +411,7 @@ def counted_lines(pr: Pr) -> int:
     roadmap = pr.config.harness["tracking"]["views"]["roadmap"]
     total = 0
     for stat in pr.stats:
-        if match_any(stat.new, uncounted) or stat.new in generated:
+        if match_any(stat.new, uncounted) or {stat.path, stat.new} <= generated:
             continue
         if stat.new == roadmap:
             total += _spliced_lines(pr, stat)
@@ -435,7 +438,12 @@ def _open_prs(pr: Pr) -> list[tuple[int, str | None, str]]:
     repo = manifest_value(pr.base, "DEVKIT_REPO")
     command = [gh, "pr", "list", "--repo", repo, "--state", "open"]
     command += ["--limit", str(GH_LIMIT), "--json", "number,author,body"]
-    result = subprocess.run(command, capture_output=True, check=False)
+    try:
+        result = subprocess.run(
+            command, capture_output=True, check=False, timeout=GH_TIMEOUT
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ConfigError([f"gh pr list timed out after {GH_TIMEOUT} s"]) from error
     if result.returncode:
         message = " ".join(result.stderr.decode(errors="replace").split())
         raise ConfigError([f"gh pr list failed (exit {result.returncode}): {message}"])
