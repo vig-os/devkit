@@ -29,6 +29,7 @@ from prcheck_fixtures import (
     make,
     without_gh,
 )
+from vig_utils.harness import prcheck
 from vig_utils.harness.cli import main
 
 if TYPE_CHECKING:
@@ -201,6 +202,22 @@ def test_locks_tests_views_and_generated_blocks_are_not_counted(tmp_path, capsys
     ]
 
 
+def test_a_rename_onto_a_view_path_counts_its_lines(tmp_path, capsys):
+    """Kills: hand-written changes hidden by renaming a file onto a generated view."""
+    make(
+        tmp_path,
+        "size_cap",
+        **{"src/core/notes.md": "".join(f"{n}\n" for n in range(40))},
+    )
+    (tmp_path / "src/core/notes.md").rename(tmp_path / "docs/NOW.md")
+    change(
+        tmp_path, **{"docs/NOW.md": "".join(f"{n}\n" for n in range(25)) + "y\n" * 15}
+    )
+    assert failures(tmp_path, capsys, "Implements: [[alpha]]") == [
+        "size_cap: 30 counted changed lines, above batch.pr_max_changed_lines 20"
+    ]
+
+
 def test_a_pure_rename_counts_no_lines(tmp_path, capsys):
     """Kills: a rename counted as a whole delete plus a whole add."""
     make(tmp_path, "size_cap", **{"src/core/a b.py": "x\n" * 30})
@@ -312,6 +329,37 @@ def test_the_open_pr_cap_fails_closed_without_gh(tmp_path, capsys, gh, monkeypat
     assert failures(repo, capsys, "Implements: [[alpha]]", "--pr", "9") == [
         "open_pr_cap: needs gh, which is not on PATH"
     ]
+
+
+def test_the_open_pr_cap_fails_closed_at_the_gh_list_limit(tmp_path, capsys, gh):
+    """Kills: a truncated ``gh pr list`` hiding implementation PRs from the cap."""
+    plans = [pr(n, f"p{n}", "Plan.") for n in range(100, 100 + prcheck.GH_LIMIT - 2)]
+    repo = cap_repo(tmp_path, gh, *plans)
+    assert len(gh["prs"]) == prcheck.GH_LIMIT - 1
+    assert failures(repo, capsys, "Implements: [[alpha]]", "--pr", "9") == []
+    assert f"--limit {prcheck.GH_LIMIT}" in gh["log"].read_text()
+    gh["prs"].append(pr(99, "p99", "Plan."))
+    gh["write"]()
+    assert failures(repo, capsys, "Implements: [[alpha]]", "--pr", "9") == [
+        f"open_pr_cap: gh pr list returned {prcheck.GH_LIMIT} PRs; "
+        "cannot count them all"
+    ]
+    assert last_event(repo)["outcome"] == {"stringValue": "error"}
+
+
+def test_the_open_pr_cap_fails_closed_when_gh_hangs(tmp_path, capsys, gh, monkeypatch):
+    """Kills: a hung ``gh`` stalling the gate instead of failing it."""
+    repo = cap_repo(tmp_path, gh)
+    hung = tmp_path / "hung"
+    hung.mkdir()
+    (hung / "gh").write_text("#!/bin/sh\nexec sleep 30\n")
+    (hung / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{hung}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(prcheck, "GH_TIMEOUT", 0.2)
+    assert failures(repo, capsys, "Implements: [[alpha]]", "--pr", "9") == [
+        "open_pr_cap: gh pr list timed out after 0.2 s"
+    ]
+    assert last_event(repo)["outcome"] == {"stringValue": "error"}
 
 
 def test_this_pr_counts_once_without_a_pr_number(tmp_path, capsys, gh):

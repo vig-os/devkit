@@ -1362,7 +1362,9 @@ Mutation testing over the guard modules (prcheck, refcheck, tracking validate,
 the R7 guards) runs as a CI job on changes under `vig_utils/harness/`. It is too
 expensive for a per-commit hook. #2121 records the baseline kill rate, which
 acts as a floor that only moves up. A surviving mutant is a missing case, so it
-is fixed with a test, never accepted by lowering the floor.
+is fixed with a test, never accepted by lowering the floor. The floor is raised
+by hand, in the PR that improves the rate, to the value the job prints; a
+recorded floor never decreases, and the job fails a PR that lowers it.
 
 **Migrating a consumer from its own copy** happens in one adoption PR per
 consumer:

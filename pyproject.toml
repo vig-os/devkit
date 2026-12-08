@@ -22,6 +22,9 @@ dev = [
   { include-group = "lint" },
   { include-group = "test" },
 ]
+# Mutation testing of the harness guard modules (ADR-harness §8); kept out of
+# `dev` so only the mutation job installs it; scripts/harness_mutation.py says how to run it.
+mutation = ["mutmut==3.10.0", "pytest-timeout==2.4.0"]
 devkit = ["rich==15.0.0", "pip-licenses==5.5.5", "bandit[toml]==1.9.4"]
 lint = ["pip-licenses==5.5.5", "bandit[toml]==1.9.4"]
 test = [

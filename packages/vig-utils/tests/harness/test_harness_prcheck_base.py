@@ -53,6 +53,21 @@ def test_a_bad_base_or_an_unreadable_diff_fails_closed(tmp_path, capsys):
     assert last_event(tmp_path)["outcome"] == {"stringValue": "error"}
 
 
+def test_warnings_go_to_stderr_never_into_the_rule_report(tmp_path, capsys):
+    """Kills: a warning printed on stdout, where it reads as a rule verdict line."""
+    make(tmp_path)
+    body = tmp_path / ".git" / "PR_BODY.md"
+    body.write_text("Implements: [[alpha]]")
+    argv = ["prcheck", "--root", str(tmp_path), "--base", "base", "--head", "nope"]
+    assert main([*argv, "--body-file", str(body)]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert (
+        "harness prcheck: warning: harness.prcheck not recorded: the base or head "
+        "cannot be resolved"
+    ) in err.splitlines()
+
+
 def test_a_missing_body_file_fails_closed(tmp_path, capsys):
     """Kills: an unreadable body read as an empty (planning) body."""
     make(tmp_path)
