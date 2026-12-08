@@ -56,7 +56,10 @@ def results(*rows: tuple[str, str]) -> str:
         "packages/vig-utils/tests/harness/test_harness_prbody.py",
         "packages/vig-utils/tests/harness/mutation-floor.json",
         "packages/vig-utils/pyproject.toml",
+        "packages/vig-utils/tests/conftest.py",
         "scripts/harness_mutation.py",
+        ".github/workflows/ci.yml",
+        "uv.lock",
     ],
 )
 def test_harness_changes_are_in_scope(path):
@@ -227,20 +230,60 @@ def test_tally_and_check_report_the_rate_and_fail_below_the_floor(
     assert "below the floor" in capsys.readouterr().err
 
 
+def _commit(root: Path, **files: str | None) -> None:
+    """Write (None deletes) ``files`` under ``root`` and commit them."""
+    for rel, text in files.items():
+        path = root / rel
+        if text is None:
+            path.unlink()
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "--allow-empty", "-m", "c")
+
+
+FLOOR_90 = '{"kill_rate_percent": 90.0}\n'
+
+
+SCRIPT = "scripts/harness_mutation.py"
+
+
 def test_the_base_floor_is_read_at_the_base_ref(tmp_path):
-    """Kills: the only-up check comparing the floor with itself, or failing the first PR."""
+    """Kills: the only-up check comparing the floor with itself."""
     git(tmp_path, "init", "-q", "-b", "main")
-    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "c")
-    assert hm.base_floor(tmp_path, "HEAD") is None
-    floor = tmp_path / hm.FLOOR
-    floor.parent.mkdir(parents=True)
-    floor.write_text('{"kill_rate_percent": 90.0}')
-    git(tmp_path, "add", "-A")
-    git(tmp_path, "commit", "-q", "-m", "c")
-    floor.write_text('{"kill_rate_percent": 80.0}')
-    assert hm.base_floor(tmp_path, "HEAD") == 90.0
-    with pytest.raises(hm.FloorError):
+    _commit(tmp_path, **{SCRIPT: "x\n", hm.FLOOR: FLOOR_90})
+    git(tmp_path, "branch", "base")
+    _commit(tmp_path, **{hm.FLOOR: '{"kill_rate_percent": 80.0}\n'})
+    assert hm.base_floor(tmp_path, "base") == 90.0
+    with pytest.raises(hm.FloorError, match="not a commit"):
         hm.base_floor(tmp_path, "no-such-ref")
+
+
+def test_only_the_pr_introducing_mutation_testing_has_no_base_floor(tmp_path):
+    """Kills: the first PR failing for want of a base floor."""
+    git(tmp_path, "init", "-q", "-b", "main")
+    _commit(tmp_path, **{"README.md": "r\n"})
+    git(tmp_path, "branch", "base")
+    _commit(tmp_path, **{SCRIPT: "x\n", hm.FLOOR: FLOOR_90})
+    assert hm.base_floor(tmp_path, "base") is None
+
+
+@pytest.mark.parametrize("moved_to", ["moved.json", None])
+def test_a_moved_or_deleted_floor_fails_closed(tmp_path, moved_to):
+    """Kills: renaming or deleting the floor so the base has none at its path.
+
+    Once the base has mutation testing (the script exists there), its floor
+    must be at :data:`FLOOR`; a later PR can never re-introduce it lower.
+    """
+    git(tmp_path, "init", "-q", "-b", "main")
+    _commit(tmp_path, **{SCRIPT: "x\n", "elsewhere.json": FLOOR_90})
+    if moved_to is None:
+        _commit(tmp_path, **{"elsewhere.json": None})
+    git(tmp_path, "branch", "base")
+    _commit(tmp_path, **{hm.FLOOR: '{"kill_rate_percent": 10.0}\n'})
+    with pytest.raises(hm.FloorError, match="not at the base"):
+        hm.base_floor(tmp_path, "base")
 
 
 # --- the CI jobs ----------------------------------------------------------------
