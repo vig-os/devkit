@@ -278,6 +278,19 @@ def test_every_shard_runs_and_the_floor_sees_them_all():
     assert '--base-ref "origin/${BASE_REF}"' in check
 
 
+def test_the_shards_cap_each_process_address_space():
+    """Kills: a runaway mutant (a cycle check that never ends, growing a stack)
+    thrashing the runner until the job times out instead of being killed.
+
+    mutmut's own limits are CPU and wall time; a mutant that only allocates
+    outlives both. Under ``ulimit -v`` it hits ENOMEM within seconds and fails
+    its test, which is the kill it deserves.
+    """
+    run = run_text_of_job(_jobs()["harness-mutation"])
+    assert "ulimit -v 2097152" in run
+    assert run.index("ulimit -v") < run.index('"${mutmut[@]}" run')
+
+
 def test_the_shards_reuse_results_only_for_identical_inputs():
     """Kills: a partial cache restore reusing kills that a helper-module change voids.
 
