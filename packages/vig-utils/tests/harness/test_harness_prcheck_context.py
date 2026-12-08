@@ -71,6 +71,25 @@ def test_a_renamed_or_deleted_root_file_needs_the_marker(tmp_path, capsys):
     assert failures(tmp_path, capsys, "") == [needs("AGENTS.md")]
 
 
+def test_a_rename_into_a_prefix_file_needs_the_marker(tmp_path, capsys):
+    """Kills: checking only the old path of a rename, so a file renamed onto a
+    prefix path (or a new root AGENTS.md moved into place) goes unapproved."""
+    extra = "context: {prefix_files: [docs/skills.md]}\n"
+    make(tmp_path, RULE, extra, **{"docs/draft.md": "draft skills\n"})
+    git(tmp_path, "mv", "docs/draft.md", "docs/skills.md")
+    change(tmp_path)
+    assert failures(tmp_path, capsys, "") == [needs("docs/skills.md")]
+
+
+def test_a_root_agents_md_put_in_place_by_a_rename_needs_the_marker(tmp_path, capsys):
+    """Kills: the same old-path-only check for the root pair."""
+    text = "# Agents\n\nThe rules for every agent.\n"
+    make(tmp_path / "r", RULE, **{"AGENTS.md": None, "docs/agents-draft.md": text})
+    git(tmp_path / "r", "mv", "docs/agents-draft.md", "AGENTS.md")
+    change(tmp_path / "r")
+    assert failures(tmp_path / "r", capsys, "") == [needs("AGENTS.md")]
+
+
 def test_prefix_files_and_the_marker_come_from_the_base(tmp_path, capsys):
     """Kills: a PR unlisting its prefix file, or renaming the marker to one it
     already carries, in its own config."""
