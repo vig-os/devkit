@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sys
 import textwrap
 
 import pytest
@@ -120,6 +122,24 @@ def test_harness_yaml_rejections(extra: str, expected: str):
     message = errors_of(validate_harness, harness_doc(extra))
     assert message.startswith("docs/process/harness.yaml: ")
     assert expected in message
+
+
+# Every character str.splitlines() ends a line at (\n, \r, \v, \f, \x1c-\x1e,
+# \x85, \u2028, \u2029): R10 reads ADR lines with it, so an amendment heading
+# holding one could never equal a line.
+LINE_BREAKS = [
+    c for c in map(chr, range(sys.maxunicode + 1)) if len(f"a{c}b".splitlines()) == 2
+]
+
+
+@pytest.mark.parametrize("brk", LINE_BREAKS, ids=lambda c: f"U+{ord(c):04X}")
+def test_an_amendment_heading_with_a_line_break_is_rejected(brk: str):
+    """Kills: an amendment heading holding a character splitlines() breaks at
+    loading, so no ADR line can ever match it (#2177)."""
+    for heading in (f"## Amendment{brk}x", f"## Amendment{brk}"):
+        doc = harness_doc(f"adr: {{amendment_heading: {json.dumps(heading)}}}\n")
+        message = errors_of(validate_harness, doc)
+        assert f"$.adr.amendment_heading: {heading!r} does not match" in message
 
 
 def test_listed_rule_with_its_inputs_configured_passes():
