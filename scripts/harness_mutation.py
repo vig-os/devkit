@@ -10,13 +10,25 @@ the rest:
 - ``scope --base REF`` prints ``true`` when the change from the merge base of
   REF and ``HEAD`` touches a path in :data:`SCOPE` (the harness package, its
   tests and this job's own config), else ``false``;
-- ``check --stats FILE [--base-ref REF]`` reads ``mutmut export-cicd-stats``'s
-  JSON and fails (exit 1) when the kill rate is below the floor in
-  :data:`FLOOR`, or when the floor is lower than at REF.
+- ``shard --index I`` prints the mutmut name pattern of shard I of
+  :data:`SHARDS`. A mutant belongs to the shard of its number's last digit
+  modulo :data:`SHARDS`, so the shards partition the mutants exactly and each
+  spreads every function's mutants (the cost of a mutant depends on its
+  function: a ``tracking`` mutant can run the whole guard suite);
+- ``tally --shard I --out FILE`` reads ``mutmut results --all true`` on stdin
+  and writes the status counts of shard I's mutants as JSON, listing the
+  ones no test killed;
+- ``check --tallies DIR [--base-ref REF]`` sums ``tally-<I>.json`` of every
+  shard and fails (exit 1) when one is missing, when the kill rate is below the
+  floor in :data:`FLOOR`, or when the floor is lower than at REF.
+
+The full run does not fit one CI runner, so the ``Harness Mutation`` matrix
+runs one shard per runner and ``Harness Mutation Floor`` judges their sum.
 
 **Kill rate.** Killed plus timed-out mutants over all mutants, in percent,
-truncated to two decimals. A surviving, untested, suspicious, skipped or
-unchecked mutant counts against it, so an incomplete run never passes.
+truncated to two decimals. Any other status (survived, no tests, suspicious,
+skipped, segfault, not checked) counts against it, so an incomplete run never
+passes.
 
 **Floor.** :data:`FLOOR` holds ``{"kill_rate_percent": N}``: the baseline kill
 rate #2121 recorded. It only moves up. A surviving mutant is a missing test
@@ -28,9 +40,12 @@ to the new rate in the same PR.
 Run locally from ``packages/vig-utils``::
 
     uv run --project ../.. --group mutation mutmut run --max-children 2
-    uv run --project ../.. --group mutation mutmut export-cicd-stats
-    uv run --project ../.. python ../../scripts/harness_mutation.py check \\
-        --stats mutants/mutmut-cicd-stats.json
+    for i in 0 1 2 3 4; do
+      uv run --project ../.. --group mutation mutmut results --all true |
+        python3 ../../scripts/harness_mutation.py tally --shard "$i" \\
+          --out "mutants/tallies/tally-$i.json"
+    done
+    python3 ../../scripts/harness_mutation.py check --tallies mutants/tallies
 
 ``mutmut results`` lists the survivors and ``mutmut show <name>`` shows one.
 """
@@ -41,6 +56,7 @@ import argparse
 import fnmatch
 import json
 import math
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -53,7 +69,9 @@ SCOPE = (
     "packages/vig-utils/pyproject.toml",
     "scripts/harness_mutation.py",
 )
+SHARDS = 5
 KILLED = ("killed", "timeout")
+_RESULT = re.compile(r"\s*(\S+): (\S.*)")
 
 
 class FloorError(Exception):
@@ -79,12 +97,58 @@ def changed_paths(root: Path, base: str) -> list[str]:
     return result.stdout.splitlines()
 
 
-def kill_rate(stats: dict) -> float:
+def shard_pattern(index: int) -> str:
+    """The mutmut name pattern of shard ``index``: the digits ``i`` and ``i + 5``."""
+    digits = "".join(str(d) for d in range(10) if d % SHARDS == index)
+    return f"vig_utils.harness.*__mutmut_*[{digits}]"
+
+
+def in_shard(name: str, index: int) -> bool:
+    return fnmatch.fnmatchcase(name, shard_pattern(index))
+
+
+def tally(results: str, index: int) -> dict[str, int]:
+    """Status counts of shard ``index``'s mutants in ``mutmut results`` output."""
+    counts: dict[str, int] = {}
+    for line in results.splitlines():
+        found = _RESULT.fullmatch(line)
+        if found is None:
+            raise FloorError(f"unreadable mutmut results line: {line!r}")
+        if in_shard(found[1], index):
+            counts[found[2]] = counts.get(found[2], 0) + 1
+    if not counts:
+        raise FloorError(f"mutmut results lists no mutants of shard {index}")
+    return counts
+
+
+def not_killed(results: str, index: int) -> list[str]:
+    """``name: status`` of shard ``index``'s mutants that no test killed."""
+    rows = (_RESULT.fullmatch(line) for line in results.splitlines())
+    return [
+        f"{row[1]}: {row[2]}"
+        for row in rows
+        if row and in_shard(row[1], index) and row[2] not in KILLED
+    ]
+
+
+def sum_tallies(directory: Path) -> dict[str, int]:
+    """The summed counts of ``tally-<i>.json`` for every shard; all must exist."""
+    total: dict[str, int] = {}
+    for index in range(SHARDS):
+        path = directory / f"tally-{index}.json"
+        if not path.is_file():
+            raise FloorError(f"shard {index} has no tally ({path})")
+        for status, count in json.loads(path.read_text(encoding="utf-8")).items():
+            total[status] = total.get(status, 0) + count
+    return total
+
+
+def kill_rate(counts: dict[str, int]) -> float:
     """Killed plus timed-out mutants over all mutants, in percent, truncated."""
-    total = stats.get("total")
-    if not isinstance(total, int) or total <= 0:
+    total = sum(counts.values())
+    if total <= 0:
         raise FloorError("mutmut reported no mutants; the run did not happen")
-    killed = sum(stats[key] for key in KILLED)
+    killed = sum(counts.get(status, 0) for status in KILLED)
     return math.floor(killed * 10000 / total) / 100
 
 
@@ -125,20 +189,37 @@ def floor_failures(rate: float, floor: float, base: float | None) -> list[str]:
 
 
 def _check(args: argparse.Namespace) -> int:
-    stats = json.loads(Path(args.stats).read_text(encoding="utf-8"))
-    rate = kill_rate(stats)
+    counts = sum_tallies(Path(args.tallies))
+    rate = kill_rate(counts)
     floor = read_floor(Path(args.floor).read_text(encoding="utf-8"))
     base = base_floor(ROOT, args.base_ref) if args.base_ref else None
-    killed = sum(stats[key] for key in KILLED)
-    print(
-        f"kill rate {rate:.2f}% ({killed} of {stats['total']} mutants), floor {floor}%"
-    )
+    killed = sum(counts.get(status, 0) for status in KILLED)
+    total = sum(counts.values())
+    print(f"kill rate {rate:.2f}% ({killed} of {total} mutants), floor {floor}%")
+    print("by status: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
     failures = floor_failures(rate, floor, base)
     for failure in failures:
         print(f"harness mutation: {failure}", file=sys.stderr)
     if not failures and rate > floor:
         print(f"the rate is above the floor: raise {FLOOR} to {rate:.2f}")
     return 1 if failures else 0
+
+
+def _shard(args: argparse.Namespace) -> int:
+    print(shard_pattern(args.index))
+    return 0
+
+
+def _tally(args: argparse.Namespace) -> int:
+    results = sys.stdin.read()
+    counts = tally(results, args.shard)
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(json.dumps(counts, sort_keys=True), encoding="utf-8")
+    print(f"shard {args.shard}: {counts}")
+    print("not killed (mutmut show <name> for the diff):")
+    for row in not_killed(results, args.shard):
+        print(f"  {row}")
+    return 0
 
 
 def _scope(args: argparse.Namespace) -> int:
@@ -152,8 +233,15 @@ def main(argv: list[str] | None = None) -> int:
     scope = commands.add_parser("scope", help="does the change need the job?")
     scope.add_argument("--base", required=True, help="the PR's base ref")
     scope.set_defaults(run=_scope)
+    shard = commands.add_parser("shard", help="the mutant pattern of a shard")
+    shard.add_argument("--index", type=int, choices=range(SHARDS), required=True)
+    shard.set_defaults(run=_shard)
+    count = commands.add_parser("tally", help="count a shard's mutmut results")
+    count.add_argument("--shard", type=int, choices=range(SHARDS), required=True)
+    count.add_argument("--out", required=True, help="the tally JSON to write")
+    count.set_defaults(run=_tally)
     check = commands.add_parser("check", help="hold the kill rate to the floor")
-    check.add_argument("--stats", required=True, help="mutmut-cicd-stats.json")
+    check.add_argument("--tallies", required=True, help="dir of tally-<i>.json")
     check.add_argument("--floor", default=str(ROOT / FLOOR), help="the floor file")
     check.add_argument("--base-ref", help="the floor may not be lower than here")
     check.set_defaults(run=_check)

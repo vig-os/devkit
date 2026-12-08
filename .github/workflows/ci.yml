@@ -380,24 +380,31 @@ jobs:
   # packages/vig-utils/pyproject.toml) and runs only the tests covering each
   # mutant; scripts/harness_mutation.py holds the kill rate to the committed
   # floor, which only moves up. Too slow for a per-commit hook, so it runs here,
-  # and only when the PR changes the harness package, its tests or this job's
-  # config: otherwise the job passes after the scope step, so the summary still
-  # sees a result. A dispatch always runs it.
-  harness-mutation:
-    name: Harness Mutation
+  # and only when the PR changes the harness package, its tests or the jobs'
+  # config (a dispatch always runs it); otherwise the shards and the floor are
+  # skipped, which the summary tolerates.
+  #
+  # Three jobs: the scope decision; the shards, because the whole run (2049
+  # mutants, many of them re-running most of the guard suite) exceeds one
+  # runner's 40 min, so each of five runners takes the mutants whose number
+  # ends in its two digits (`harness_mutation.py shard`); and the floor, which
+  # sums the five tallies and fails if any is missing.
+  harness-mutation-scope:
+    name: Harness Mutation Scope
     runs-on: ubuntu-26.04
-    # A full run is ~10 min on 4 cores, plus a cold dev shell on a Cachix miss.
-    timeout-minutes: 40
+    timeout-minutes: 5
     if: |
       github.event_name != 'workflow_dispatch' ||
       inputs.test-suite == 'all' ||
       inputs.test-suite == 'project'
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          # The scope diff and the floor's only-up check read the base branch.
+          # The scope diff is taken from the merge base with the base branch.
           fetch-depth: 0
           persist-credentials: false
 
@@ -415,8 +422,27 @@ jobs:
           echo "run=${run}" >> "$GITHUB_OUTPUT"
           echo "harness changed: ${run}"
 
+  harness-mutation:
+    name: Harness Mutation (shard ${{ matrix.shard }})
+    needs: harness-mutation-scope
+    if: needs.harness-mutation-scope.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    # A shard measured at most ~15 min on 4 cores, plus a cold dev shell on a
+    # Cachix miss.
+    timeout-minutes: 35
+    strategy:
+      # Every shard runs to its verdict: the floor needs all five tallies.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Set up environment
-        if: steps.scope.outputs.run == 'true'
         uses: ./.github/actions/setup-env
         with:
           sync-dependencies: 'true'
@@ -429,34 +455,65 @@ jobs:
       # changes, not when an unmutated module it calls (source.py, config.py)
       # does, so a stale kill could pass the floor.
       - name: Cache mutmut results
-        if: steps.scope.outputs.run == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: packages/vig-utils/mutants
-          key: harness-mutation-${{ runner.os }}-${{ hashFiles('packages/vig-utils/src/**', 'packages/vig-utils/tests/harness/**', 'packages/vig-utils/tests/conftest.py', 'packages/vig-utils/pyproject.toml', 'uv.lock', 'flake.lock') }}
+          key: harness-mutation-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('packages/vig-utils/src/**', 'packages/vig-utils/tests/harness/**', 'packages/vig-utils/tests/conftest.py', 'packages/vig-utils/pyproject.toml', 'uv.lock', 'flake.lock') }}
 
-      - name: Run mutation testing
-        if: steps.scope.outputs.run == 'true'
+      - name: Run this shard's mutants
         working-directory: packages/vig-utils
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           mutmut=(uv run --project ../.. --frozen --group mutation mutmut)
-          "${mutmut[@]}" run --max-children "$(nproc)"
-          "${mutmut[@]}" export-cicd-stats
-          echo "Surviving and untested mutants (mutmut show <name> for the diff):"
-          "${mutmut[@]}" results
+          pattern="$(python3 ../../scripts/harness_mutation.py shard --index "${SHARD}")"
+          echo "shard ${SHARD}: ${pattern}"
+          "${mutmut[@]}" run --max-children "$(nproc)" "${pattern}"
+          "${mutmut[@]}" results --all true |
+            python3 ../../scripts/harness_mutation.py tally --shard "${SHARD}" \
+              --out "${RUNNER_TEMP}/tallies/tally-${SHARD}.json"
+
+      - name: Upload this shard's tally
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: harness-mutation-tally-${{ matrix.shard }}
+          path: ${{ runner.temp }}/tallies/tally-${{ matrix.shard }}.json
+          retention-days: 7
+          if-no-files-found: error
+
+  harness-mutation-floor:
+    name: Harness Mutation Floor
+    needs: [harness-mutation-scope, harness-mutation]
+    if: needs.harness-mutation-scope.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The floor's only-up check reads the floor at the base branch.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the shard tallies
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          pattern: harness-mutation-tally-*
+          path: ${{ runner.temp }}/tallies
+          merge-multiple: true
 
       - name: Hold the kill rate to the floor
-        if: steps.scope.outputs.run == 'true'
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          args=(--stats packages/vig-utils/mutants/mutmut-cicd-stats.json)
+          args=(--tallies "${RUNNER_TEMP}/tallies")
           if [ -n "${BASE_REF}" ]; then
             args+=(--base-ref "origin/${BASE_REF}")
           fi
-          uv run --frozen python scripts/harness_mutation.py check "${args[@]}"
+          python3 scripts/harness_mutation.py check "${args[@]}"
 
   # Commit-message validation (#1019). `validate-commit-msg` is a commit-msg
   # stage hook, so `prek run --all-files` (the project-lint lane) never runs
@@ -749,7 +806,9 @@ jobs:
       - project-bats
       - project-flake
       - consumer-matrix
+      - harness-mutation-scope
       - harness-mutation
+      - harness-mutation-floor
       - commit-checks
       - python-security
       - security-scan
@@ -770,7 +829,9 @@ jobs:
           echo "Project BATS: ${{ needs.project-bats.result }}"
           echo "Project Flake Gates: ${{ needs.project-flake.result }}"
           echo "Consumer Matrix: ${{ needs.consumer-matrix.result }}"
+          echo "Harness Mutation Scope: ${{ needs.harness-mutation-scope.result }}"
           echo "Harness Mutation: ${{ needs.harness-mutation.result }}"
+          echo "Harness Mutation Floor: ${{ needs.harness-mutation-floor.result }}"
           echo "Commit Messages: ${{ needs.commit-checks.result }}"
           echo "Python Security: ${{ needs.python-security.result }}"
           echo "Security Scan: ${{ needs.security-scan.result }}"
@@ -826,8 +887,18 @@ jobs:
             FAILED=true
           fi
 
+          if [ "${{ needs.harness-mutation-scope.result }}" = "failure" ] || [ "${{ needs.harness-mutation-scope.result }}" = "cancelled" ]; then
+            echo "ERROR: Harness mutation scope failed or was cancelled"
+            FAILED=true
+          fi
+
           if [ "${{ needs.harness-mutation.result }}" = "failure" ] || [ "${{ needs.harness-mutation.result }}" = "cancelled" ]; then
             echo "ERROR: Harness mutation testing failed or was cancelled"
+            FAILED=true
+          fi
+
+          if [ "${{ needs.harness-mutation-floor.result }}" = "failure" ] || [ "${{ needs.harness-mutation-floor.result }}" = "cancelled" ]; then
+            echo "ERROR: Harness mutation floor failed or was cancelled"
             FAILED=true
           fi
 

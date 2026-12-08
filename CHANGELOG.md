@@ -116,7 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A `harness prcheck` or `harness refcheck` run that errors still records the base config's `events.lanes`, never lane `unknown` by default; malformed `git diff --numstat` output fails closed
 
 - **harness: mutation testing of the guard modules** ([#2121](https://github.com/vig-os/devkit/issues/2121))
-  - New CI job `Harness Mutation`: mutmut 3.10 mutates `prbody`, `prcheck`, `refcheck` and `tracking` and runs the guard tests covering each mutant, on pull requests that change the harness package, its tests or the job's config (ADR-harness §8)
+  - New CI jobs `Harness Mutation` and `Harness Mutation Floor`: mutmut 3.10 mutates `prbody`, `prcheck`, `refcheck` and `tracking` and runs the guard tests covering each mutant, split over five parallel shards, on pull requests that change the harness package, its tests or the jobs' config (ADR-harness §8)
   - `scripts/harness_mutation.py` holds the kill rate to the floor in `packages/vig-utils/tests/harness/mutation-floor.json`, recorded at the 92.28% baseline; the floor only moves up, and a surviving mutant is killed with a test, never by lowering it
   - `harness prcheck`: `gh pr list` times out after 60 s and fails closed, and a file renamed onto a generated view now counts its changed lines in `size_cap`
 

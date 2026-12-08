@@ -123,6 +123,9 @@ def test_a_tally_counts_only_its_shard():
         ("vig_utils.harness.prbody.x_a__mutmut_1", "not checked"),
     )
     assert hm.tally(text, 0) == {"killed": 1, "survived": 1}
+    assert hm.not_killed(text, 0) == [
+        "vig_utils.harness.prbody.x_a__mutmut_5: survived"
+    ]
     with pytest.raises(hm.FloorError, match="no mutants of shard 2"):
         hm.tally(text, 2)
     with pytest.raises(hm.FloorError, match="unreadable"):
@@ -270,7 +273,8 @@ def test_every_shard_runs_and_the_floor_sees_them_all():
     floor = jobs["harness-mutation-floor"]
     assert "harness-mutation" in floor["needs"]
     check = run_text_of_job(floor)
-    assert "harness_mutation.py check --tallies" in check
+    assert "scripts/harness_mutation.py check" in check
+    assert 'args=(--tallies "${RUNNER_TEMP}/tallies")' in check
     assert '--base-ref "origin/${BASE_REF}"' in check
 
 
