@@ -682,8 +682,13 @@ done <<< "$_features"
 # in DISABLED_FEATURES, or a default-off group in ENABLED_FEATURES. Both lists
 # come from the tree's `.vig-os` as read BEFORE the template overwrite (and
 # written back unchanged), so during an upgrade this is also the answer to
-# "was group $1 active at the previous pin" that a group-guarded retirement
-# prune needs (ADR-harness §6). An unregistered name is never active.
+# "was group $1 active at the previous pin" that the group-guarded retirement
+# prune needs (retired_group_paths, ADR-harness §6). That answer is the
+# manifest keys plus TODAY's registry defaults, not the defaults of the pinned
+# release: correct as long as no group's default ever flips (`skills` and
+# `worktree` were default-on throughout 1.x). A group whose default flips must
+# have its effective set recorded in the manifest first. An unregistered name
+# is never active.
 feature_active() {
     local name="$1" default f
     default="$(feature_default "$name")" || return 1
@@ -698,6 +703,16 @@ feature_active() {
     done
     return 1
 }
+
+# Groups that 2.0.0 retired (#2123, ADR-harness §6): tombstones that stay valid
+# names, because an unknown name aborts the scaffold and manifests still list
+# them. They ship nothing; their 1.x paths are pruned by retired_group_paths.
+RETIRED_FEATURE_GROUPS=(skills worktree)
+for _feat in "${DISABLED_FEATURES[@]}"; do
+    if [[ " ${RETIRED_FEATURE_GROUPS[*]} " == *" $_feat "* ]]; then
+        echo "Note: feature group '$_feat' retired in 2.0.0 and ships nothing; DEVKIT_FEATURES_DISABLED=$_feat is a no-op you may drop (#2123)."
+    fi
+done
 
 # Every registered group that is NOT active, in registry order: the set whose
 # paths the copy-exclude, the --preview DELETIONS report and the post-copy prune
@@ -2031,14 +2046,14 @@ render_license() {
 # Feature groups (#1284, #2122): expand a feature group into its
 # transfer-root rel-paths — the SSoT feature->path map. The skill-carrying
 # groups are enumerated from the template tree at runtime (the filesystem is the
-# SSoT; skills = every .claude/skills/* dir EXCEPT worktree_* and harness_*,
-# worktree = the worktree_* dirs plus the optional justfile.worktree import,
-# harness = the harness_* dirs), so the skill names are never hardcoded. Each
-# skill dir belongs to exactly one group: `skills` excludes harness_* explicitly
-# (#2123, ADR-harness §6), so a repo with `skills` disabled keeps the harness
-# skills, and a repo with `harness` not enabled never gets them. A directory
-# entry (an ISSUE_TEMPLATE or skill dir) covers its whole subtree for the
-# copy-exclude + preview classifier below.
+# SSoT; skills = every .claude/skills/* dir EXCEPT harness_*, harness = the
+# harness_* dirs), so the skill names are never hardcoded. Each skill dir
+# belongs to exactly one group: `skills` excludes harness_* explicitly (#2123,
+# ADR-harness §6), so a repo with `skills` disabled keeps the harness skills,
+# and a repo with `harness` not enabled never gets them. Since 2.0.0 the
+# template ships no `skills` dir and nothing of `worktree` (tombstones, see
+# RETIRED_FEATURE_GROUPS). A directory entry (an ISSUE_TEMPLATE or skill dir)
+# covers its whole subtree for the copy-exclude + preview classifier below.
 feature_paths() {
     local feature="$1" d name
     case "$feature" in
@@ -2083,16 +2098,12 @@ feature_paths() {
             for d in "$TEMPLATE_DIR"/.claude/skills/*/; do
                 [[ -d "$d" ]] || continue
                 name="$(basename "$d")"
-                [[ "$name" == worktree_* || "$name" == harness_* ]] && continue
+                [[ "$name" == harness_* ]] && continue
                 printf '%s\n' ".claude/skills/$name"
             done
             ;;
         worktree)
-            for d in "$TEMPLATE_DIR"/.claude/skills/worktree_*/; do
-                [[ -d "$d" ]] || continue
-                printf '%s\n' ".claude/skills/$(basename "$d")"
-            done
-            printf '%s\n' ".devcontainer/justfile.worktree"
+            # Retired in 2.0.0 (#2123): ships nothing.
             ;;
         devkit-upgrade)
             printf '%s\n' \
@@ -2210,6 +2221,34 @@ retired_paths() {
     # Per-PR changelog pipeline replaced by release-time synthesis (#1423).
     printf '%s\n' '1.8.0 .github/workflows/renovate-changelog-build.yml'
     printf '%s\n' '1.8.0 .github/workflows/renovate-changelog-commit.yml'
+    # The worktree pipeline's config, shipped to every consumer whatever its
+    # feature set (#2123, ADR-harness §6).
+    printf '%s\n' '2.0.0 .claude/agent-models.toml'
+    printf '%s\n' '2.0.0 .claude/worktrees.json'
+}
+
+# Retired paths that belonged to a feature group, one `<version> <group> <path>`
+# row each (#2123, ADR-harness §6). Not plain retired_paths() entries: a
+# consumer that had the group disabled was never shipped them, so a same-named
+# path there is its own. retired_prune_paths prunes a row only when the group
+# was active at the previous pin (feature_active). Like justfile.base, a
+# `.devcontainer/` row is also mode-guarded: a direnv or bare consumer's own
+# `.devcontainer/` is never touched (#738).
+retired_group_paths() {
+    local name
+    # The issue-workflow skills (owner decision 2026-12-06).
+    for name in branch-naming ci_check ci_fix code_debug code_execute \
+        code_review code_tdd code_verify design_brainstorm design_plan \
+        git_commit inception_architect inception_explore inception_plan \
+        inception_scope issue_claim issue_create issue_triage pr_create \
+        pr_post-merge pr_solve solve-and-pr subagent-delegation tdd; do
+        printf '2.0.0 skills .claude/skills/%s\n' "$name"
+    done
+    # The worktree pipeline (owner decision 2026-12-07).
+    for name in ask brainstorm ci-check ci-fix execute plan pr solve-and-pr verify; do
+        printf '2.0.0 worktree .claude/skills/worktree_%s\n' "$name"
+    done
+    printf '%s\n' '2.0.0 worktree .devcontainer/justfile.worktree'
 }
 
 # True (0) when semver $1 is STRICTLY lower than $2. Prerelease-aware in the one
@@ -2252,19 +2291,35 @@ version_lt() {
 #    never be both retired and current, and if that invariant ever breaks the
 #    upgrade must not delete a file it is about to write;
 #  - the path is not consumer-owned (PRESERVE_FILES).
+# A retired_group_paths row has two more: its group was active at the previous
+# pin, and a `.devcontainer/` row is pruned in the container modes only.
 retired_prune_paths() {
-    local ver path
+    local ver group path
     [[ -n "$PREVIOUS_PIN" ]] || return 0
     [[ "$PREVIOUS_PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || return 0
     while read -r ver path; do
-        [[ -n "$ver" && -n "$path" ]] || continue
-        version_lt "$PREVIOUS_PIN" "$ver" || continue
-        path_present "$WORKSPACE_DIR/$path" || continue
-        [[ ! -e "$TEMPLATE_DIR/$path" ]] || continue
-        if ! is_preserved_file "$path"; then
-            printf '%s\n' "$path"
-        fi
+        retired_path_due "$ver" "$path" && printf '%s\n' "$path"
     done < <(retired_paths)
+    while read -r ver group path; do
+        feature_active "$group" || continue
+        if [[ "$path" == .devcontainer/* ]] \
+            && [[ "$MODE" == "direnv" || "$MODE" == "bare" ]]; then
+            continue
+        fi
+        retired_path_due "$ver" "$path" && printf '%s\n' "$path"
+    done < <(retired_group_paths)
+    return 0
+}
+
+# True when retired path $2 (retired in version $1) is due for the prune: the
+# version, presence, template and PRESERVE_FILES gates of retired_prune_paths.
+retired_path_due() {
+    local ver="$1" path="$2"
+    [[ -n "$ver" && -n "$path" ]] || return 1
+    version_lt "$PREVIOUS_PIN" "$ver" || return 1
+    path_present "$WORKSPACE_DIR/$path" || return 1
+    [[ ! -e "$TEMPLATE_DIR/$path" ]] || return 1
+    ! is_preserved_file "$path"
 }
 
 # Feature groups (#1284, #2122): append each inactive group's paths to
@@ -2491,17 +2546,6 @@ render_workflow_model() {
     if [[ -f "$du" ]]; then
         sed -i -E 's|^([[:space:]]*ref:) dev$|\1 main|' "$du"
         sed -i -E 's|^([[:space:]]*BASE:) dev$|\1 main|' "$du"
-    fi
-
-    # branch-naming SKILL.md — base-branch default dev -> main. (Single-quoted
-    # sed so the Markdown backticks stay literal; the `chore/sync-main-to-dev`
-    # example on another line is a branch NAME, not a base default, and stays.)
-    local skill="$WORKSPACE_DIR/.claude/skills/branch-naming/SKILL.md"
-    if [[ -f "$skill" ]]; then
-        # shellcheck disable=SC2016  # literal Markdown backticks, not command substitution
-        sed -i 's|fall back to `dev`|fall back to `main`|' "$skill"
-        # shellcheck disable=SC2016  # literal Markdown backticks, not command substitution
-        sed -i 's|use `dev` as|use `main` as|' "$skill"
     fi
 
     # .pre-commit-config.yaml is NOT touched here: it is a PRESERVED file, so a
@@ -3985,7 +4029,7 @@ if [[ "$FORCE" == "true" ]]; then
             echo ""
             echo "Workflow model: trunk — the release workflows are rendered from the"
             echo "dev base to main (prepare-release/ci/codeql/sync-issues), along with"
-            echo "the branch-naming skill and the pre-commit branch guard."
+            echo "the pre-commit branch guard."
         fi
         # Preserved hook-config reconciliation (#1654): the pass REWRITES a
         # consumer-owned file, which is the one thing this report may never be

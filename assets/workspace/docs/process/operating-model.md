@@ -26,3 +26,14 @@ The recurring passes (triage, consolidation, tuning) and when each runs.
 ## Gates
 
 What must be green before `land` merges a PR (`harness.yaml: gate`).
+
+## Branches and commits
+
+devkit's defaults; change them here. `land` checks only that a head branch's
+type is one of `harness.yaml: land.head_types`.
+
+- A topic branch is `<type>/<issue>-<short-summary>`; a planning PR's is
+  `chore/<short-summary>`.
+- Test first: commit the failing test, then the code that passes it, then any
+  refactor, each as its own commit. Skip it only for a change with no testable
+  behavior, and say why.

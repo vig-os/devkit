@@ -148,7 +148,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`resolve-branch` and `derive-branch-summary` retired with the worktree pipeline** ([#2191](https://github.com/vig-os/devkit/issues/2191))
   - The two `vig-utils` helper CLIs served only `just worktree-start`, and `derive-branch-summary` read the retired branch-naming skill and `.claude/agent-models.toml` by default; they are no longer installed in the image or the dev shell. **Breaking.**
-  - No replacement CLI; `gh issue develop --list | head -1 | cut -f1` prints what `resolve-branch` printed
+  - No replacement CLI; `gh issue develop --list <issue> | head -1 | cut -f1` prints what `resolve-branch` printed
+- **BREAKING: issue-workflow agent skills and the worktree pipeline retired** ([#2123](https://github.com/vig-os/devkit/issues/2123))
+  - The 33 `.claude/skills` (`issue_*`, `pr_*`, `worktree_*`, `inception_*`, `code_*`, `ci_*`, `design_*`, `git_commit`, `solve-and-pr`, `branch-naming`, `tdd`, `subagent-delegation`), `just worktree-start` with `.devcontainer/justfile.worktree`, `.claude/agent-models.toml` and `.claude/worktrees.json` are no longer scaffolded, and an upgrade from a 1.x pin prunes them wherever devkit shipped them. Files in a group you had disabled (`skills`, `worktree`) are yours and are kept; `.devcontainer/justfile.worktree` is pruned in the container modes only. **Breaking**, hence 2.0.0
+  - `DEVKIT_FEATURES_DISABLED=skills,worktree` stays valid as a no-op and prints a notice
+  - Enable `harness` for the role and pass skills, or pin the last 1.x devkit to keep the old set
+  - devkit's own copies, its `justfile.worktree`, `docs/SKILL_PIPELINE.md` and its generator are removed; the branch-naming and TDD rules are inline in `CLAUDE.md`, and the seeded `docs/process/operating-model.md` carries them as defaults
 
 ### Fixed
 

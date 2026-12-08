@@ -18,7 +18,7 @@ Two flags at install time, two keys in the generated `.vig-os`:
 
 ```text
 --mode devcontainer --workflow trunk
-DEVKIT_FEATURES_DISABLED=release,sync-issues,scanning,skills,worktree,gh-templates
+DEVKIT_FEATURES_DISABLED=release,sync-issues,scanning,gh-templates
 DEVKIT_REFS_POLICY=optional
 ```
 
@@ -55,7 +55,7 @@ or workflow model:
 
    ```ini
    # .vig-os
-   DEVKIT_FEATURES_DISABLED=release,sync-issues,scanning,skills,worktree,gh-templates
+   DEVKIT_FEATURES_DISABLED=release,sync-issues,scanning,gh-templates
    DEVKIT_REFS_POLICY=optional
    ```
 
@@ -91,9 +91,14 @@ history, and drops everything whose value is coordination between people.
 | **Commit-message type/format validation** (`validate-commit-msg` — Conventional Commit type and shape) | **`sync-issues`** — the issue/PR archive workflow and label taxonomy |
 | **Agent-identity enforcement** — no AI author/committer, no `Co-authored-by` | **`scanning`** — `codeql.yml` + `scorecard.yml` (already neutral on private repos) |
 | The **managed upgrade path** — `.vig-os` manifest, `install.sh --force`, pinned flake input | **`gh-templates`** — issue/PR templates |
-| The **justfiles** (`lint`/`format`/`test`/`sync`/…) | **`skills`** — the `.claude/skills/` agent-workflow commands |
-| The **dev environment** — devcontainer image (or the `direnv` flake dev-shell) | **`worktree`** — the `worktree_*` skills + `.devcontainer/justfile.worktree` |
-| **`ci.yml`** — still runs `lint`/`test`/`commit-checks` on every push | The mandatory `Refs:` line — relaxed to optional (`DEVKIT_REFS_POLICY`) |
+| The **justfiles** (`lint`/`format`/`test`/`sync`/…) | The mandatory `Refs:` line — relaxed to optional (`DEVKIT_REFS_POLICY`) |
+| The **dev environment** — devcontainer image (or the `direnv` flake dev-shell) | |
+| **`ci.yml`** — still runs `lint`/`test`/`commit-checks` on every push | |
+
+devkit ships no agent-workflow skills by default since 2.0.0 (the default-off
+`harness` group carries its own), so the recipe no longer lists `skills` or
+`worktree`; a `.vig-os` that still names them is valid and prints a notice
+([#2123](https://github.com/vig-os/devkit/issues/2123)).
 
 `ci.yml` is intentionally **not** opt-outable — it stays a single atomic,
 mode-aware workflow, and its lint/test/commit-checks gates are exactly the solo

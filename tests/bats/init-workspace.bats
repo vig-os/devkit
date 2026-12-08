@@ -240,9 +240,8 @@ _clone_shared() {
 }
 
 # ── justfile audit (#806) ─────────────────────────────────────────────────────
-# Post-#795 completion of the devc-* namespacing, and the worktree recipes are
-# reachable in consumers (the scaffold ships justfile.worktree AND .claude
-# skills that invoke `just worktree-start`, so the root justfile must import it).
+# Post-#795 completion of the devc-* namespacing. The worktree recipes this
+# audit also covered retired in 2.0.0 (#2123).
 
 @test "remaining devcontainer verb is devc-namespaced: check (#806); upgrade removed (#1421)" {
     run grep -qE '^devc-check' "$TEMPLATE_DIR/.devcontainer/justfile.devc"
@@ -252,9 +251,9 @@ _clone_shared() {
     assert_failure
 }
 
-@test "scaffold justfile imports the shipped worktree recipes (#806)" {
-    run grep -qF "import? '.devcontainer/justfile.worktree'" "$TEMPLATE_DIR/justfile"
-    assert_success
+@test "scaffold justfile no longer imports the retired worktree recipes (#2123)" {
+    run grep -qF "justfile.worktree" "$TEMPLATE_DIR/justfile"
+    assert_failure
 }
 
 @test "scaffold devcontainer README documents the live compose layering (#806)" {
@@ -950,8 +949,6 @@ _preview_symlinked_template_venv() {
     run test -f "$ws/.devcontainer/README.md"
     assert_success
     run test -f "$ws/.devcontainer/CHANGELOG.md"
-    assert_success
-    run test -f "$ws/.claude/skills/inception_explore/README.md"
     assert_success
 }
 
@@ -5468,7 +5465,7 @@ _seed_license() {
     run _scaffold both "$ws"
     assert_success
     refute_output --partial "disabled feature"
-    # A representative file from each of the eight groups is present.
+    # A representative file from each default-on group that ships files.
     run test -f "$ws/.github/workflows/devkit-upgrade.yml"
     assert_success
     run test -f "$ws/.github/workflows/release.yml"
@@ -5480,10 +5477,6 @@ _seed_license() {
     run test -f "$ws/.github/workflows/codeql.yml"
     assert_success
     run test -d "$ws/.github/ISSUE_TEMPLATE"
-    assert_success
-    run test -d "$ws/.claude/skills/tdd"
-    assert_success
-    run test -d "$ws/.claude/skills/worktree_execute"
     assert_success
     # The default-off harness group stays out (#2122); only its unconditional
     # .harness/ ignore line reaches this consumer.
@@ -5533,44 +5526,14 @@ _seed_license() {
     assert_success
 }
 
-@test "disabling worktree keeps the other skill dirs (dir-granularity, #1284)" {
-    ws="$BATS_TEST_TMPDIR/e2e-1284-worktree-only"
-    mkdir -p "$ws"
-    run _scaffold_seeded both "$ws" "worktree"
-    assert_success
-    run test -e "$ws/.claude/skills/worktree_execute"
-    assert_failure
-    run test -e "$ws/.devcontainer/justfile.worktree"
-    assert_failure
-    # non-worktree skills survive
-    run test -d "$ws/.claude/skills/tdd"
-    assert_success
-    run test -d "$ws/.claude/skills/code_review"
-    assert_success
-}
-
-@test "disabling skills keeps the worktree_* dirs (dir-granularity, #1284)" {
-    ws="$BATS_TEST_TMPDIR/e2e-1284-skills-only"
-    mkdir -p "$ws"
-    run _scaffold_seeded both "$ws" "skills"
-    assert_success
-    run test -e "$ws/.claude/skills/tdd"
-    assert_failure
-    run test -e "$ws/.claude/skills/branch-naming"
-    assert_failure
-    # worktree_* skills survive, as does justfile.worktree
-    run test -d "$ws/.claude/skills/worktree_execute"
-    assert_success
-    run test -f "$ws/.devcontainer/justfile.worktree"
-    assert_success
-}
-
-@test "disabling both skills and worktree empties .claude/skills/ (#1284)" {
-    ws="$BATS_TEST_TMPDIR/e2e-1284-skills-worktree"
+@test "the retired skills and worktree groups stay valid names (#2123)" {
+    ws="$BATS_TEST_TMPDIR/e2e-2123-tombstones"
     mkdir -p "$ws"
     run _scaffold_seeded both "$ws" "skills,worktree"
     assert_success
-    # no skill directories remain (the parent dir may be absent or empty)
+    assert_output --partial "feature group 'skills' retired in 2.0.0"
+    assert_output --partial "feature group 'worktree' retired in 2.0.0"
+    # no skill directory ships by default (the parent dir may be absent)
     run bash -c 'shopt -s nullglob; d=("'"$ws"'"/.claude/skills/*/); echo "${#d[@]}"'
     assert_output "0"
 }
@@ -5615,8 +5578,6 @@ _seed_license() {
     assert_failure
     # the shared bundle action is release-only (#1745)
     run test -e "$ws/.github/actions/build-bundle"
-    assert_failure
-    run test -e "$ws/.claude/skills/tdd"
     assert_failure
     # written back so the prune is stable on the next upgrade
     run grep -x 'DEVKIT_FEATURES_DISABLED=release,skills' "$ws/.vig-os"

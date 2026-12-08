@@ -345,8 +345,8 @@ class TestBannerApplication:
         renovate = tmp_path / "renovate.json"
         renovate.write_text('{\n  "x": 1\n}\n')
         (tmp_path / ".claude").mkdir()
-        worktrees = tmp_path / ".claude" / "worktrees.json"
-        worktrees.write_text('{\n  "y": 2\n}\n')
+        settings = tmp_path / ".claude" / "settings.json"
+        settings.write_text('{\n  "y": 2\n}\n')
         precommit = tmp_path / ".pre-commit-config.yaml"
         precommit.write_text("repos: []\n")
         changelog = tmp_path / "CHANGELOG.md"
@@ -355,7 +355,7 @@ class TestBannerApplication:
         sync_manifest.apply_banners(tmp_path, {"renovate.json"})
 
         assert renovate.read_text() == '{\n  "x": 1\n}\n'
-        assert worktrees.read_text() == '{\n  "y": 2\n}\n'
+        assert settings.read_text() == '{\n  "y": 2\n}\n'
         assert "vigOS devkit" not in precommit.read_text()
         assert "vigOS devkit" not in changelog.read_text()
 
@@ -590,7 +590,6 @@ class TestManifestTransformedFlagCoversBanners:
         """Genuinely untransformed entries must keep the strict identity check."""
         sync_manifest = _load_sync_manifest()
         by_src = {entry.src: entry for entry in sync_manifest.MANIFEST}
-        assert not by_src[".claude/worktrees.json"].is_transformed
         assert not by_src[".gitmessage"].is_transformed
 
 

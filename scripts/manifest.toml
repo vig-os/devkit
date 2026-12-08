@@ -15,24 +15,12 @@ src = "docs/COMMIT_MESSAGE_STANDARD.md"
 [[entries]]
 src = "docs/DOWNSTREAM_RELEASE.md"
 
-# Agent skills/config live in .claude/ (SSoT, #626). They sync into the
-# downstream template under assets/workspace/.claude/. Workflow rules became
-# skills (synced below) and static principles moved into CLAUDE.md. The template
-# carries the same .claude/ payload: skills, agent-models.toml, and
-# worktrees.json. Command wrappers (.claude/commands/) are not synced — the
-# downstream template has no CLAUDE.md command table and never carried them.
+# Agent skills live in .claude/ (SSoT, #626) and sync into the downstream
+# template under assets/workspace/.claude/. Since 2.0.0 the set is the harness
+# role and pass skills (#2123, ADR-harness §6), scaffolded by the default-off
+# `harness` feature group.
 [[entries]]
 src = ".claude/skills/"
-transforms = [
-  { type = "Sed", pattern = "just test-image", replace = "just test", target = "code_verify/SKILL.md" },
-  { type = "Sed", pattern = "just test-image", replace = "just test", target = "design_plan/SKILL.md" },
-]
-
-[[entries]]
-src = ".claude/agent-models.toml"
-
-[[entries]]
-src = ".claude/worktrees.json"
 
 [[entries]]
 src = ".gitmessage"
@@ -115,14 +103,6 @@ transforms = [
   { type = "Sed", pattern = '-f "release-kind=candidate" \{\{ flags \}\}', replace = '-f "release-kind=candidate" -f "create-release={{ create-release }}" {{ flags }}' },
   { type = "RemoveBlock", start_pattern = "^# Pull image from registry", end_pattern = "^\\s+podman pull" },
   { type = "StripTrailingBlankLines" },
-]
-
-[[entries]]
-src = "justfile.worktree"
-dest = ".devcontainer/justfile.worktree"
-transforms = [
-  { type = "Sed", pattern = "uv run resolve-branch", replace = "resolve-branch" },
-  { type = "Sed", pattern = "uv run derive-branch-summary", replace = "derive-branch-summary" },
 ]
 
 # NOTE (#883): the scaffold's .pre-commit-config.yaml is no longer derived

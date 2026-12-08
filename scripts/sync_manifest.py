@@ -137,7 +137,6 @@ _BANNER_SKIP: frozenset[str] = frozenset(
         # Strict JSON — no comment syntax exists.
         "renovate.json",
         ".github/renovate-default.json",
-        ".claude/worktrees.json",
         ".claude/settings.json",
         ".pymarkdown",
         # The three JSONC scaffold files (.devcontainer/devcontainer.json,

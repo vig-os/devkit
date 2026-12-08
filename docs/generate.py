@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Generate documentation from narrative sources, skills, and just help output.
+"""Generate documentation from narrative sources and just help output.
 
 This script implements "docs as code" by generating documentation from:
 - Narrative markdown files (docs/narrative/)
-- Agent skill definitions (.claude/skills/*/SKILL.md frontmatter)
 - Just recipe help output (just --list)
 
 Single source of truth principle: the toolchain is defined by the Nix flake
-(`flake.nix` devTools); all skill metadata comes from SKILL.md frontmatter.
+(`flake.nix` devTools).
 """
 
 import re
@@ -17,7 +16,6 @@ from datetime import datetime
 from pathlib import Path
 
 import jinja2
-import yaml
 
 
 def get_just_help() -> str:
@@ -61,106 +59,6 @@ def get_release_date_from_changelog() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-SKILL_GROUP_ORDER = [
-    ("inception", "Inception (Project Bootstrap)"),
-    ("issue", "Issue Management"),
-    ("design", "Design (Interactive)"),
-    ("code", "Code (Interactive)"),
-    ("git", "Git & PR (Interactive)"),
-    ("pr", "Git & PR (Interactive)"),
-    ("ci", "CI"),
-    ("solve-and-pr", "Autonomous Launcher"),
-    ("worktree", "Autonomous Worktree Pipeline"),
-]
-
-SKILL_GROUP_INTROS = {
-    "inception": (
-        "Run when starting a new repo or major initiative. "
-        "Explores the problem space, scopes boundaries, validates architecture, "
-        "and decomposes the result into actionable issues."
-    ),
-    "solve-and-pr": (
-        "Interactive entry point to kick off autonomous work. "
-        "Launches a worktree where the agent runs design → plan → execute → verify → PR → CI "
-        "with no further human interaction. All progress is posted as issue comments."
-    ),
-    "worktree": (
-        "These are non-blocking counterparts of the interactive skills. "
-        "They run in a git worktree with no user prompts — designed for "
-        "`just worktree-start <issue>`. "
-        "**Do not invoke these directly in your editor session.** "
-        "They only work inside a worktree environment launched via `just`."
-    ),
-}
-
-
-def load_skills() -> list[dict]:
-    """Scan .claude/skills/*/SKILL.md and return parsed skill metadata.
-
-    Each entry has: name, trigger, description, group (prefix before underscore).
-    """
-    skills_dir = Path(__file__).parent.parent / ".claude" / "skills"
-    skills = []
-
-    if not skills_dir.is_dir():
-        print(f"Warning: Skills directory not found: {skills_dir}", file=sys.stderr)
-        return skills
-
-    for skill_file in sorted(skills_dir.glob("*/SKILL.md")):
-        text = skill_file.read_text()
-        if not text.startswith("---"):
-            continue
-        parts = text.split("---", 2)
-        if len(parts) < 3:
-            continue
-        meta = yaml.safe_load(parts[1])
-        if not meta or "name" not in meta:
-            continue
-
-        name = meta["name"]
-        skills.append(
-            {
-                "name": name,
-                "trigger": "/" + name.replace("_", "-"),
-                "description": meta.get("description", ""),
-                "group": name.split("_")[0],
-            }
-        )
-
-    return skills
-
-
-def group_skills(skills: list[dict]) -> list[dict]:
-    """Organize skills into ordered groups for the template."""
-    seen_headings: dict[str, dict] = {}
-    groups: list[dict] = []
-
-    for prefix, heading in SKILL_GROUP_ORDER:
-        if heading in seen_headings:
-            seen_headings[heading]["prefixes"].add(prefix)
-            continue
-        group = {
-            "heading": heading,
-            "intro": SKILL_GROUP_INTROS.get(prefix, ""),
-            "prefixes": {prefix},
-            "skills": [],
-        }
-        seen_headings[heading] = group
-        groups.append(group)
-
-    for skill in skills:
-        for group in groups:
-            if skill["group"] in group["prefixes"]:
-                group["skills"].append(skill)
-                break
-
-    # Drop the internal prefixes set before returning
-    for group in groups:
-        del group["prefixes"]
-
-    return [g for g in groups if g["skills"]]
-
-
 def generate_docs() -> bool:
     """Generate documentation from templates."""
     docs_dir = Path(__file__).parent
@@ -188,9 +86,6 @@ def generate_docs() -> bool:
 
     env.globals["include_narrative"] = include_narrative
 
-    # Load skills
-    skills = load_skills()
-
     # Context for templates
     context = {
         "project_name": "vigOS Development Environment",
@@ -198,8 +93,6 @@ def generate_docs() -> bool:
         "version": get_version_from_changelog(),
         "release_date": get_release_date_from_changelog(),
         "release_url": f"https://github.com/vig-os/devkit/releases/tag/{get_version_from_changelog()}",
-        # Skill data
-        "skill_groups": group_skills(skills),
     }
 
     # Generate each template
@@ -207,7 +100,6 @@ def generate_docs() -> bool:
         ("README.md.j2", "README.md"),
         ("CONTRIBUTING.md.j2", "CONTRIBUTING.md"),
         ("TESTING.md.j2", "TESTING.md"),
-        ("SKILL_PIPELINE.md.j2", "docs/SKILL_PIPELINE.md"),
     ]
 
     generated_count = 0

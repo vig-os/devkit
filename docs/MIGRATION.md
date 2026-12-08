@@ -232,8 +232,8 @@ the delivery mode above. Empty/absent resolves to the `gitflow` default:
   and tagged.
 
 The model is realized entirely at scaffold time — an anchored `dev -> main` render
-of the scaffolded workflows (`prepare-release`, `ci`, `codeql`, `sync-issues`),
-the branch-naming skill, and the pre-commit branch guard, plus a copy-exclude of
+of the scaffolded workflows (`prepare-release`, `ci`, `codeql`, `sync-issues`)
+and the pre-commit branch guard, plus a copy-exclude of
 the gitflow-only workflows (`sync-main-to-dev.yml`, `prepare-hotfix.yml` — with
 the `just prepare-hotfix` recipe dropped from `.devcontainer/justfile.gh`) —
 mirroring how `DEVKIT_MODE` is applied and
@@ -962,11 +962,16 @@ The nine groups:
   config). Disabling it also removes CodeQL/Scorecard claims and accepted
   findings from managed `SECURITY.md` at scaffold time.
 - `gh-templates` — `.github/ISSUE_TEMPLATE/` and `pull_request_template.md`.
-- `skills` — every `.claude/skills/` directory except `worktree_*` and
-  `harness_*` (the `harness_*` skills belong to the default-off `harness`
-  group below, so disabling `skills` never removes them).
-- `worktree` — the `.claude/skills/worktree_*` directories and
-  `.devcontainer/justfile.worktree`.
+- `skills` — every `.claude/skills/` directory except `harness_*` (the
+  `harness_*` skills belong to the default-off `harness` group below, so
+  disabling `skills` never removes them). Since 2.0.0 the template ships no
+  such directory: the 33 issue-workflow skills retired
+  ([ADR-harness §6](rfcs/ADR-harness.md#6-skills-and-retirement-2123),
+  [#2123](https://github.com/vig-os/devkit/issues/2123)). The name stays valid
+  as a tombstone; listing it prints a notice and changes nothing.
+- `worktree` — retired in 2.0.0 with the worktree pipeline (`just
+  worktree-start`, `.devcontainer/justfile.worktree` and the `worktree_*`
+  skills). Like `skills`, a valid tombstone name that ships nothing.
 - `devkit-upgrade` — the `devkit-upgrade.yml` self-polling upgrade workflow
   ([#1296](https://github.com/vig-os/devkit/issues/1296)). Disabling it (rather
   than the runtime `DEVKIT_AUTO_UPGRADE=false` knob) stops the file from shipping
@@ -1089,7 +1094,20 @@ The default-off groups:
 
 The two keys and the registry defaults together are the repo's effective
 feature set. An upgrade reads both keys from `.vig-os` before it rewrites the
-file, which is how it knows which groups were active at the previous pin.
+file, which is how it knows which groups were active at the previous pin. The
+defaults it combines them with are **today's** registry defaults, not those of
+the pinned release: that is exact as long as no group's default flips, which
+holds for `skills` and `worktree` (default-on throughout 1.x).
+
+**Retired group paths.** Upgrading from a 1.x pin prunes the retired skill
+directories and `.devcontainer/justfile.worktree` only where their group was
+active at that pin, as devkit shipped them there; if you had `skills` or
+`worktree` disabled, files of yours at those paths are kept. Like every retired
+path, the prune goes by the pin, not the content: an edited copy in an active
+group is pruned too. `.devcontainer/justfile.worktree` is also pruned in the
+container modes only. `.claude/agent-models.toml` and `.claude/worktrees.json`
+belonged to no group and are pruned for every 1.x pin. `--preview` lists the
+same deletions.
 
 **Preserved-class caveat.** The consumer-owned extension seams
 `release-extension.yml`, `prepare-release-extension.yml` and
@@ -2396,7 +2414,7 @@ development environment. S6 uses S4's shared validator; see the S4 pattern-file
 clarification in the [ADR Amendments](rfcs/ADR-site-agnostic-projects.md#decisions).
 Repository `.gitleaksignore` and `.gitleaks.toml` cannot suppress this hook.
 
-Linked git worktrees, including those made by `just worktree-start`, have no
+Linked git worktrees have no
 `.site/` at their root unless provisioned separately. Set `DEVKIT_LEAK_PATTERNS`
 to an absolute private file path or provide `.site/leak-patterns.toml` in each
 worktree to enable the check there.
