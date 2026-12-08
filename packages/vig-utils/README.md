@@ -401,8 +401,10 @@ printf '@AGENTS.md\n' > DIR/CLAUDE.md
 ### `harness context diff`
 
 Records one `context.prefix_changed` event when a push changed a file of the
-measured set: the auto-loaded `AGENTS.md`/`CLAUDE.md` files plus
-`context.prefix_files`, derived from each side's own config. The managed
+measured set: the auto-loaded `AGENTS.md`/`CLAUDE.md` files, every file their
+`@` imports reach (transitively; symlinks and paths outside the repository are
+not followed), plus `context.prefix_files`, derived from each side's own config.
+A file counts as changed when its content differs, even at the same size. The managed
 `harness-context.yml` workflow runs it on every push to the trunk.
 
 ```bash

@@ -1177,10 +1177,14 @@ directories are the union of:
 - `context.extra_dirs`.
 
 Prefix files are the root pair plus `context.prefix_files`, for example a
-shared skill list. The **measured set** is the auto-loaded files plus
-`context.prefix_files`: every file whose change costs cache, whether or not its
-name is `AGENTS.md` or `CLAUDE.md`. `context.prefix_changed` reports changes to
-any member of it.
+shared skill list. The **measured set** is the auto-loaded files, every file
+their `@` imports reach (transitively, each once, with R7's rules: a symlink, a
+path through a symlinked directory or one outside the repository is not
+followed), plus `context.prefix_files`: every file whose change costs cache,
+whether or not its name is `AGENTS.md` or `CLAUDE.md`. An imported file is
+loaded into the cached prefix like the file that imports it, as the budgets
+already count it (ruling on [#2185](https://github.com/vig-os/devkit/issues/2185)).
+`context.prefix_changed` reports changes to any member of it.
 
 **Guards** extend R7, which owns agent docs, so no new rule number is needed.
 They are mutation-tested like the other guards (§8). R7 checks that:
@@ -1265,9 +1269,12 @@ change that reaches the trunk, whoever merged it: the managed
   and exits 0 at once when the pushed branch is not the trunk (§5), so no
   branch literal is rendered at scaffold time.
 - It runs `harness context diff <before> <after>`, which derives the measured
-  set from the config at each side and compares the byte sizes of the union.
-  It emits one event when any of those files changed, so a change to a
-  `context.prefix_files` entry is measured like a change to the root pair.
+  set from the config at each side and compares the **content** of every file
+  of the union, not its byte size, so an edit of equal length counts (ruling on
+  [#2185](https://github.com/vig-os/devkit/issues/2185)). The event reports
+  the byte sizes of each changed file. It emits one event when any of those
+  files changed, so a change to a `context.prefix_files` entry or to an
+  imported file is measured like a change to the root pair.
 - `pr` and `approved` come from the PR associated with the pushed commit
   (`approved` is whether its body carries the marker). A direct push has no `pr`
   and `approved: false`.
