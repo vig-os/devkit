@@ -122,23 +122,36 @@ def test_container_modes_still_plan_the_image_run(tmp_path: Path, mode: str) -> 
     assert "flake " not in out
 
 
-def _pinned_run(
-    tmp_path: Path, mode: str, *args: str
-) -> subprocess.CompletedProcess[str]:
-    """A container-mode --force dry run of a repo pinned to 1.7.0."""
-    bindir, _ = _runtime_stubs(tmp_path, working=True)
+MANIFEST_LINE = "Devkit version from .vig-os manifest"
+
+
+def _pinned_project(tmp_path: Path, mode: str, pin: str) -> Path:
     project = _project(tmp_path, mode)
     (project / ".vig-os").write_text(
-        f"DEVKIT_MODE={mode}\nDEVKIT_VERSION=1.7.0\n", encoding="utf-8"
+        f"DEVKIT_MODE={mode}\nDEVKIT_VERSION={pin}\n", encoding="utf-8"
     )
-    argv = ["--dry-run", "--skip-preflight", "--force", *args, str(project)]
+    return project
+
+
+def _install(
+    tmp_path: Path, project: Path, *args: str
+) -> subprocess.CompletedProcess[str]:
+    bindir, _ = _runtime_stubs(tmp_path, working=True)
     return subprocess.run(
-        ["bash", str(INSTALL), *argv],
+        ["bash", str(INSTALL), "--dry-run", *args, str(project)],
         env=_env(bindir),
         capture_output=True,
         text=True,
         check=False,
     )
+
+
+def _pinned_run(
+    tmp_path: Path, mode: str, *args: str, pin: str = "1.7.0"
+) -> subprocess.CompletedProcess[str]:
+    """A --force dry run of a repo pinned to ``pin``, past the preflight guard."""
+    project = _pinned_project(tmp_path, mode, pin)
+    return _install(tmp_path, project, "--skip-preflight", "--force", *args)
 
 
 @pytest.mark.parametrize("mode", ["devcontainer", "both"])
@@ -148,19 +161,93 @@ def test_container_modes_honour_the_manifest_pin(tmp_path: Path, mode: str) -> N
     proc = _pinned_run(tmp_path, mode)
     out = proc.stdout + proc.stderr
     assert proc.returncode == 0, out
-    assert "Devkit version from .vig-os manifest: 1.7.0" in out
+    assert f"{MANIFEST_LINE}: 1.7.0" in out
     assert "ghcr.io/vig-os/devcontainer:1.7.0" in out
     assert "VIG_OS_VERSION=1.7.0" in out
     assert "devcontainer:latest" not in out
 
 
-def test_an_explicit_version_beats_the_manifest_pin(tmp_path: Path) -> None:
-    """Kills: the pin overriding --version, so no upgrade could cross it."""
-    proc = _pinned_run(tmp_path, "devcontainer", "--version", "2.0.0")
+@pytest.mark.parametrize(
+    ("version", "crossing"),
+    [("2.0.0", "crossing major 1 → 2"), ("1.8.0", None)],
+)
+def test_an_explicit_version_beats_the_manifest_pin(
+    tmp_path: Path, version: str, crossing: str | None
+) -> None:
+    """Kills: the pin overriding --version, so no upgrade could cross it, or a
+    major crossing going unannounced."""
+    proc = _pinned_run(tmp_path, "devcontainer", "--version", version)
     out = proc.stdout + proc.stderr
     assert proc.returncode == 0, out
-    assert "ghcr.io/vig-os/devcontainer:2.0.0" in out
+    assert f"ghcr.io/vig-os/devcontainer:{version}" in out
     assert "devcontainer:1.7.0" not in out
+    assert MANIFEST_LINE not in out
+    if crossing:
+        assert f"--version {version} is crossing major 1 → 2" in out
+    else:
+        assert "crossing major" not in out
+
+
+def test_an_explicit_latest_beats_the_manifest_pin(tmp_path: Path) -> None:
+    """Kills: ``--version latest`` read as "no --version", so the pin silently
+    wins over what the user typed."""
+    proc = _pinned_run(tmp_path, "devcontainer", "--version", "latest")
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert "ghcr.io/vig-os/devcontainer:latest" in out
+    assert "devcontainer:1.7.0" not in out
+    assert MANIFEST_LINE not in out
+    assert "--version latest overrides the .vig-os pin 1.7.0" in out
+
+
+@pytest.mark.parametrize("mode", ["devcontainer", "direnv"])
+@pytest.mark.parametrize(
+    ("pin", "image"),
+    [
+        ("v1.7.0", "v1.7.0"),
+        ("1.8.0-rc2", "1.8.0-rc2"),
+        ("latest", None),
+        ("1.0;x", "invalid"),
+        ("1.7 .0", "invalid"),
+    ],
+)
+def test_the_pin_is_held_to_the_release_tag_charset(
+    tmp_path: Path, mode: str, pin: str, image: str | None
+) -> None:
+    """Kills: a .vig-os pin outside ``[0-9A-Za-z._-]+`` reaching an image ref,
+    a flake ref or a sed replacement in any mode; ``latest`` counts as no pin."""
+    proc = _pinned_run(tmp_path, mode, pin=pin)
+    out = proc.stdout + proc.stderr
+    if image == "invalid":
+        assert proc.returncode == 1, out
+        assert (
+            f"Invalid DEVKIT_VERSION '{pin}' in {tmp_path / 'proj'}/.vig-os "
+            "(expected a release tag: [0-9A-Za-z._-]+)"
+        ) in out
+        return
+    assert proc.returncode == 0, out
+    if image is None:
+        assert MANIFEST_LINE not in out
+    else:
+        assert f"{MANIFEST_LINE}: {image}" in out
+        assert f"VIG_OS_VERSION={image}" in out
+
+
+def test_the_upgrade_branch_is_named_after_the_pin(tmp_path: Path) -> None:
+    """Kills: the preflight guard suggesting chore/devkit-upgrade-latest for a
+    pinned repo, because it ran before the pin was applied."""
+    project = _pinned_project(tmp_path, "devcontainer", "1.7.0")
+    git = ["git", "-c", "user.email=t@example.com", "-c", "user.name=T"]
+    subprocess.run([*git, "init", "-q", "-b", "main", str(project)], check=True)
+    disable_git_auto_maintenance(project)
+    subprocess.run([*git, "-C", str(project), "add", "-A"], check=True)
+    subprocess.run([*git, "-C", str(project), "commit", "-qm", "c"], check=True)
+    subprocess.run([*git, "-C", str(project), "checkout", "-q", "--detach"], check=True)
+    proc = _install(tmp_path, project, "--force")
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 1, out
+    assert "refusing to upgrade on a detached HEAD" in out
+    assert "switch -c chore/devkit-upgrade-1.7.0" in out
 
 
 def _gnu_sed() -> bool:

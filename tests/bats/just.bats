@@ -94,6 +94,22 @@ EOF
 }
 
 
+@test "version-check manual upgrade command passes the latest --version (#2139)" {
+    # install.sh --force without --version re-applies the .vig-os pin, so a
+    # bare one-liner would leave the user on the old release and the notice
+    # would fire again. Run notify_update itself in a repo without the
+    # devkit-upgrade workflow (the manual-command branch).
+    local script="$PWD/assets/workspace/.devcontainer/scripts/version-check.sh"
+    local scripts="$BATS_TEST_TMPDIR/repo/.devcontainer/scripts"
+    mkdir -p "$scripts"
+    run bash -c "$(awk '/^notify_update\(\) \{/,/^\}/' "$script")
+SCRIPT_DIR='$scripts' BOLD='' CYAN='' YELLOW='' GREEN='' NC=''
+notify_update 1.7.0 1.8.0"
+    assert_success
+    assert_output --partial "install.sh | bash -s -- --force --version 1.8.0 ."
+}
+
+
 @test "release recipes dispatch their workflow from the expected ref" {
     # recipe:expected-REF table; prepare-release cuts from dev, the rest act on
     # the release branch.
