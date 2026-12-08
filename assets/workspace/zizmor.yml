@@ -80,6 +80,7 @@ rules:
   unpinned-images:
     ignore:
       - ci.yml
+      - harness-context.yml
       - prepare-hotfix.yml
       - prepare-release.yml
       - promote-release.yml
