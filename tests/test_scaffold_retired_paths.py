@@ -29,6 +29,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from tests.workflow_scaffold import INIT_WORKSPACE, WORKSPACE, scaffold
 
 if TYPE_CHECKING:
@@ -305,13 +307,99 @@ def test_preview_lists_exactly_the_guarded_prune(tmp_path: Path) -> None:
     assert not [rel for rel in GROUP_RETIRED if rel in disabled.stdout]
 
 
-def test_the_retired_group_names_stay_valid(tmp_path: Path) -> None:
-    """``skills`` and ``worktree`` are tombstones: valid, and say so."""
+def _tombstone_run(tmp_path: Path, pin: str, *, preview: bool = False) -> str:
     manifest = "DEVKIT_FEATURES_DISABLED=skills,worktree\n"
     seed = tmp_path / "seed"
     seed.mkdir()
-    (seed / ".vig-os").write_text(f"DEVKIT_VERSION=2.0.0\n{manifest}")
-    proc = scaffold(tmp_path, seed=seed, name="tomb")
+    (seed / ".vig-os").write_text(f"DEVKIT_VERSION={pin}\n{manifest}")
+    proc = scaffold(tmp_path, seed=seed, name="tomb", preview=preview)
     assert proc.returncode == 0, proc.stderr
     assert "'skills' retired in 2.0.0" in proc.stdout
     assert "'worktree' retired in 2.0.0" in proc.stdout
+    return proc.stdout
+
+
+def test_the_retired_group_names_may_be_dropped_from_a_2x_pin(tmp_path: Path) -> None:
+    """``skills`` and ``worktree`` are tombstones: valid, and say so.
+
+    From a 2.x pin the keys guard nothing any more, so dropping them is safe.
+    """
+    out = _tombstone_run(tmp_path, "2.0.0")
+    assert "DEVKIT_FEATURES_DISABLED=skills is a no-op you may drop" in out
+    assert "keep DEVKIT_FEATURES_DISABLED" not in out
+
+
+@pytest.mark.parametrize("preview", [False, True], ids=["upgrade", "preview"])
+def test_the_retired_group_names_must_be_kept_from_a_1x_pin(
+    tmp_path: Path, preview: bool
+) -> None:
+    """Below 2.0.0 the key is what keeps the consumer's same-named files.
+
+    Dropping it before the adoption merges would make the next upgrade from
+    the 1.x pin prune them, so the notice says to keep it.
+    """
+    out = _tombstone_run(tmp_path, LAST_1X, preview=preview)
+    assert (
+        "keep DEVKIT_FEATURES_DISABLED=skills until this upgrade is merged: "
+        "it protects your same-named files" in out
+    )
+    assert "you may drop" not in out
+
+
+def _with_extras(seed: Path) -> Path:
+    """Add a consumer file inside a retired skill dir, and the README devkit
+    shipped in ``inception_explore``."""
+    (seed / ".claude/skills/tdd/notes.md").write_text("# my notes\n")
+    (seed / ".claude/skills/inception_explore/README.md").write_text(
+        "<!-- Managed by vigOS devkit — regenerated on upgrade -->\n# Inception\n"
+    )
+    return seed
+
+
+def test_a_consumer_file_in_a_retired_skill_dir_survives(tmp_path: Path) -> None:
+    """The prune removes only the files devkit shipped (ADR-harness §6).
+
+    ``SKILL.md`` goes; the consumer's own file and so the directory stay, and
+    the run names what it left behind.
+    """
+    seed = _with_extras(_group_seed(tmp_path, ""))
+    proc = scaffold(tmp_path, seed=seed, name="extra")
+    assert proc.returncode == 0, proc.stderr
+    tree = tmp_path / "extra"
+    assert not (tree / ".claude/skills/tdd/SKILL.md").exists()
+    assert (tree / ".claude/skills/tdd/notes.md").read_text() == "# my notes\n"
+    assert ".claude/skills/tdd/notes.md" in proc.stdout
+    # Every other retired skill dir held only devkit's files and is gone,
+    # the README devkit shipped in inception_explore included.
+    assert _left(tree) == {".claude/skills/tdd"}
+
+
+def test_a_symlinked_retired_skill_dir_is_never_followed(tmp_path: Path) -> None:
+    """A skill dir that is a symlink is the consumer's: nothing through it goes."""
+    seed = _group_seed(tmp_path, "")
+    target = tmp_path / "elsewhere"
+    (seed / ".claude/skills/tdd").rename(target)
+    (seed / ".claude/skills/tdd").symlink_to(target)
+    proc = scaffold(tmp_path, seed=seed, name="link")
+    assert proc.returncode == 0, proc.stderr
+    assert (target / "SKILL.md").is_file()
+    assert (tmp_path / "link/.claude/skills/tdd").is_symlink()
+
+
+def test_preview_lists_exactly_the_files_and_dirs_deleted(tmp_path: Path) -> None:
+    """--preview names each deleted file, each directory the prune empties,
+    and no file of the consumer's."""
+    seed = _with_extras(_group_seed(tmp_path, ""))
+    proc = scaffold(tmp_path, seed=seed, name="pv", preview=True)
+    assert proc.returncode == 0, proc.stderr
+    deleted = [
+        line.split()[1]
+        for line in proc.stdout.splitlines()
+        if line.strip().startswith("✗  .claude/skills/")
+    ]
+    names = [n for names in RETIRED_SKILLS.values() for n in names]
+    expected = {f".claude/skills/{n}/SKILL.md" for n in names}
+    expected |= {".claude/skills/inception_explore/README.md"}
+    expected |= {f".claude/skills/{n}/" for n in names if n != "tdd"}
+    assert set(deleted) == expected
+    assert ".claude/skills/tdd/notes.md" not in [d.rstrip("/") for d in deleted]
