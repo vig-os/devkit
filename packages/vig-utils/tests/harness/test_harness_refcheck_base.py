@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import yaml
-from harness_fixtures import git
+from harness_fixtures import SHARD_17, drop_object, git, maintain_in_foreground
 from test_harness_refcheck import ADR1, INDEX, ITEMS, ONE_ROW, commit, failures, item
 from test_harness_refcheck import make as make_repo
 
@@ -56,8 +56,7 @@ def test_r10_an_unreadable_diff_fails_closed(tmp_path, capsys):
     The renamed file's base blob is gone, so rename detection cannot read it.
     """
     make(tmp_path, "R10", **{"src/core/b.py": "line\n" * 20})
-    blob = git(tmp_path, "rev-parse", "HEAD:src/core/b.py")
-    (tmp_path / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    blob = drop_object(tmp_path, "HEAD:src/core/b.py")
     git(tmp_path, "mv", "src/core/b.py", "src/core/c.py")
     (tmp_path / "src/core/c.py").write_text("line\n" * 19 + "other\n")
     (found,) = failures(tmp_path, capsys, "--base", "HEAD")
@@ -68,12 +67,20 @@ def test_r10_an_unreadable_diff_fails_closed(tmp_path, capsys):
 def test_r6_base_items_that_cannot_be_read_fail_closed(tmp_path, capsys):
     """Kills: an unreadable base item file read as "no keys on the base"."""
     make(tmp_path, "R6")
-    blob = git(tmp_path, "rev-parse", f"HEAD:{ITEMS}")
-    (tmp_path / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    drop_object(tmp_path, f"HEAD:{ITEMS}")
     (found,) = failures(tmp_path, capsys, "--base", "HEAD")
     assert found == f"R6: {ITEMS}: cannot read blob at " + git(
         tmp_path, "rev-parse", "HEAD"
     )
+
+
+def test_the_fixture_repo_keeps_its_objects_loose(tmp_path, monkeypatch):
+    """Kills: auto-maintenance packing the fixture repo (#2181), which leaves the
+    unreadable-object cases no loose object file to delete."""
+    maintain_in_foreground(monkeypatch)
+    make(tmp_path, "R6", **SHARD_17)
+    for path in SHARD_17:
+        drop_object(tmp_path, f"HEAD:{path}")
 
 
 # --- R6 -----------------------------------------------------------------------
