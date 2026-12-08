@@ -24,6 +24,7 @@ import pytest
 import yaml
 
 from tests.test_scaffold_feature_groups import _run, _seeded, _tree_diff
+from tests.test_scaffold_harness_skills import SKILLS as HARNESS_SKILLS
 from tests.workflow_scaffold import scaffold
 
 MANAGED = ("justfile.harness", ".github/workflows/harness-context.yml")
@@ -112,6 +113,8 @@ def test_disabled_ships_no_harness_path_but_the_two_unconditional_lines(
 def test_enabling_adds_exactly_the_group_paths(tmp_path: Path) -> None:
     """Enabled minus disabled is the group's paths plus the manifest line.
 
+    The group's paths include the role and pass skill directories (#2123).
+
     The managed-path list differs too: it names the group's managed file. So a
     disabled consumer sees no harness change beyond the two unconditional lines,
     which both trees carry.
@@ -128,6 +131,7 @@ def test_enabling_adds_exactly_the_group_paths(tmp_path: Path) -> None:
             "docs/process",
             "docs/tracking",
             *MANAGED,
+            *(f".claude/skills/{name}" for name in HARNESS_SKILLS),
         ]
     )
     for rel in (*MANAGED, *SEEDS, *BARE_SEEDS):
