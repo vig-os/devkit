@@ -30,7 +30,9 @@ config (at ``--base`` when given) and the files from the working tree:
    fails;
 4. **volatile files:** no auto-loaded file imports (``@path``,
    :func:`.markdown.imports`) or embeds (image syntax ``![..](target)``,
-   resolved like a link) a path matching a ``context.volatile`` glob. Imports
+   resolved like a link) a path matching a ``context.volatile`` glob, compared
+   case-insensitively (fail closed: a case-insensitive file system loads
+   ``docs/now.md`` as ``docs/NOW.md``). Imports
    resolve against the importing file's directory; ``@~/…``, absolute paths and
    paths that leave the repository are outside it and ignored. Imports are
    followed through every imported file in the repository, each once, since
@@ -145,12 +147,12 @@ class Layout:
         fails and is not followed. Only imported files in the repository are
         followed; an embed is checked, never followed.
         """
-        globs = self.settings["volatile"]
+        globs = [glob.lower() for glob in self.settings["volatile"]]
         failures, loaded = [], list(start)
         for path in loaded:
             for line, verb, target in _references(path, self.text(path)):
                 where = f"{path}:{line}: {verb} {target}"
-                if match_any(target, globs):
+                if match_any(target.lower(), globs):
                     failures.append(f"{where}, which is in context.volatile")
                 elif _linked(self.tree, target):
                     failures.append(f"{where}, which is a symlink; {_ITSELF[verb]}")

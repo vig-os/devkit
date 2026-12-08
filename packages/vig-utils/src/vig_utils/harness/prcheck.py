@@ -1,9 +1,7 @@
 """``harness prcheck``: the PR rules of ADR-harness §5.
 
 A rule runs iff it is listed in ``prcheck.rules``; an unlisted rule prints
-``<rule>: disabled``. ``context_marker`` (§7) lands with #2124; until then it
-fails when listed with ``listed but not implemented yet``, so a rule never
-silently passes.
+``<rule>: disabled``.
 
 **Inputs.** ``--base <ref>`` is the PR's base branch, ``--head <ref>`` (default
 ``HEAD``) its head commit, ``--body-file`` the PR body (``-`` reads stdin) and
@@ -74,6 +72,15 @@ counts it, failing closed. Without ``--pr`` (a local run before the PR exists)
 the PR is not looked up and counts as one more, never as an owner. ``gh``
 missing, failing, or listing 1000 open PRs or more fails closed.
 
+**context_marker** (§7): a PR that changes a prefix file, the root ``AGENTS.md``
+or ``CLAUDE.md`` or a ``context.prefix_files`` path (both paths of a rename,
+deletions included), carries a prose line in its body starting with
+``context.approval_marker`` (:func:`.prbody.carries_marker`). Both settings
+come from the base. Each ``context.prefix_files`` entry is a normalised path
+(the schema rejects ``./x``, ``a//b``, ``x/`` and the like), so it compares
+with git's paths as written. The marker is evidence of the owner's approval, not a
+lock; nested context files need none.
+
 **Telemetry.** Every run whose base and head resolve appends one
 ``harness.prcheck`` event (ADR-harness §3), stamped from the base: ``outcome``
 (``error`` when an input cannot be read), ``failures`` (rule id to count, on
@@ -102,10 +109,11 @@ from typing import TYPE_CHECKING
 
 from vig_utils.harness.check import fail
 from vig_utils.harness.config import load_config
+from vig_utils.harness.context import AGENTS, CLAUDE
 from vig_utils.harness.emit import record
 from vig_utils.harness.errors import ConfigError
 from vig_utils.harness.globs import match_any
-from vig_utils.harness.prbody import implements_like, parse_body
+from vig_utils.harness.prbody import carries_marker, implements_like, parse_body
 from vig_utils.harness.source import GitRef
 from vig_utils.harness.stamp import manifest_value
 from vig_utils.harness.tracking import Tracking, floor_failure, load_tracking
@@ -121,7 +129,6 @@ if TYPE_CHECKING:
 
 PROG = "harness prcheck"
 EVENT = "harness.prcheck"
-UNIMPLEMENTED = "listed but not implemented yet"
 RULE_IDS = ("scope", "edge_items", "size_cap", "open_pr_cap", "context_marker")
 GH_LIMIT = 1000
 _MODULE = re.compile(r"(?:[^*]*/)?([^*/]+)/\*\*")
@@ -150,6 +157,7 @@ class Pr:
     new: Tracking
     body: Body
     number: int | None
+    text: str
 
     @cached_property
     def paths(self) -> list[str]:
@@ -471,11 +479,28 @@ def open_pr_cap(pr: Pr) -> list[str]:
     ]
 
 
+# --- context_marker ---------------------------------------------------------------
+
+
+def context_marker(pr: Pr) -> list[str]:
+    settings = pr.config.harness["context"]
+    prefix = {AGENTS, CLAUDE, *settings["prefix_files"]}
+    marker = settings["approval_marker"]
+    if carries_marker(pr.text, marker):
+        return []
+    return [
+        f"{path} is a prefix file; the PR body needs a line starting with {marker}"
+        for path in pr.paths
+        if path in prefix
+    ]
+
+
 RULES: dict[str, Callable[[Pr], list[str]]] = {
     "scope": scope,
     "edge_items": edge_items,
     "size_cap": size_cap,
     "open_pr_cap": open_pr_cap,
+    "context_marker": context_marker,
 }
 
 
@@ -505,7 +530,7 @@ def load_pr(
     stats = fork.numstat(head)
     old, new = load_tracking(base, config), load_tracking(head, config)
     parsed = parse_body(body, config.harness["adr"]["ref_prefix"])
-    return Pr(config, base, fork, head, stats, old, new, parsed, number)
+    return Pr(config, base, fork, head, stats, old, new, parsed, number, body)
 
 
 def _warn(message: str) -> None:
@@ -536,7 +561,7 @@ def _run_rules(pr: Pr) -> tuple[list[str], dict[str, int], bool]:
         found = []
         if rule in listed:
             try:
-                found = RULES[rule](pr) if rule in RULES else [UNIMPLEMENTED]
+                found = RULES[rule](pr)
             except ConfigError as error:
                 found, errored = error.errors, True
         print(

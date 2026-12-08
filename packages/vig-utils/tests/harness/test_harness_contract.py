@@ -76,6 +76,12 @@ def test_contract_minor_and_opaque_namespaces_are_accepted():
         ("x-team: 3\n", "$.x-team: 3 is not of type 'object'"),
         ("refcheck: {rules: [R11]}\n", "'R11' is not one of"),
         ("tracking: {dir: ../elsewhere}\n", "$.tracking.dir: '../elsewhere' does not"),
+        # ADR §7: prefix files are compared with git's paths, so only the
+        # normalised spelling is accepted (#2124).
+        *(
+            (f"context: {{prefix_files: ['{p}']}}\n", f"'{p}' does not match")
+            for p in ("./docs/x.md", "docs/./x.md", "docs//x.md", "docs/", ".")
+        ),
         # ADR §5: `land` refuses release heads; `release` is not accepted.
         (
             "land: {head_types: [release]}\n",

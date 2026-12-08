@@ -62,16 +62,6 @@ def test_a_missing_body_file_fails_closed(tmp_path, capsys):
     assert "none.md: cannot read" in capsys.readouterr().err
 
 
-def test_context_marker_listed_fails_until_it_ships(tmp_path, capsys):
-    """Kills: the §7 rule (#2124) listed but silently passing."""
-    rule = "context_marker"
-    make(tmp_path, rule)
-    change(tmp_path)
-    code, out, found = run(tmp_path, capsys, "")
-    assert found == [f"{rule}: listed but not implemented yet"]
-    assert f"{rule}: failed" in out.splitlines()
-
-
 def test_every_run_records_a_valid_prcheck_event(tmp_path, capsys):
     """Kills: telemetry missing a field, or carrying free text or logins."""
     make(tmp_path)

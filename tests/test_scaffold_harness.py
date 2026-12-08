@@ -28,12 +28,16 @@ from tests.workflow_scaffold import scaffold
 
 MANAGED = ("justfile.harness",)
 SEEDS = (
+    "AGENTS.md",
     "docs/process/harness.yaml",
     "docs/process/ownership.yaml",
     "docs/process/operating-model.md",
     "docs/tracking/milestones.yaml",
     "docs/tracking/now.yaml",
 )
+# Seeds that carry no banner (ADR-harness §7): the CLAUDE.md shim is only its
+# import line, and harness render owns docs/NOW.md whatever it holds.
+BARE_SEEDS = ("CLAUDE.md", "docs/NOW.md")
 PLAIN = "DEVKIT_VERSION=1.0.0\n"
 ENABLED = "DEVKIT_VERSION=1.0.0\nDEVKIT_FEATURES_ENABLED=harness\n"
 IMPORT_LINE = "import? 'justfile.harness'"
@@ -97,7 +101,7 @@ def test_disabled_ships_no_harness_path_but_the_two_unconditional_lines(
     tmp_path: Path,
 ) -> None:
     tree = _tree(tmp_path, "plain", PLAIN)
-    for rel in (*MANAGED, *SEEDS):
+    for rel in (*MANAGED, *SEEDS, *BARE_SEEDS):
         assert not (tree / rel).exists(), rel
     assert not (tree / "docs/process").exists()
     assert not (tree / "docs/tracking").exists()
@@ -115,9 +119,18 @@ def test_enabling_adds_exactly_the_group_paths(tmp_path: Path) -> None:
     _tree(tmp_path, "plain", PLAIN)
     enabled = _tree(tmp_path, "enabled", ENABLED)
     assert _tree_diff(tmp_path / "plain", enabled) == sorted(
-        [".vig-os", ".vig-os.managed", "docs/process", "docs/tracking", *MANAGED]
+        [
+            ".vig-os",
+            ".vig-os.managed",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "docs/NOW.md",
+            "docs/process",
+            "docs/tracking",
+            *MANAGED,
+        ]
     )
-    for rel in (*MANAGED, *SEEDS):
+    for rel in (*MANAGED, *SEEDS, *BARE_SEEDS):
         assert (enabled / rel).is_file(), rel
 
 
@@ -142,6 +155,49 @@ def test_seeds_carry_the_seeded_banner_and_the_recipes_the_managed_one(
     assert (
         (tree / "justfile.harness").read_text().startswith("# Managed by vigOS devkit")
     )
+
+
+def test_the_context_seeds_are_the_shim_and_a_rendered_now_page(
+    tmp_path: Path,
+) -> None:
+    """The shim is exactly its import line (R7's first-line rule), and the NOW
+    seed is what ``harness render`` writes from the seeds, so a fresh consumer's
+    ``render --check`` never reports the NOW page as drifted."""
+    tree = _committed(_tree(tmp_path, "enabled", ENABLED))
+    assert (tree / "CLAUDE.md").read_text() == "@AGENTS.md\n"
+    proc = _harness(tree, "render", "--check")
+    # The roadmap and matrix are not seeded; only the NOW page must be current.
+    assert "docs/NOW.md" not in proc.stdout + proc.stderr
+    assert "docs/ROADMAP.md: out of date" in proc.stderr
+    assert "{{" not in (tree / "docs/NOW.md").read_text()
+
+
+def test_a_fresh_consumer_passes_r7_once_it_lists_it(tmp_path: Path) -> None:
+    """ADR §7: a fresh consumer whose seeds were all written can list R7 in
+    its adoption PR; the root AGENTS.md seed fits its budget and holds no
+    generated block."""
+    tree = _tree(tmp_path, "enabled", ENABLED)
+    harness = tree / "docs/process/harness.yaml"
+    seeded = harness.read_text()
+    assert "rules: [R1, R2, R3, R4, R6, R9, R10]" in seeded
+    harness.write_text(seeded.replace("R6, R9, R10]", "R6, R7, R9, R10]"))
+    proc = _harness(_committed(tree), "refcheck", "--base", "HEAD")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "R7: ok" in proc.stdout.splitlines()
+
+
+def test_an_existing_claude_md_is_never_overwritten(tmp_path: Path) -> None:
+    """A consumer's own root CLAUDE.md (not a shim) is theirs: the seed is
+    written only when absent, and disabling never prunes it."""
+    seed = _seeded(tmp_path, "own", ENABLED)
+    (seed / "CLAUDE.md").write_text("# My rules\n")
+    _rescaffold(tmp_path, seed, "own-tree")
+    tree = tmp_path / "own-tree"
+    assert (tree / "CLAUDE.md").read_text() == "# My rules\n"
+    assert (tree / "AGENTS.md").is_file()
+    (tree / ".vig-os").write_text(PLAIN)
+    _rescaffold(tmp_path, tree, "disabled")
+    assert (tmp_path / "disabled/CLAUDE.md").read_text() == "# My rules\n"
 
 
 def test_the_now_source_is_stamped_with_the_scaffold_date(tmp_path: Path) -> None:
@@ -182,7 +238,7 @@ def test_an_unedited_now_source_keeps_its_first_date_across_an_upgrade(
 
 def test_an_upgrade_never_overwrites_edited_seeds(tmp_path: Path) -> None:
     first = _tree(tmp_path, "first", ENABLED)
-    edited = {rel: f"# consumer edit of {rel}\n" for rel in SEEDS}
+    edited = {rel: f"# consumer edit of {rel}\n" for rel in (*SEEDS, *BARE_SEEDS)}
     for rel, text in edited.items():
         (first / rel).write_text(text)
     (first / "justfile.harness").write_text("# stale local edit\n")
@@ -211,7 +267,7 @@ def test_disabling_prunes_the_recipes_and_keeps_the_seeds(tmp_path: Path) -> Non
     proc = _rescaffold(tmp_path, first, "second")
     second = tmp_path / "second"
     assert not (second / "justfile.harness").exists()
-    for rel in SEEDS:
+    for rel in (*SEEDS, *BARE_SEEDS):
         assert (second / rel).is_file(), rel
     assert "Pruning justfile.harness for feature 'harness' (not enabled)" in proc.stdout
     assert (
@@ -332,7 +388,6 @@ def _committed(tree: Path) -> Path:
     """The tree after the MIGRATION.md adoption steps, committed as the base."""
     (tree / "docs/adr").mkdir()
     (tree / "docs/adr/README.md").write_text("# ADR index\n")
-    (tree / "AGENTS.md").write_text("# Agents\n")
     _git(tree, "init", "-q")
     _git(tree, "add", "-A")
     _git(tree, "commit", "-q", "-m", "scaffold")
@@ -354,7 +409,14 @@ def test_the_list_holds_exactly_the_sorted_managed_files(tmp_path: Path) -> None
         "SECURITY.md",
     ):
         assert rel in listed, rel
-    for rel in (*SEEDS, "README.md", "CHANGELOG.md", ".vig-os", MANAGED_LIST):
+    for rel in (
+        *SEEDS,
+        *BARE_SEEDS,
+        "README.md",
+        "CHANGELOG.md",
+        ".vig-os",
+        MANAGED_LIST,
+    ):
         assert rel not in listed, rel
 
 

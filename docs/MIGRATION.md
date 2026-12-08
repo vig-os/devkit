@@ -1031,9 +1031,15 @@ The default-off groups:
   - the seeds `docs/process/harness.yaml` (the contract-1 defaults of ADR §2),
     `docs/process/ownership.yaml`, `docs/process/operating-model.md`,
     `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its
-    `updated` date is stamped with the scaffold date). Like
+    `updated` date is stamped with the scaffold date), and the context seeds
+    of ADR §7: the root `AGENTS.md`, a root `CLAUDE.md` holding only
+    `@AGENTS.md`, and `docs/NOW.md` (which `harness render` rewrites). Like
     `justfile.project` they are written once when absent and never
-    overwritten, and disabling the group never prunes them.
+    overwritten (an existing root `CLAUDE.md` stays yours), and disabling the
+    group never prunes them. A consumer that enabled `harness` before the
+    release that added the context seeds gets `docs/NOW.md` on its next
+    upgrade, stamped with the upgrade date: run `just roadmap` (`harness
+    render`) once afterwards so it shows the current state.
 
   Two lines reach **every** consumer, enabled or not: the managed root
   `justfile` carries `import? 'justfile.harness'` (just loads fine without the

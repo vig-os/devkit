@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **harness: context seeds and prcheck `context_marker`** ([#2124](https://github.com/vig-os/devkit/issues/2124))
+  - Enabling `harness` now also seeds the root `AGENTS.md`, a root `CLAUDE.md` holding only `@AGENTS.md`, and `docs/NOW.md`; like the other seeds they are written once when absent, so an existing root `CLAUDE.md` is never overwritten, and disabling the group never prunes them
+  - `harness prcheck` runs `context_marker` when listed: a PR that changes the root `AGENTS.md` or `CLAUDE.md` or a `context.prefix_files` path needs a body line starting with `context.approval_marker` (default `Owner-approved-context:`), both read from the base; renames count by both paths, and `context.prefix_files` entries must be normalised paths (`./x` or `x/` is rejected)
+  - R7 compares resolved import and embed paths against `context.volatile` case-insensitively, so `@docs/now.md` fails like `@docs/NOW.md`
+  - The seeded `refcheck.rules` comment now says why R5, R7 and R8 are unlisted
+
 - **harness: refcheck R7, the context layout guards** ([#2124](https://github.com/vig-os/devkit/issues/2124))
   - `harness refcheck` now runs R7 when it is listed in `refcheck.rules`: the root and every context directory (where a live ADR `Scope` glob, an `ownership.yaml` `area_paths` glob or `context.extra_dirs` roots) must hold an `AGENTS.md` and a `CLAUDE.md` whose first non-blank line is `@AGENTS.md`
   - The pair, with the files it imports, stays within `context.root_max_lines` at the root and `context.nested_max_lines` elsewhere; generated blocks (`<!-- harness:<name>:begin -->` … `end -->`) appear only in nested files and pair up there; no auto-loaded file imports (`@path`, followed through imported files) or embeds (`![..](path)`) a `context.volatile` file or a symlink; and with `context.path_max_bytes` set, the loaded bytes along each root-to-directory path, imports included, stay within it

@@ -52,7 +52,7 @@ adr:
   index: docs/adr/README.md
   amendment_heading: "## Amendment"
 refcheck:
-  rules: [R1, R2, R3, R4, R6, R9, R10]  # the seed omits R7; ADR-harness §7 says when to list it
+  rules: [R1, R2, R3, R4, R6, R9, R10]  # R5, R8: set their inputs below first; list R7 once the context layout passes (ADR-harness §7)
   markdown: {include: ["**/*.md"], exclude: ["CHANGELOG.md"]}
   source_roots: [src, tests, docs]
   probe_index: null  # {file: docs/probes.md, glob: "probes/**"}; required when R5 is listed

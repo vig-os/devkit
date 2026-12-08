@@ -214,7 +214,7 @@ tracking:   {dir: docs/tracking, now_source: docs/tracking/now.yaml, sync_issues
              vocabulary: {kinds: {add: []}, statuses: {add: []}, severities: {add: []}, methods: {add: []}}}
 adr:        {dir: docs/adr, name_pattern: '^(\d{4})-[a-z0-9-]+\.md$', ref_prefix: "ADR-",
              index: docs/adr/README.md, amendment_heading: "## Amendment"}
-refcheck:   {rules: [R1, R2, R3, R4, R6, R9, R10],   # the seed omits R7; §7 says when to list it
+refcheck:   {rules: [R1, R2, R3, R4, R6, R9, R10],   # R5, R8: null inputs; §7 says when to list R7
              markdown: {include: ["**/*.md"], exclude: ["CHANGELOG.md"]},
              source_roots: [src, tests, docs],
              probe_index: null,   # {file: docs/probes.md, glob: "probes/**"}; required when R5 is listed
@@ -1150,7 +1150,8 @@ without the import fails R7 with the migration step: move its content into
 fail a consumer's gate at once, and the seed cannot know whether an existing
 root `CLAUDE.md` is a shim, whether the root `AGENTS.md` fits its budget, or
 whether every context directory has its files. So the seed lists every rule
-except R7, and the seeded `harness.yaml` names R7 in a comment. Listing R7 is
+except R5, R7 and R8 (R5 and R8 need inputs that are null by default), and the
+seeded `harness.yaml` names R7 in a comment. Listing R7 is
 the last step of the context layout in the MIGRATION "Adopting the harness"
 section, after the root files are converted and the folder files exist. A fresh
 consumer whose seeds were all written can list it in the adoption PR itself.
@@ -1223,9 +1224,14 @@ terms the guards use:
   auto-loaded bytes in the root plus in every context directory that is an
   ancestor of it, itself included, with the bytes of the files they import
   (each file once along the path).
-- **Template.** `harness context template <dir>` prints an `AGENTS.md` for the
-  consumer to write; a nested one holds the empty governing-ADRs block, and the
-  root's holds no generated block.
+- **Case.** R7 compares the import and embed paths it resolves against the
+  `context.volatile` globs case-insensitively. A case-insensitive file system
+  (macOS) loads `docs/now.md` as `docs/NOW.md`; the comparison fails closed,
+  and a false positive costs only a rename.
+
+`harness context template <dir>` prints an `AGENTS.md` for the consumer to
+write; a nested one holds the empty governing-ADRs block, and the root's holds
+no generated block.
 
 **Change discipline.** A PR that changes a prefix file flushes every agent's
 cache, so the `context_marker` prcheck rule requires a line starting with
