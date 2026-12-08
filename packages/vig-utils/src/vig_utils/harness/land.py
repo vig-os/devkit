@@ -17,8 +17,10 @@
    is a red gate. Then every context in ``gate.contexts`` must have passed at
    that SHA, as a commit status (its latest state ``success``) or a check run
    (its newest run ``completed`` with conclusion ``success``). A missing,
-   pending or skipped context is not a pass. ``land`` does not wait for hosted
-   CI: run it once the checks have finished;
+   failed, neutral or skipped context is a red gate. ``land`` does not wait
+   for hosted CI: a pending context is not a pass either, and is reported as
+   a gate still running, to re-run ``land`` when it settles (the outcome stays
+   ``gate_red``);
 4. re-reads the head, and refuses with ``head_moved`` when it changed;
 5. merges with ``gh pr merge --match-head-commit <sha> --<gate.merge_method>``
    and reads the merge commit back;
@@ -98,14 +100,29 @@ def _rows(shell: cilocal.Shell, root: Path, gate: cilocal.Gate, path: str, jq: s
         yield row
 
 
-def passed_contexts(shell: cilocal.Shell, root: Path, gate: cilocal.Gate) -> set[str]:
-    """The contexts whose every source passed at the head SHA."""
-    results: dict[str, list[bool]] = {}
+def _status_state(row: dict) -> str:
+    state = row.get("state")
+    return "pass" if state == "success" else "pending" if state == "pending" else "fail"
+
+
+def _run_state(row: dict) -> str:
+    if row.get("status") != "completed":
+        return "pending"
+    return "pass" if row.get("conclusion") == "success" else "fail"
+
+
+def context_states(
+    shell: cilocal.Shell, root: Path, gate: cilocal.Gate
+) -> dict[str, str]:
+    """Each reported context's state at the head SHA: ``pass``, ``pending`` or ``fail``.
+
+    A context reported by several sources takes the worst: any ``fail`` fails
+    it, else any ``pending`` holds it pending.
+    """
+    states: dict[str, list[str]] = {}
     statuses = "status?per_page=100", ".statuses[] | {context, state}"
     for row in _rows(shell, root, gate, *statuses):
-        results.setdefault(str(row.get("context")), []).append(
-            row.get("state") == "success"
-        )
+        states.setdefault(str(row.get("context")), []).append(_status_state(row))
     newest: dict[str, dict] = {}
     runs = "check-runs?per_page=100", ".check_runs[] | {name, status, conclusion, id}"
     for row in _rows(shell, root, gate, *runs):
@@ -115,15 +132,21 @@ def passed_contexts(shell: cilocal.Shell, root: Path, gate: cilocal.Gate) -> set
         if name not in newest or run_id > newest[name]["id"]:
             newest[name] = row
     for name, row in newest.items():
-        green = row.get("status") == "completed" and row.get("conclusion") == "success"
-        results.setdefault(name, []).append(green)
-    return {context for context, greens in results.items() if all(greens)}
+        states.setdefault(name, []).append(_run_state(row))
+    return {
+        context: next(s for s in ("fail", "pending", "pass") if s in found)
+        for context, found in states.items()
+    }
 
 
 def gate_passed(
     shell: cilocal.Shell, root: Path, gate: cilocal.Gate, clock: Callable[[], float]
 ) -> bool:
-    """Run ci-local when its context is listed; then every context must have passed."""
+    """Run ci-local when its context is listed; then every context must have passed.
+
+    A pending context is not a pass either, but it is said apart from a red one:
+    the gate is still running, and ``land`` can be re-run when it settles.
+    """
     contexts = gate.gate["contexts"]
     if gate.gate["local_context"] in contexts:
         # `shell` is ci-local's command runner (argv lists), not subprocess's shell=True.
@@ -131,11 +154,17 @@ def gate_passed(
         if code != cilocal.EXIT_PASS:
             _say(f"gate red: ci-local exited {code}")
             return False
-    passed = passed_contexts(shell, root, gate)
-    red = [context for context in contexts if context not in passed]
+    states = context_states(shell, root, gate)
+    pending = [c for c in contexts if states.get(c) == "pending"]
+    red = [c for c in contexts if states.get(c, "fail") == "fail"]
     if red:
         _say(f"gate red at {gate.head_sha}: not passed: {', '.join(red)}")
-    return not red
+    if pending:
+        _say(
+            f"gate still running at {gate.head_sha} (pending: {', '.join(pending)}); "
+            "re-run land when it settles"
+        )
+    return not red and not pending
 
 
 def _workflow(gate: cilocal.Gate) -> str:
