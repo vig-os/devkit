@@ -365,8 +365,15 @@ def test_every_command_recipe_type_and_event_exists(path: Path) -> None:
             (".yaml", ".md", ".json", ".jsonl")
         ):
             assert span in types, span
-    # Every flag a span names is a flag of a command the same file cites.
-    for flag in re.findall(r"(?<![\w-])--[a-z][a-z-]*", " ".join(_spans(path))):
+    # Every harness flag a span names is a flag of a harness command the same
+    # file cites. A flag of another tool (`gh pr view --json`) is not ours to
+    # check, so only a `harness ...` span or a bare `--flag` span is read.
+    harness_spans = [
+        span
+        for span in _spans(path)
+        if span.split()[0] == "harness" or span.startswith("--")
+    ]
+    for flag in re.findall(r"(?<![\w-])--[a-z][a-z-]*", " ".join(harness_spans)):
         assert any(flag in text for text in helps), flag
 
 
