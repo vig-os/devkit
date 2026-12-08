@@ -94,6 +94,22 @@ def test_contract_minor_and_opaque_namespaces_are_accepted():
             "triage: {urgency: [blocking, attached, next, backlog, derived]}\n",
             "triage.urgency: 'derived' is reserved",
         ),
+        # ADR §5 R10: the amendment heading is one unindented ATX heading line,
+        # the exact text an amendment's first line starts with (#2177).
+        *(
+            (
+                f"adr: {{amendment_heading: {heading}}}\n",
+                f"$.adr.amendment_heading: {text!r} does not match",
+            )
+            for heading, text in (
+                ("Amendment", "Amendment"),
+                ("'#Amendment'", "#Amendment"),
+                ("'####### Amendment'", "####### Amendment"),
+                ("' ## Amendment'", " ## Amendment"),
+                ('"## Amendment\\n"', "## Amendment\n"),
+                ("'## '", "## "),
+            )
+        ),
         ("adr: {name_pattern: '^\\d{4}\\.md$'}\n", "adr.name_pattern: needs a group"),
         ("adr: {name_pattern: '('}\n", "adr.name_pattern: invalid regex"),
         ("refcheck: {rules: [R5]}\n", "refcheck.rules lists R5 but probe_index"),
