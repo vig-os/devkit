@@ -1,9 +1,7 @@
 """``harness refcheck``: the reference rules R1–R10 (ADR-harness §5).
 
 A rule runs iff it is listed in ``refcheck.rules``; an unlisted rule prints
-``Rn: disabled``. A listed rule this devkit does not implement yet (R7, the
-context guards of #2124) fails, so a rule never silently passes.
-Implemented so far:
+``Rn: disabled``. The rules:
 
 - **R1**: every ``[[key]]`` in a checked Markdown file resolves to an item key or
   alias;
@@ -27,6 +25,10 @@ Implemented so far:
 - **R6** (needs ``--base``): every item key and alias on the base still
   resolves in the working tree, as a key or an alias. Renaming a key means
   keeping the old one in ``aliases``;
+- **R7**: the context layout guards of ADR-harness §7, documented in
+  :mod:`.context`. They read the auto-loaded ``AGENTS.md``/``CLAUDE.md`` files,
+  not ``refcheck.markdown``'s file set, and ``.vig-os.managed`` does not exempt
+  them;
 - **R8**: in every checked Markdown file, an inline code span whose whole
   content is ``<refcheck.settings.ref_prefix><key>`` names a key of the TOML
   file ``refcheck.settings.file``: ``key`` is a dot-separated path of bare
@@ -111,9 +113,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING
-from urllib.parse import unquote
 
-from vig_utils.harness import markdown
+from vig_utils.harness import context, markdown
 from vig_utils.harness.check import fail
 from vig_utils.harness.config import (
     HEADER_KEYS,
@@ -124,6 +125,7 @@ from vig_utils.harness.config import (
 from vig_utils.harness.emit import record
 from vig_utils.harness.errors import ConfigError
 from vig_utils.harness.globs import match, match_any
+from vig_utils.harness.markdown import Target, resolve
 from vig_utils.harness.source import GitRef, WorkTree
 from vig_utils.harness.tracking import load_tracking
 
@@ -138,7 +140,6 @@ if TYPE_CHECKING:
 PROG = "harness refcheck"
 RULE_IDS = tuple(f"R{n}" for n in range(1, 11))
 TEST_METHOD = "test"
-_EXTERNAL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
 _MARKDOWN_SUFFIXES = (".md", ".markdown")
 _STATUS = re.compile(r"proposed|accepted|rejected|superseded by (\S+)")
 _SUPERSEDED = re.compile(r"superseded by (\S+)")
@@ -208,32 +209,6 @@ class Context:
         if path not in self._texts:
             self._texts[path] = self.source.read(path)
         return self._texts[path]
-
-
-@dataclass(frozen=True)
-class Target:
-    """A resolved link: ``path`` ("" is the root) or ``error``, plus its fragment."""
-
-    path: str | None
-    fragment: str
-    error: str | None = None
-
-
-def resolve(origin: str, written: str) -> Target | None:
-    """Resolve a link written in ``origin``; None for an external link."""
-    if written.startswith("<") and written.endswith(">"):
-        written = written[1:-1]
-    if _EXTERNAL.match(written):
-        return None
-    target, _, fragment = written.partition("#")
-    target, fragment = unquote(target.split("?", 1)[0]), unquote(fragment)
-    if not target:
-        return Target(origin, fragment)
-    base = "" if target.startswith("/") else posixpath.dirname(origin)
-    joined = posixpath.normpath(posixpath.join(base, target.lstrip("/")))
-    if joined == ".." or joined.startswith("../"):
-        return Target(None, fragment, f"link target {target} leaves the repository")
-    return Target("" if joined == "." else joined, fragment)
 
 
 def _resolved(origin: str, text: str) -> Iterator[tuple[markdown.Link, Target]]:
@@ -401,6 +376,11 @@ def r6_keys(ctx: Context) -> list[str]:
         for name in names
         if ctx.tracking.resolve(name) is None
     ]
+
+
+def r7_context(ctx: Context) -> list[str]:
+    """R7: the context layout guards (:mod:`.context`)."""
+    return context.check(ctx.config, ctx.tree, ctx.text)
 
 
 def r9_scope_and_areas(ctx: Context) -> list[str]:
@@ -716,6 +696,7 @@ RULES: dict[str, Callable[[Context], list[str]]] = {
     "R4": r4_adrs,
     "R5": r5_probe_index,
     "R6": r6_keys,
+    "R7": r7_context,
     "R8": r8_settings,
     "R9": r9_scope_and_areas,
     "R10": r10_frozen,
@@ -748,11 +729,8 @@ def _warn(message: str) -> None:
 
 def _run_rule(rule: str, ctx: Context) -> tuple[list[str], bool]:
     """The rule's failures, and whether it could not read its inputs."""
-    check = RULES.get(rule)
-    if check is None:
-        return ["listed but not implemented yet"], False
     try:
-        return check(ctx), False
+        return RULES[rule](ctx), False
     except ConfigError as error:
         return error.errors, True
 

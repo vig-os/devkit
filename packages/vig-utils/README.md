@@ -358,8 +358,16 @@ harness refcheck [--root PATH] [--base REF]
   `refcheck.settings.file`, and a ``(default `VALUE`)`` right after it equals
   the file's value. Accepted ADRs are checked in their header lines only.
 - R6 and R10 compare with the base, so they fail without `--base`.
-- R7 (the context guards, #2124) is not implemented yet: listing it fails with
-  `listed but not implemented yet`.
+- R7: the context layout of ADR-harness §7. The root and every context
+  directory (where a live ADR `Scope` glob, an `area_paths` glob or
+  `context.extra_dirs` roots) hold an `AGENTS.md` and a `CLAUDE.md` whose first
+  non-blank line is `@AGENTS.md`; each pair stays within
+  `context.root_max_lines` or `context.nested_max_lines`; generated blocks
+  (`<!-- harness:<name>:begin -->` … `end -->`) appear only in nested files and
+  pair up there; no auto-loaded file imports (`@path`) or embeds
+  (`![..](path)`) a `context.volatile` file; and the auto-loaded bytes along
+  each root-to-directory path stay within `context.path_max_bytes` when it is
+  set. The details are in the docstring of `vig_utils/harness/context.py`.
 - Every run appends one `harness.refcheck` event to `.harness/events.jsonl`
   (see [Harness events](#harness-events-vig_utilsharnessevents)); a record that
   cannot be written or stamped is a warning and never changes the exit code.
@@ -367,6 +375,23 @@ harness refcheck [--root PATH] [--base REF]
   `vig_utils/harness/refcheck.py`.
 - Exit codes: `0` every listed rule passes, `1` any failure, unreadable input,
   bad base or unreadable diff, `2` usage error.
+
+### `harness context template`
+
+Prints an `AGENTS.md` template for a context directory; R7 names this command
+when a directory lacks its `AGENTS.md`. Nothing is written: a new auto-loaded
+file is a context decision, so the consumer writes it.
+
+```bash
+harness context template DIR > DIR/AGENTS.md
+printf '@AGENTS.md\n' > DIR/CLAUDE.md
+```
+
+- `DIR` is relative to the repository root; `.` is the root, whose template
+  holds no generated block. A nested template holds the empty governing-ADRs
+  block.
+- Exit codes: `0` printed, `2` usage error (an absolute path or one that leaves
+  the root).
 
 ### `harness prcheck`
 

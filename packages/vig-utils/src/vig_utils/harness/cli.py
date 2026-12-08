@@ -1,12 +1,12 @@
 """The ``harness`` command: ``check``, ``validate``, ``render [--check]``, ``refcheck``,
-``prcheck``, ``ci-local``, ``land``, ``deliver`` and ``judge``."""
+``prcheck``, ``ci-local``, ``land``, ``deliver``, ``judge`` and ``context``."""
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 
-from vig_utils.harness import judge
+from vig_utils.harness import context, judge
 from vig_utils.harness.check import run_check, run_validate
 from vig_utils.harness.cilocal import SHA, run_ci_local
 from vig_utils.harness.deliver import run_deliver
@@ -145,6 +145,29 @@ def _land(commands: argparse._SubParsersAction) -> None:
         _root(command)
 
 
+def _folder(text: str) -> str:
+    """A repository-relative directory: not absolute, never leaving the root."""
+    folder = context.directory(text)
+    if text.startswith("/") or folder == ".." or folder.startswith("../"):
+        raise ValueError(text)
+    return folder
+
+
+def _context(commands: argparse._SubParsersAction) -> None:
+    """``harness context template <dir>`` (ADR-harness §7)."""
+    parser = commands.add_parser("context", help="the context layout (AGENTS.md)")
+    calls = parser.add_subparsers(dest="context_command", required=True)
+    template = calls.add_parser(
+        "template",
+        help="print an AGENTS.md template for a context directory",
+        description="Print the template; write it to <dir>/AGENTS.md yourself, "
+        "beside a CLAUDE.md whose first line is @AGENTS.md. Exit 0.",
+    )
+    template.add_argument(
+        "dir", type=_folder, help="the directory, relative to the root (. is it)"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch; usage errors exit 2."""
     parser = argparse.ArgumentParser(
@@ -187,7 +210,11 @@ def main(argv: list[str] | None = None) -> int:
     _ci_local(commands)
     _land(commands)
     _judge(commands)
+    _context(commands)
     args = parser.parse_args(argv)
+    if args.command == "context":
+        print(context.template(args.dir), end="")
+        return 0
     if args.command == "land":
         return run_land(args.root, args.pr)
     if args.command == "deliver":

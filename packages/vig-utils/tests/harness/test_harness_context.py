@@ -13,13 +13,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
 from harness_fixtures import git, write_repo
 from vig_utils.harness.cli import main
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 SHIM = "@AGENTS.md\n"
 DIRS = ("", "src/core", "tests/core", "docs/guide")
@@ -264,7 +263,7 @@ def test_importing_a_volatile_file_fails(tmp_path, capsys):
 def test_non_imports_of_a_volatile_file_pass(tmp_path, capsys):
     """Kills: false positives on code, fences, addresses, home paths and links."""
     text = (
-        "# Root\n`@docs/NOW.md` and me@docs/NOW.md and @~/docs/NOW.md and "
+        "# Root\n`@docs/NOW.md` and me@docs/NOW.md and `x`@docs/NOW.md and @~/docs/NOW.md and "
         "@/docs/NOW.md.\n\n```\n@docs/NOW.md\n```\n\nSee [NOW](docs/NOW.md).\n"
     )
     layout(tmp_path, **{"AGENTS.md": text})
@@ -294,6 +293,14 @@ def test_embedding_a_volatile_file_fails(tmp_path, capsys):
         "R7: AGENTS.md:2: embeds docs/NOW.md, which is in context.volatile",
         "R7: docs/guide/AGENTS.md:2: embeds docs/NOW.md, which is in context.volatile",
     ]
+
+
+def test_imports_outside_the_repository_are_ignored(tmp_path, capsys):
+    """Kills: a home, absolute or parent-relative path read as a repository path
+    and matched by a ``**/`` volatile glob."""
+    text = "@~/NOW.md and @/abs/NOW.md and @../out/NOW.md\n"
+    layout(tmp_path, "volatile: ['**/NOW.md']", **{"AGENTS.md": text})
+    assert failures(tmp_path, capsys) == []
 
 
 def test_the_volatile_globs_come_from_the_config(tmp_path, capsys):
@@ -355,3 +362,12 @@ def test_the_template_prints_a_nested_file_that_passes_r7(tmp_path, capsys):
     assert "harness:" not in root
     layout(tmp_path, **{"src/core/AGENTS.md": template, "AGENTS.md": root})
     assert failures(tmp_path, capsys) == []
+
+
+def test_the_template_refuses_a_directory_outside_the_root(capsys):
+    """Kills: a template for a path no repository file can sit under."""
+    for written in ("/abs", "../out", "a/../../out"):
+        with pytest.raises(SystemExit) as error:
+            main(["context", "template", written])
+        assert error.value.code == 2, written
+    capsys.readouterr()

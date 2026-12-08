@@ -179,10 +179,18 @@ def test_a_symlinked_managed_list_fails_closed(tmp_path, capsys):
     assert ".vig-os.managed" in err
 
 
-def test_a_listed_rule_this_devkit_lacks_fails_closed(tmp_path, capsys):
-    """Kills: R7 (the context guards of #2124) listed but silently passing."""
+def test_r7_listed_runs_through_the_runner(tmp_path, capsys):
+    """Kills: R7 listed but silently passing in a repo without its context files.
+
+    The cases of each R7 guard are in test_harness_context.py.
+    """
     make(tmp_path, "R1, R7")
-    assert failures(tmp_path, capsys) == ["R7: listed but not implemented yet"]
+    found = failures(tmp_path, capsys)
+    assert len(found) == 8
+    assert found[0] == (
+        "R7: .: no AGENTS.md; print a template with `harness context template .`"
+    )
+    assert all(line.startswith("R7: ") for line in found)
 
 
 def test_r5_listed_without_its_input_is_a_config_error(tmp_path, capsys):
