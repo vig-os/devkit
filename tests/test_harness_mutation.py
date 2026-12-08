@@ -291,6 +291,12 @@ def test_every_guard_module_is_mutated_with_its_tests():
         assert f"src/vig_utils/harness/{module}.py" in config["only_mutate"]
         tests = config["pytest_add_cli_args_test_selection"]
         assert any(t.startswith(f"tests/harness/test_harness_{module}") for t in tests)
+        # Every test file of the module is selected, so a new one kills mutants.
+        on_disk = (ROOT / "packages/vig-utils/tests/harness").glob(
+            f"test_harness_{module}*.py"
+        )
+        for path in on_disk:
+            assert f"tests/harness/{path.name}" in tests, path.name
 
 
 def test_every_mutant_run_is_bounded_per_test():
