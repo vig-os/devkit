@@ -685,8 +685,6 @@ class TestDevelopmentTools:
             "vig_utils.prepare_commit_msg_strip_trailers",
             "vig_utils.check_agent_identity",
             "vig_utils.check_pr_agent_fingerprints",
-            "vig_utils.resolve_branch",
-            "vig_utils.derive_branch_summary",
             "vig_utils.check_skill_names",
             "vig_utils.setup_labels",
             "vig_utils.utils",
@@ -702,9 +700,7 @@ class TestDevelopmentTools:
         "name",
         [
             "check-skill-names",
-            "derive-branch-summary",
             "gh-issues",
-            "resolve-branch",
             "setup-labels",
         ],
     )
@@ -712,6 +708,12 @@ class TestDevelopmentTools:
         """Test vig-utils shell wrapper commands are callable."""
         result = host.run(f'bash -lc "command -v {name}"')
         assert result.rc == 0, f"{name} command failed: {result.stderr}"
+
+    @pytest.mark.parametrize("name", ["derive-branch-summary", "resolve-branch"])
+    def test_retired_worktree_pipeline_clis_absent(self, host, name):
+        """The worktree pipeline's helper CLIs retired in 2.0.0 (#2191)."""
+        result = host.run(f'bash -lc "command -v {name}"')
+        assert result.rc != 0, f"{name} still on PATH: {result.stdout}"
 
 
 class TestContainerRuntime:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -69,31 +70,25 @@ def test_check_skill_names_passes_for_repo_skills_dir() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_resolve_branch_extracts_first_tab_separated_field() -> None:
-    result = _run(
-        ["resolve-branch"],
-        input_text=(
-            "feature/103-first\thttps://example.com\n"
-            "bugfix/99-second\thttps://example.com\n"
-        ),
-    )
-
-    assert result.returncode == 0
-    assert result.stdout.strip() == "feature/103-first"
+# resolve-branch and derive-branch-summary served only the worktree pipeline's
+# `worktree-start` recipe and read its retired data (the branch-naming skill,
+# `.claude/agent-models.toml`). They retire with it in 2.0.0 (#2191,
+# ADR-harness §6): no console script, no wrapper module, no packaged script.
+RETIRED_CLIS = {
+    "resolve-branch": "resolve_branch",
+    "derive-branch-summary": "derive_branch_summary",
+}
+VIG_UTILS_ROOT = REPO_ROOT / "packages" / "vig-utils"
 
 
-def test_resolve_branch_handles_input_without_tabs() -> None:
-    result = _run(["resolve-branch"], input_text="feature/103-enhancements\n")
+@pytest.mark.parametrize(("name", "module"), sorted(RETIRED_CLIS.items()))
+def test_worktree_pipeline_cli_is_retired(name: str, module: str) -> None:
+    pyproject = tomllib.loads((VIG_UTILS_ROOT / "pyproject.toml").read_text())
+    package = VIG_UTILS_ROOT / "src" / "vig_utils"
 
-    assert result.returncode == 0
-    assert result.stdout.strip() == "feature/103-enhancements"
-
-
-def test_resolve_branch_returns_empty_for_empty_input() -> None:
-    result = _run(["resolve-branch"], input_text="")
-
-    assert result.returncode == 0
-    assert result.stdout == ""
+    assert name not in pyproject["project"]["scripts"]
+    assert not (package / f"{module}.py").exists()
+    assert not (package / "shell" / f"{name}.sh").exists()
 
 
 # ── setup-labels: taxonomy parsing and local extension merge ─────────────────
@@ -241,54 +236,3 @@ def test_setup_labels_dry_run_previews_extension_labels(tmp_path: Path) -> None:
     assert result.stdout.count("[DRY-RUN]  update  bug") == 1
     mutations = [line for line in gh_log if not line.startswith("label list")]
     assert mutations == []
-
-
-def test_derive_branch_summary_outputs_summary_when_cmd_succeeds() -> None:
-    env = dict(os.environ)
-    env["BRANCH_SUMMARY_CMD"] = "echo fix-login-bug"
-    result = _run(["derive-branch-summary", "Fix login bug"], env=env)
-
-    assert result.returncode == 0
-    assert result.stdout.strip() == "fix-login-bug"
-
-
-def test_derive_branch_summary_errors_when_cmd_fails() -> None:
-    env = dict(os.environ)
-    env["BRANCH_SUMMARY_CMD"] = "false"
-    result = _run(["derive-branch-summary", "Some title"], env=env)
-
-    assert result.returncode != 0
-    assert "[ERROR]" in result.stderr
-    assert "Create one manually" in result.stderr
-    assert "gh issue develop" in result.stderr
-
-
-def test_derive_branch_summary_times_out_when_cmd_hangs() -> None:
-    env = dict(os.environ)
-    env["BRANCH_SUMMARY_CMD"] = "sleep 5"
-    env["DERIVE_BRANCH_TIMEOUT"] = "2"
-    result = _run(["derive-branch-summary", "Some title"], env=env)
-
-    assert result.returncode != 0
-    assert "[ERROR]" in result.stderr
-    assert "Failed to derive branch summary" in result.stderr
-
-
-def test_derive_branch_summary_accepts_optional_model_tier_arg() -> None:
-    env = dict(os.environ)
-    env["BRANCH_SUMMARY_CMD"] = "echo retry-summary"
-    result = _run(
-        ["derive-branch-summary", "Some title", "/dev/null", "standard"],
-        env=env,
-    )
-
-    assert result.returncode == 0
-    assert result.stdout.strip() == "retry-summary"
-
-
-@pytest.mark.parametrize("flag", ["-h", "--help"])
-def test_derive_branch_summary_help_exits_zero(flag: str) -> None:
-    result = _run(["derive-branch-summary", flag])
-
-    assert result.returncode == 0, result.stderr
-    assert "Usage" in result.stdout
