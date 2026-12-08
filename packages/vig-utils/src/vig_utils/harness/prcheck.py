@@ -57,8 +57,8 @@ edge item (by its kind on the base) touches no ``ownership.yaml: surface`` path.
 matching ``batch.uncounted``; the wholly generated views ``tracking.views.matrix``,
 ``tracking.views.now`` and ``<views.briefs>/<milestone id>.md`` (``harness render
 --check`` keeps them generated), when both paths of the change are such views,
-so renaming a hand-written file onto a view counts its lines; in ``views.roadmap``, the lines between the
-generated-block markers. Every file is counted as text, so a file git would
+so renaming a hand-written file onto a view counts its lines; in
+``views.roadmap``, the lines between the generated-block markers. Every file is counted as text, so a file git would
 call binary counts its lines too (list such paths in ``batch.uncounted`` to
 exempt them); a pure rename counts no lines.
 

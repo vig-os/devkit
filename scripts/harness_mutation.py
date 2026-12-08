@@ -69,11 +69,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FLOOR = "packages/vig-utils/tests/harness/mutation-floor.json"
+SCRIPT = "scripts/harness_mutation.py"
+# Every input of the mutation jobs: the guard code and its tests, the mutmut
+# config, the pinned tools (uv.lock), the jobs themselves and this script.
 SCOPE = (
     "packages/vig-utils/src/vig_utils/harness/*",
     "packages/vig-utils/tests/harness/*",
+    "packages/vig-utils/tests/conftest.py",
     "packages/vig-utils/pyproject.toml",
-    "scripts/harness_mutation.py",
+    ".github/workflows/ci.yml",
+    "uv.lock",
+    SCRIPT,
 )
 SHARDS = 5
 KILLED = ("killed", "timeout")
@@ -171,12 +177,29 @@ def read_floor(text: str) -> float:
     return float(floor)
 
 
+def _exists_at(root: Path, ref: str, path: str) -> bool:
+    return _git(root, "cat-file", "-e", f"{ref}:{path}").returncode == 0
+
+
 def base_floor(root: Path, ref: str) -> float | None:
-    """The floor at ``ref``, or None when the file does not exist there yet."""
+    """The floor at ``ref``; None only for the PR that introduces mutation testing.
+
+    That PR is recognised explicitly: :data:`SCRIPT` does not exist at the base.
+    Once it does, the floor must exist at :data:`FLOOR` there too, so moving,
+    renaming or deleting the floor file fails closed instead of skipping the
+    only-up check.
+    """
     if _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode:
         raise FloorError(f"{ref} is not a commit")
+    if not _exists_at(root, ref, SCRIPT):
+        return None
     shown = _git(root, "show", f"{ref}:{FLOOR}")
-    return read_floor(shown.stdout) if shown.returncode == 0 else None
+    if shown.returncode:
+        raise FloorError(
+            f"{FLOOR} is not at the base {ref}, which already has mutation "
+            "testing; the floor keeps its path and is never re-introduced"
+        )
+    return read_floor(shown.stdout)
 
 
 def floor_failures(rate: float, floor: float, base: float | None) -> list[str]:
