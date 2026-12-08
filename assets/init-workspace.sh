@@ -2271,6 +2271,9 @@ emit_managed_paths() {
             [[ "$rel" == ".vig-os" || "$rel" == "$MANAGED_LIST" ]] && continue
             is_preserved_file "$rel" && continue
             copy_excluded "$rel" && continue
+            # Invariant, not a filter in use today: every path a post-copy
+            # prune removes is already copy-excluded or preserved. It keeps a
+            # future prune without a copy exclude from listing a missing file.
             [[ -f "$dest" && ! -L "$dest" ]] && printf '%s\n' "$rel"
         done < <(emit_template_candidates "$src" -type f)
     done
