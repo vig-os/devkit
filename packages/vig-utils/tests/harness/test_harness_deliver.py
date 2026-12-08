@@ -168,6 +168,16 @@ def test_the_int64_bounds_are_kept(
     }
 
 
+def test_a_report_of_exactly_64_kib_is_kept(
+    tmp_path: Path, hook: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = '{"n": 1'
+    monkeypatch.setenv("HOOK_REPORT", head + " " * (64 * 1024 - len(head) - 1) + "}")
+    root, sha = hooked(tmp_path)
+    assert deliver.run_deliver(root, sha) == 0
+    assert recorded(root)["report"] == {"kvlistValue": {"n": {"intValue": 1}}}
+
+
 def test_32_report_keys_are_kept(
     tmp_path: Path, hook: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -200,6 +210,7 @@ def test_the_hook_runs_from_a_checkout_of_the_delivered_commit(
     assert word == "at-sha"
     assert not Path(cwd).is_relative_to(root)
     assert not Path(cwd).exists()
+    assert cwd not in git(root, "worktree", "list")
 
 
 def test_an_unknown_sha_is_an_error_without_an_event(tmp_path: Path) -> None:
