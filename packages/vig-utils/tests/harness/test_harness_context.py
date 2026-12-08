@@ -354,6 +354,18 @@ def test_an_embedded_file_is_not_followed(tmp_path, capsys):
     assert failures(tmp_path, capsys) == []
 
 
+def test_volatile_globs_match_case_insensitively(tmp_path, capsys):
+    """Kills: ``@docs/now.md`` loading docs/NOW.md on a case-insensitive file
+    system (macOS) while the case-sensitive glob match lets it through."""
+    files = {"AGENTS.md": "@docs/now.md\n\n![n](DOCS/Tracking/Briefs/m1.md)\n"}
+    layout(tmp_path, **files)
+    assert failures(tmp_path, capsys) == [
+        "R7: AGENTS.md:1: imports docs/now.md, which is in context.volatile",
+        "R7: AGENTS.md:3: embeds DOCS/Tracking/Briefs/m1.md, which is in "
+        "context.volatile",
+    ]
+
+
 def test_the_volatile_globs_come_from_the_config(tmp_path, capsys):
     """Kills: a hard-coded volatile list ignoring context.volatile."""
     layout(
