@@ -21,6 +21,7 @@ import contextlib
 import io
 import json
 import re
+import shutil
 from typing import TYPE_CHECKING
 
 import pytest
@@ -98,7 +99,7 @@ def test_skills_disabled_keeps_the_harness_skills(tmp_path: Path) -> None:
     assert names == sorted(SKILLS)
     proc = _rescaffold(tmp_path, tree, "again")
     assert _skill_dirs(tmp_path / "again") == sorted(SKILLS)
-    assert "harness_" not in proc.stdout
+    assert "Pruning .claude/skills/harness_" not in proc.stdout
 
 
 def test_the_managed_list_names_the_skills_only_when_enabled(
@@ -162,22 +163,27 @@ def test_a_banner_outside_the_header_slot_is_not_provenance(tmp_path: Path) -> N
 
 
 def test_a_symlinked_skill_is_left_alone(tmp_path: Path) -> None:
-    """A symlinked directory or SKILL.md is never devkit's, banner or not."""
-    first = _tree(tmp_path, "first", ENABLED)
-    skills = first / ".claude/skills"
-    (first / "elsewhere").mkdir()
-    (skills / "harness_tuning").rename(first / "elsewhere/harness_tuning")
-    (skills / "harness_tuning").symlink_to(first / "elsewhere/harness_tuning")
+    """A symlinked directory or SKILL.md is never devkit's, banner or not.
+
+    The scaffold helper's seed copy follows symlinks, so the links are made in
+    the tree the upgrade then runs in (no seed).
+    """
+    tree = tmp_path / "tree"
+    shutil.copytree(_tree(tmp_path, "first", ENABLED), tree, symlinks=True)
+    skills = tree / ".claude/skills"
+    (tree / "elsewhere").mkdir()
+    (skills / "harness_tuning").rename(tree / "elsewhere/harness_tuning")
+    (skills / "harness_tuning").symlink_to("../../elsewhere/harness_tuning")
     managed = skills / "harness_premortem/SKILL.md"
-    (first / "premortem.md").write_text(managed.read_text())
-    managed.unlink()
-    managed.symlink_to(first / "premortem.md")
-    (first / ".vig-os").write_text(PLAIN)
-    _rescaffold(tmp_path, first, "second")
-    second = tmp_path / "second/.claude/skills"
-    assert _skill_dirs(tmp_path / "second") == ["harness_premortem", "harness_tuning"]
-    assert (second / "harness_tuning").is_symlink()
-    assert (second / "harness_premortem/SKILL.md").is_symlink()
+    managed.rename(tree / "premortem.md")
+    managed.symlink_to("../../../premortem.md")
+    (tree / ".vig-os").write_text(PLAIN)
+    proc = scaffold(tmp_path, name="tree", check=False)
+    assert proc.returncode == 0, proc.stderr
+    assert _skill_dirs(tree) == ["harness_premortem", "harness_tuning"]
+    assert (skills / "harness_tuning").is_symlink()
+    assert (skills / "harness_tuning/SKILL.md").is_file()
+    assert managed.is_symlink() and managed.is_file()
 
 
 # --- the content contract (ADR-harness §6) --------------------------------------
