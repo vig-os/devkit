@@ -17,12 +17,12 @@ Refs: #2123
 
 from __future__ import annotations
 
-import contextlib
-import io
+import argparse
 import json
 import re
 import shutil
 from typing import TYPE_CHECKING
+from unittest import mock
 
 import pytest
 import yaml
@@ -301,17 +301,72 @@ def test_no_skill_restates_a_tunable_number(path: Path) -> None:
     assert not words & numbers, sorted(words & numbers)
 
 
-def _cli_help(words: list[str]) -> str | None:
-    """``harness <words> --help``, or None when the command does not exist."""
+class _ParserCapturedError(Exception):
+    def __init__(self, parser: argparse.ArgumentParser) -> None:
+        self.parser = parser
+
+
+def _harness_parser() -> argparse.ArgumentParser:
+    """The ``harness`` CLI's own parser, captured before it parses anything."""
     from vig_utils.harness.cli import main
 
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+    def capture(self: argparse.ArgumentParser, *_: object, **__: object) -> None:
+        raise _ParserCapturedError(self)
+
+    with mock.patch.object(argparse.ArgumentParser, "parse_args", capture):
         try:
-            main([*words, "--help"])
-        except SystemExit as stop:
-            return out.getvalue() if stop.code == 0 else None
-    return None
+            main([])
+        except _ParserCapturedError as parsed:
+            return parsed.parser
+    raise AssertionError("harness main never parsed its arguments")
+
+
+def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return dict(action.choices)
+    return {}
+
+
+def _harness_command(
+    words: list[str],
+) -> tuple[argparse.ArgumentParser | None, list[str]]:
+    """The leaf parser ``harness <words>`` names, and the words after it.
+
+    None when a word names no command, or the words stop at a group.
+    """
+    parser, rest = _harness_parser(), list(words)
+    while (choices := _subcommands(parser)) and rest and rest[0] in choices:
+        parser = choices[rest.pop(0)]
+    return (None if _subcommands(parser) else parser), rest
+
+
+def _argument_errors(parser: argparse.ArgumentParser, tokens: list[str]) -> list[str]:
+    """Each token of a citation that ``parser`` does not take as written.
+
+    A flag must be one of the command's option strings exactly (argparse's
+    prefix matching would accept a shortened one); each other word is a
+    positional, at most as many as the command has, and a literal one (not
+    ``<placeholder>``) must be among its choices, alternatives split on ``|``.
+    """
+    options = {flag: act for act in parser._actions for flag in act.option_strings}
+    positionals = [act for act in parser._actions if not act.option_strings]
+    errors, given, tokens = [], [], list(tokens)
+    while tokens:
+        token = tokens.pop(0)
+        if token.startswith("-"):
+            if token not in options:
+                errors.append(token)
+            elif options[token].nargs != 0 and tokens:
+                tokens.pop(0)
+        else:
+            given.append(token)
+    if len(given) > len(positionals):
+        errors.append(" ".join(given[len(positionals) :]))
+    for token, action in zip(given, positionals, strict=False):
+        if action.choices and not token.startswith("<"):
+            errors += [alt for alt in token.split("|") if alt not in action.choices]
+    return errors
 
 
 def _recipe_params() -> dict[str, int]:
@@ -338,23 +393,37 @@ def _event_names(node: object = None) -> list[str]:
 
 
 def _citation_errors(spans: list[str]) -> list[str]:
-    """Each cited command, recipe, type or event that does not exist."""
+    """Each cited command, flag, recipe, type or event that does not exist.
+
+    A ``harness ...`` span is checked against its own command only; a bare
+    ``--flag`` span against the ``harness`` command cited last before it. A
+    flag of another tool (``gh pr view --json``) is not ours to check.
+    """
     errors: list[str] = []
     recipes = _recipe_params()
-    helps: list[str] = []
     types = {p.stem for p in (HARNESS_PKG / "judgments").glob("*.json")}
     events = set(_event_names())
+    command: argparse.ArgumentParser | None = None
     for span in spans:
         words = span.split()
         if words[0] == "harness" and len(words) > 1:
-            command = [w for w in words[1:3] if re.fullmatch(r"[a-z][a-z-]*", w)]
-            help_text = _cli_help(command) if command else None
-            if help_text is None:
+            command, rest = _harness_command(words[1:])
+            if command is None:
                 errors.append(span)
             else:
-                helps.append(help_text)
+                errors += [f"{span}: {e}" for e in _argument_errors(command, rest)]
+        elif span.startswith("--"):
+            if command is None:
+                errors.append(f"{span}: no harness command cited before it")
+            else:
+                errors += [f"{span}: {e}" for e in _argument_errors(command, words)]
         elif words[0] == "just":
-            if len(words) < 2 or len(words) - 2 > recipes.get(words[1], -1):
+            args = words[2:]
+            if (
+                len(words) < 2
+                or len(args) > recipes.get(words[1], -1)
+                or any(arg.startswith("-") for arg in args)
+            ):
                 errors.append(span)
         elif re.fullmatch(r"(harness|context)\.[a-z_.]+", span) and span not in (
             "harness.yaml",
@@ -369,15 +438,6 @@ def _citation_errors(spans: list[str]) -> list[str]:
         ):
             if span not in types:
                 errors.append(span)
-    # Every harness flag a span names is a flag of a harness command the same
-    # file cites. A flag of another tool (`gh pr view --json`) is not ours to
-    # check, so only a `harness ...` span or a bare `--flag` span is read.
-    harness_spans = [
-        span for span in spans if span.split()[0] == "harness" or span.startswith("--")
-    ]
-    for flag in re.findall(r"(?<![\w-])--[a-z][a-z-]*", " ".join(harness_spans)):
-        if not any(flag in text for text in helps):
-            errors.append(flag)
     return errors
 
 
