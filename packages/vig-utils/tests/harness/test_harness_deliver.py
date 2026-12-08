@@ -9,15 +9,12 @@ from __future__ import annotations
 import json
 import shlex
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 from harness_fixtures import consumer, git
 from vig_utils.harness import deliver, events
 from vig_utils.harness.cli import main
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 HOOK = """\
 import json, os, sys
@@ -136,6 +133,11 @@ def test_a_command_that_cannot_start_is_an_error(tmp_path: Path) -> None:
         "{not json",
         '{"x": NaN}',
         json.dumps({f"k{n}": n for n in range(33)}),
+        json.dumps({"huge": 2**63}),
+        json.dumps({"tiny": -(2**63) - 1}),
+        json.dumps({"a" + "b" * 32: 1}),
+        '{"ok-x": 1}',
+        '{"n": 1' + " " * 64 * 1024 + "}",
     ],
 )
 def test_a_bad_report_is_dropped_and_the_verdict_stands(
@@ -154,6 +156,18 @@ def test_a_bad_report_is_dropped_and_the_verdict_stands(
     assert "report dropped" in capsys.readouterr().err
 
 
+def test_the_int64_bounds_are_kept(
+    tmp_path: Path, hook: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOOK_REPORT", json.dumps({"hi": 2**63 - 1, "lo": -(2**63)}))
+    root, sha = hooked(tmp_path)
+    assert deliver.run_deliver(root, sha) == 0
+    assert recorded(root)["report"]["kvlistValue"] == {
+        "hi": {"intValue": 2**63 - 1},
+        "lo": {"intValue": -(2**63)},
+    }
+
+
 def test_32_report_keys_are_kept(
     tmp_path: Path, hook: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -168,6 +182,24 @@ def test_the_command_comes_from_the_delivered_commit(tmp_path: Path) -> None:
     harness = root / "docs/process/harness.yaml"
     harness.write_text(harness.read_text().replace("'false'", "'true'"))
     assert deliver.run_deliver(root, sha) == 1
+
+
+def test_the_hook_runs_from_a_checkout_of_the_delivered_commit(
+    tmp_path: Path, hook: Path
+) -> None:
+    root, _ = make(tmp_path, "deliver: {command: ./deliver.sh}\n")
+    script = root / "deliver.sh"
+    script.write_text('#!/bin/sh\nprintf "at-sha %s" "$PWD" > "$HOOK_SEEN"\n')
+    script.chmod(0o755)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "the hook")
+    sha = git(root, "rev-parse", "HEAD")
+    script.write_text('#!/bin/sh\necho working-tree > "$HOOK_SEEN"\n')
+    assert deliver.run_deliver(root, sha) == 0
+    word, cwd = hook.read_text().split(" ", 1)
+    assert word == "at-sha"
+    assert not Path(cwd).is_relative_to(root)
+    assert not Path(cwd).exists()
 
 
 def test_an_unknown_sha_is_an_error_without_an_event(tmp_path: Path) -> None:

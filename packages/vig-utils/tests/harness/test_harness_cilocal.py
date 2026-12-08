@@ -21,6 +21,7 @@ from vig_utils.harness.cli import main
 PR = 42
 MANIFEST = "DEVKIT_VERSION=2.0.0\nDEVKIT_REPO=owner/name\nDEVKIT_MODE={mode}\n"
 STEPS = ("lint", "test", "harness-check")
+MISSING = object()
 
 
 class FakeShell:
@@ -34,6 +35,7 @@ class FakeShell:
         self.status_fails: set[str] = set()
         self.view_fails = False
         self.cross_repo = False
+        self.view: dict[str, object] = {}
         self.reads: list[list[str]] = []
         self.calls: list[tuple[list[str], Path, dict[str, str]]] = []
         self.statuses: list[dict[str, str]] = []
@@ -44,13 +46,17 @@ class FakeShell:
         if argv[:3] == ["gh", "pr", "view"]:
             if self.view_fails:
                 raise cilocal.ShellError(["gh pr view failed"])
+            view = {
+                "headRefOid": self.head,
+                "baseRefName": "base",
+                "headRefName": "feature/1-x",
+                "isCrossRepository": self.cross_repo,
+                **self.view,
+            }
+            # Answer only the fields asked for, as gh does.
+            asked = argv[argv.index("--json") + 1].split(",")
             return json.dumps(
-                {
-                    "headRefOid": self.head,
-                    "baseRefName": "base",
-                    "headRefName": "feature/1-x",
-                    "isCrossRepository": self.cross_repo,
-                }
+                {k: view[k] for k in asked if k in view and view[k] is not MISSING}
             )
         if argv[:2] == ["gh", "api"]:
             fields = dict(a.split("=", 1) for a in argv if "=" in a)
@@ -307,6 +313,18 @@ def test_an_unresolvable_pr_fails_without_an_event(tmp_path: Path) -> None:
     assert run(root, shell) == 1
     assert shell.calls == []
     assert not (root / ".harness/events.jsonl").exists()
+
+
+@pytest.mark.parametrize("value", [MISSING, None, "true"])
+def test_a_malformed_cross_repository_flag_fails_closed(
+    tmp_path: Path, value: object
+) -> None:
+    root = make(tmp_path)
+    shell = FakeShell(root)
+    shell.view = {"isCrossRepository": value}
+    assert run(root, shell) == 1
+    assert shell.statuses == []
+    assert shell.calls == []
 
 
 def test_a_head_that_is_not_a_sha_fails_without_an_event(tmp_path: Path) -> None:
