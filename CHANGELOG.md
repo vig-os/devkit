@@ -159,7 +159,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `harness prcheck` now applies the view-path rule of `harness check` and `harness render` to the base config and fails closed (exit 1, an `error` event) when the paths collide
   - Before, a matrix view on the roadmap's path made the roadmap count as wholly generated, so its hand-written lines escaped `size_cap`
 - **harness: `adr.amendment_heading` must be one unindented ATX heading** ([#2177](https://github.com/vig-os/devkit/issues/2177))
-  - The config contract rejects an amendment heading that is not 1 to 6 `#`, one space and text on one line (plain text, an indented heading, `#Amendment` or a trailing newline), so the error names `harness.yaml` instead of every amendment failing R10
+  - The config contract rejects an amendment heading that is not 1 to 6 `#`, one space and text on one line (plain text, an indented heading, `#Amendment` or any line break, including the ones `str.splitlines()` splits on), so the error names `harness.yaml` instead of every amendment failing R10
+  - This tightens contract 1 without a new contract major: contract 1 is first consumable in 2.0.0 (1.20.0 shipped its schema files but no loader), so no released consumer config can newly fail (ADR-harness §2)
 
 ### Security
 

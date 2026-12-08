@@ -57,6 +57,7 @@ These are decided and are not open questions in this ADR:
 | 2026-12-07 | Dropping contract major N−1 is a devkit MAJOR; adding N+1 while still reading N is a minor | §2 |
 | 2026-12-07 | The first reference consumer switches to devkit's harness in the same release train | §8 |
 | 2026-12-07 | The release is 2.0.0 | §6 |
+| 2026-12-08 | Contract 1 is first consumable in 2.0.0; schema files shipped earlier without a loader are not a release of the contract, so contract 1 may tighten before 2.0.0 | §2 |
 
 ## Problem statement
 
@@ -177,6 +178,13 @@ There are two version numbers, and they must never be conflated:
   [RELEASE_CYCLE.md § Version Numbering](../RELEASE_CYCLE.md#version-numbering)
   ("MAJOR: breaking changes"). devkit reads N and N−1 for at least one devkit
   minor before that.
+- **Contract 1 is first consumable in 2.0.0.** Schema files that shipped
+  earlier without a loader don't count as a release of the contract: 1.20.0
+  shipped the contract-1 schemas but no `harness` command, config loader, seeds
+  or feature group, so no consumer could load a contract-1 config with it.
+  Contract 1 may therefore still tighten before 2.0.0, and the rule that a
+  devkit upgrade never newly fails a consumer's gate applies from 2.0.0 on
+  (ruling on [#2177](https://github.com/vig-os/devkit/issues/2177)).
 
 **Unknown keys fail validation, so a typo is never silently ignored.** The only
 exceptions are the two opaque namespaces `deliver.settings` and `x-*`.
