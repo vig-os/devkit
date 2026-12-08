@@ -140,7 +140,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MIGRATION: adopting the harness and upgrading to 2.0.0** ([#2123](https://github.com/vig-os/devkit/issues/2123))
   - "Adopting the harness" gives the adoption order: enable the group, config contract 1, the first green check, the context layout with R7 listed last, the gate and land recipes with their trust boundary, and how to migrate from your own copy of the harness
   - "Upgrading to 2.0.0" says what 2.0.0 removes, that the prune keeps your files and why `DEVKIT_FEATURES_DISABLED=skills,worktree` stays until the adoption merges, how to cross the major, where `DEVKIT_AUTO_UPGRADE=false` goes, and that the release flow cannot publish a 1.x release once 2.0.0 exists
-  - Without a readable devkit pin, the retired-group notice no longer says the key protects your files: nothing is pruned there
 - **2.x releases are published without the GitHub "Latest" mark** ([#2135](https://github.com/vig-os/devkit/issues/2135))
   - `promote-release.yml` marks a release "Latest" only when its major is at or below the latest-major ceiling, currently 1. `releases/latest` stays on the newest 1.x, so `devkit-upgrade.yml` copies older than the major guard of 1.20.0 never propose 2.0.0 as a scheduled adoption PR.
   - Crossing to 2.x stays explicit: dispatch `devkit-upgrade.yml` with `version`, or run `install.sh --version`. See [MIGRATION.md](https://github.com/vig-os/devkit/blob/main/docs/MIGRATION.md#scheduled-upgrades-stay-within-your-major).
@@ -161,6 +160,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The retired-group notice without a readable devkit pin** ([#2123](https://github.com/vig-os/devkit/issues/2123))
+  - It no longer says `DEVKIT_FEATURES_DISABLED=skills,worktree` protects your files: without a readable pin nothing is pruned, so the key may be dropped
 - **harness: config sources read the working tree and a git ref alike** ([#2121](https://github.com/vig-os/devkit/issues/2121))
   - An unreadable config file is a config error instead of a traceback
   - Git reads paths literally (`--literal-pathspecs`), so pathspec magic such as `:/x` is never interpreted at a ref

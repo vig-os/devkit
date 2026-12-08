@@ -1238,11 +1238,14 @@ order to adopt it in.
    ([Listing R7](HARNESS_CONTEXT.md#listing-r7)). The seeded rules omit it so
    that enabling the group never fails a gate at once.
 6. **Gate and land.** `just prcheck <base> <pr> <head-sha>` checks a PR's body
-   and diff, `just ci-local <pr>` runs `gate.steps` at the PR's head and posts
-   `gate.local_context`, and `just land <pr>` merges a topic PR into the trunk
-   only when every `gate.contexts` context passed at its exact head (running
-   `ci-local` first when `gate.local_context` is one of them), then runs
-   `just deliver <merge sha>`, the `deliver.command` hook. **Trust boundary:**
+   and diff. `just ci-local <pr>` runs `gate.steps` at the PR's head and posts
+   `gate.local_context`; it needs the head's flake, so it refuses unless
+   `DEVKIT_MODE` is `direnv` or `both`, and a `devcontainer` or `bare`
+   consumer gates on hosted contexts only. `just land <pr>` merges a topic PR
+   into the trunk only when every `gate.contexts` context passed at its exact
+   head (running `ci-local` first when `gate.local_context` is one of them),
+   then delivers the merge commit through the `deliver.command` hook. Run
+   `just deliver <sha>` by hand only for a trunk commit. **Trust boundary:**
    `ci-local`, `land` and `deliver` run the PR's or the trunk's recipes, hooks
    and flake with your full environment, credentials included. Run them only
    on PRs whose code you would run anyway, never on an untrusted fork PR;
@@ -1830,25 +1833,20 @@ If you used them, either [adopt the harness](#adopting-the-harness) or stay on
 
 **Your upgrade prunes them only where devkit shipped them.** A skill path or
 `.devcontainer/justfile.worktree` goes only when its group (`skills` or
-`worktree`) was active at your 1.x pin; files you added in a retired skill
-directory stay. The rules are under **Retired group paths** in
+`worktree`) was active at your 1.x pin. A `SKILL.md` you edited in such a group
+is still pruned: devkit shipped it. Only files you added in a retired skill
+directory, and files in a group you had disabled, are kept. The rules are
+under **Retired group paths** in
 [Scaffold feature opt-ins](#scaffold-feature-opt-ins). **If you listed `skills` or
 `worktree` in `DEVKIT_FEATURES_DISABLED`, keep them there until the 2.0.0
 adoption has merged:** while your pin is 1.x, that key is what keeps your own
 same-named files out of the prune. After that they are harmless no-ops; the
 upgrade's notice says which applies.
 
-**Crossing the major is explicit.** Scheduled `devkit-upgrade` runs stay
-within your pin's major, so 2.0.0 never arrives as a scheduled adoption PR.
-Dispatch the workflow with the version
-(`gh workflow run devkit-upgrade.yml -f version=2.0.0`), or run
-`install.sh --version 2.0.0 --force` on an upgrade branch; see
+**Crossing the major is explicit:** how, and why a scheduled run or GitHub's
+"Latest" mark never offers you 2.0.0
+([#2138](https://github.com/vig-os/devkit/issues/2138)), is in
 [Scheduled upgrades stay within your major](#scheduled-upgrades-stay-within-your-major).
-2.x releases are published without GitHub's "Latest" mark while the
-[latest-major ceiling](RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling)
-is 1 ([#2138](https://github.com/vig-os/devkit/issues/2138)), so a pre-guard
-copy of the workflow, which reads `releases/latest`, is not offered 2.0.0
-either.
 
 **To keep the schedule off meanwhile**, set `DEVKIT_AUTO_UPGRADE=false` in
 `.vig-os` **on the branch the upgrade job checks out**: `dev` under gitflow,
