@@ -333,6 +333,19 @@ def test_imports_outside_the_repository_are_ignored(tmp_path, capsys):
     assert failures(tmp_path, capsys) == []
 
 
+def test_embedding_through_a_symlink_fails(tmp_path, capsys):
+    """Kills: NOW embedded under a symlinked file or directory name that matches
+    no volatile glob."""
+    files = {"AGENTS.md": "![a](notes.md)\n\n![b](d/NOW.md)\n", "docs/NOW.md": "now\n"}
+    layout(tmp_path, **files)
+    (tmp_path / "notes.md").symlink_to("docs/NOW.md")
+    (tmp_path / "d").symlink_to("docs")
+    assert failures(tmp_path, capsys) == [
+        "R7: AGENTS.md:1: embeds notes.md, which is a symlink; embed the file itself",
+        "R7: AGENTS.md:3: embeds d/NOW.md, which is a symlink; embed the file itself",
+    ]
+
+
 def test_the_volatile_globs_come_from_the_config(tmp_path, capsys):
     """Kills: a hard-coded volatile list ignoring context.volatile."""
     layout(
