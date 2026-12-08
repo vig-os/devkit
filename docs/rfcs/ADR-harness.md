@@ -1280,6 +1280,26 @@ MIGRATION adoption section, covers:
 - batching nested `AGENTS.md` edits;
 - converting a non-shim root `CLAUDE.md`.
 
+Slice B of [#2124](https://github.com/vig-os/devkit/issues/2124) fills in what
+the text above leaves open. These are that PR's choices, not rulings on the
+issue:
+
+- **Governing ADRs.** A folder's block lists the live ADRs with a `Scope` glob
+  rooting at that folder, by number, as `- [ADR-NNNN](relative path): Title
+  (status)`, or `- None.`. An ADR rooting at an ancestor is listed in the
+  ancestor's file, which loads along the same path; one rooting at the root is
+  listed nowhere, since the root pair carries no generated block. Render
+  touches only a per-folder `AGENTS.md` of a context directory that already
+  holds a marker; unpaired markers are an error, as for the roadmap.
+- **What changed.** `harness context diff` compares the content of each file
+  of the union, so an edit that keeps the size is still a change; the event
+  carries both sizes. A side without `harness.yaml` (the push that enables the
+  harness) measures nothing, and the marker for `approved` is read from the
+  base side.
+- **The PR.** The workflow takes the merged PR from GitHub's commit-to-PR
+  association of the pushed commit, so a squash or merge commit finds its PR
+  and a direct push finds none.
+
 ### 8. Rollout, migration and acceptance
 
 **Landing order.** Each row is **one or more PRs, each at most about 900
