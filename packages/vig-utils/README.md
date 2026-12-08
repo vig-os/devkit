@@ -330,8 +330,12 @@ harness render [--root PATH] [--check]
   error part-way through is reported, but the views already written stay
   written until the next successful render.
 - The view-path rule of `harness check` is checked first.
-- The ADR index and the governing-ADRs blocks of per-folder `AGENTS.md` files
-  are not rendered yet; they land with refcheck R4 and the context layout.
+- The governing-ADRs block: in every per-folder `AGENTS.md` of a context
+  directory holding a `<!-- harness:governing-adrs:begin -->` / `end -->`
+  pair, the lines between the markers list the live ADRs whose `Scope` roots
+  at that folder; text outside the markers is never touched, and a file with
+  no marker is left alone. The ADR index is not rendered; refcheck R4 checks
+  its rows.
 - `--check` writes nothing and lists every view that is out of date.
 - Exit codes: `0` views written or up to date, `1` any config or item error, a
   view-path collision, a roadmap without its markers, a matrix render does not
@@ -392,6 +396,25 @@ printf '@AGENTS.md\n' > DIR/CLAUDE.md
   block.
 - Exit codes: `0` printed, `2` usage error (an absolute path or one that leaves
   the root).
+
+### `harness context diff`
+
+Records one `context.prefix_changed` event when a push changed a file of the
+measured set: the auto-loaded `AGENTS.md`/`CLAUDE.md` files plus
+`context.prefix_files`, derived from each side's own config. The managed
+`harness-context.yml` workflow runs it on every push to the trunk.
+
+```bash
+harness context diff BEFORE AFTER [--pr N --body-file FILE] [--root PATH]
+```
+
+- A file changed when its content differs; the event carries its size on each
+  side (0 when absent), `root_changed`, the PR and `approved` (the body carries
+  `context.approval_marker`, read at `BEFORE`).
+- A side without `docs/process/harness.yaml` measures nothing.
+- Exit codes: `0` measured (an event, or nothing changed), `1` an unreadable
+  ref, config or file, `2` usage error. The details are in the docstring of
+  `vig_utils/harness/contextdiff.py`.
 
 ### `harness prcheck`
 

@@ -492,6 +492,7 @@ CLIENT_PROBE_JOBS = {
     ("abandon-release.yml", "resolve-toolchain"),
     ("ci.yml", "resolve-toolchain"),
     ("devkit-upgrade.yml", "resolve-toolchain"),
+    ("harness-context.yml", "resolve-toolchain"),
     ("prepare-hotfix.yml", "resolve-toolchain"),
     ("prepare-release.yml", "validate"),
     ("promote-release.yml", "resolve-toolchain"),

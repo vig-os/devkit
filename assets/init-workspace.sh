@@ -2104,11 +2104,13 @@ feature_paths() {
             ;;
         harness)
             # Default-off (#2122, ADR-harness §1): the managed recipes, which
-            # the root justfile imports unconditionally with `import?`, and the
+            # the root justfile imports unconditionally with `import?`, the
+            # context-measurement workflow (#2124, §7), and the
             # preserved-class seeds (PRESERVE_FILES). The `.harness/` ignore
             # line is unconditional, in the managed .gitignore template.
             printf '%s\n' \
                 "justfile.harness" \
+                ".github/workflows/harness-context.yml" \
                 "docs/process/harness.yaml" \
                 "docs/process/ownership.yaml" \
                 "docs/process/operating-model.md" \
