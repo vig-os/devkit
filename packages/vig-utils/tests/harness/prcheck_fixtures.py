@@ -14,7 +14,7 @@ import shutil
 from typing import TYPE_CHECKING
 
 import yaml
-from harness_fixtures import consumer, git
+from harness_fixtures import consumer, git, init_repo
 from vig_utils.harness.cli import main
 
 if TYPE_CHECKING:
@@ -101,7 +101,7 @@ def make(root: Path, rules: str = "scope", extra: str = "", **files: str) -> Pat
     )
     root.mkdir(exist_ok=True)
     consumer(root, harness + extra, **content)
-    git(root, "init", "-q", "-b", "main")
+    init_repo(root)
     commit(root)
     git(root, "branch", "base")
     return root

@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 import vig_utils
-from harness_fixtures import git
+from harness_fixtures import SHARD_17, drop_object, git, maintain_in_foreground
 from prcheck_fixtures import (
     advance_base,
     change,
@@ -56,15 +56,24 @@ def test_a_bad_base_or_an_unreadable_diff_fails_closed(tmp_path, capsys):
     found = failures(tmp_path, capsys, "Implements: [[alpha]]", "--head", "nope")
     assert found == [f"cannot resolve git ref 'nope' in {tmp_path}"]
     assert not (tmp_path / ".harness/events.jsonl").exists()
-    blob = git(tmp_path, "rev-parse", "HEAD:src/core/b.py")
     git(tmp_path, "mv", "src/core/b.py", "src/core/c.py")
     (tmp_path / "src/core/c.py").write_text("line\n" * 19 + "other\n")
     change(tmp_path)
-    (tmp_path / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    blob = drop_object(tmp_path, "base:src/core/b.py")
     (found,) = failures(tmp_path, capsys, "Implements: [[alpha]]")
     assert found.startswith("cannot diff ")
     assert found.endswith(f"fatal: unable to read {blob}")
     assert last_event(tmp_path)["outcome"] == {"stringValue": "error"}
+
+
+def test_the_fixture_repo_keeps_its_objects_loose(tmp_path, monkeypatch):
+    """Kills: auto-maintenance packing the fixture repo (#2181), which leaves the
+    unreadable-object cases no loose object file to delete."""
+    maintain_in_foreground(monkeypatch)
+    make(tmp_path, **SHARD_17)
+    change(tmp_path, **{"src/core/x.py": "x\n"})
+    for path in SHARD_17:
+        drop_object(tmp_path, f"HEAD:{path}")
 
 
 def test_warnings_go_to_stderr_never_into_the_rule_report(tmp_path, capsys):

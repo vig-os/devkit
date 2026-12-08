@@ -90,6 +90,51 @@ def git(root: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+def init_repo(root: Path) -> None:
+    """``git init`` root on ``main`` with automatic gc and maintenance off.
+
+    Git packs a repo's loose objects on its own after writing commands; from
+    git 2.54 that can happen in a repo of a handful of objects (see
+    ``SHARD_17``). :func:`drop_object` needs them loose, so nothing may repack
+    behind a test's back.
+    """
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "maintenance.auto", "false")
+    git(root, "config", "gc.auto", "0")
+
+
+def drop_object(root: Path, rev: str) -> str:
+    """Delete the loose object ``rev`` names, so git cannot read it; return its id.
+
+    The unreadable-object cases need the object stored loose: a packed one has
+    no file of its own to delete. Only repos made with :func:`init_repo`
+    guarantee that.
+    """
+    oid = git(root, "rev-parse", rev)
+    path = root / ".git/objects" / oid[:2] / oid[2:]
+    assert path.is_file(), f"{oid} is not a loose object in {root}"
+    path.unlink()
+    return oid
+
+
+# Two blobs whose object ids both start with "17" (17eda156…, 17300381…). Git's
+# auto-maintenance estimates the loose-object count as 256 times the number of
+# files in .git/objects/17/; from git 2.54 (the "geometric" maintenance
+# strategy) it repacks once that estimate exceeds 256, so these two alone make
+# a commit pack a tiny repo.
+SHARD_17 = {
+    "shard-17/a.txt": "shard 17 object 689\n",
+    "shard-17/b.txt": "shard 17 object 757\n",
+}
+
+
+def maintain_in_foreground(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run git's auto-maintenance before a command returns, not detached after it."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "maintenance.autoDetach")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "false")
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """A working tree holding the minimal valid config."""
