@@ -614,10 +614,10 @@
           #     scaffold-shaped repo is touched; a bare mkProjectShell consumer
           #     is left alone.
           #   * MAIN worktree only (worktree git-dir == common git-dir) — a
-          #     linked worktree is owned by justfile.worktree, which
-          #     deliberately unsets core.hooksPath and installs prek hooks
-          #     directly; guarding here keeps this hook from fighting that flow
-          #     on every shell entry inside a worktree.
+          #     linked worktree's hook setup belongs to whoever created it
+          #     (devkit's own worktree recipes, which managed it, retired in
+          #     2.0.0, #2123); guarding here keeps this hook from fighting
+          #     that setup on every shell entry inside a worktree.
           #   * only when the value differs from `.githooks` — idempotent: no
           #     redundant write on re-entry when it is already set.
           #

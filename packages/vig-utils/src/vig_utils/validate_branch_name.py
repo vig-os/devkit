@@ -94,7 +94,7 @@ def validate_branch_name(
         f"Branch name {branch!r} does not follow the convention "
         f"<type>/<issue>-<summary> (types: {','.join(types)}) or "
         f"<type>/<summary> (types: {','.join(issueless_types)}). "
-        "See docs/COMMIT_MESSAGE_STANDARD.md and the branch-naming skill."
+        "See docs/COMMIT_MESSAGE_STANDARD.md."
     )
 
 

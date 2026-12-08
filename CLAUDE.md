@@ -1,49 +1,30 @@
 # Project: vigOS Devkit (`vig-os/devkit`)
 
-## Custom Commands
+## Skills
 
-Available slash commands (SSoT: `.claude/skills/`):
+Available skills (SSoT: `.claude/skills/`, synced to consumers by the
+default-off `harness` feature group; ADR-harness §6). Each is loaded on demand
+and holds only the mechanics; the procedure is a repo's
+`docs/process/operating-model.md`.
 
-| Command | Description |
-|---------|-------------|
-| `/ci_check` | Check CI pipeline status for current branch/PR |
-| `/ci_fix` | Diagnose and fix failing CI runs |
-| `/code_debug` | Systematic debugging: root cause first, fix second |
-| `/code_execute` | Work through implementation plan in batches with checkpoints |
-| `/code_review` | Structured self-review before submitting a PR |
-| `/code_tdd` | Strict RED-GREEN-REFACTOR discipline |
-| `/code_verify` | Run verification and provide evidence before claiming done |
-| `/design_brainstorm` | Explore requirements and design before writing code |
-| `/design_plan` | Break approved design into implementation tasks |
-| `/git_commit` | Commit workflow following project conventions |
-| `/inception_explore` | Divergent exploration -- understand the problem space |
-| `/inception_scope` | Convergent scoping -- define what to build and what not to build |
-| `/inception_architect` | Architecture evaluation -- validate design against established patterns |
-| `/inception_plan` | Decomposition -- turn scoped design into actionable GitHub issues |
-| `/issue_claim` | Set up local environment to work on a GitHub issue |
-| `/issue_create` | Create a new GitHub issue using templates |
-| `/issue_triage` | Triage and label GitHub issues |
-| `/pr_create` | Prepare and submit a pull request |
-| `/pr_post-merge` | Cleanup after PR merge |
-| `/pr_solve` | Diagnose PR failures, plan fixes, execute them |
-| `/solve-and-pr` | Launch the autonomous worktree pipeline for an issue via `just worktree-start` |
-| `/worktree_ci-check` | Autonomous CI check -- polls until completion, triggers fix on failure |
-| `/worktree_ci-fix` | Autonomous CI fix -- diagnose, post diagnosis, fix, push, re-check |
-| `/worktree_brainstorm` | Autonomous design -- reads issue, posts design, never blocks |
-| `/worktree_plan` | Autonomous planning -- posts implementation plan, never blocks |
-| `/worktree_execute` | Autonomous TDD implementation -- no user checkpoints |
-| `/worktree_verify` | Autonomous verification -- evidence only, loops on failure |
-| `/worktree_pr` | Autonomous PR creation from worktree branch |
-| `/worktree_ask` | Post question to issue when autonomous agent is stuck |
-| `/worktree_solve-and-pr` | Full autonomous pipeline: detect state, design, plan, execute, verify, PR |
+| Skill | Description |
+|-------|-------------|
+| `/harness_architect` | Role: plans milestones, tracking items and ADRs, keeps the context layout |
+| `/harness_lead` | Role: dispatches implementers, runs the PR checks and the local gate, lands PRs |
+| `/harness_implementer` | Role: implements tracking items in scope, test first, opens a scoped PR |
+| `/harness_triage` | Pass: dedupes and classifies a round of findings, files the survivors |
+| `/harness_consolidate` | Pass: merges duplicate items, promotes recurrences, re-renders the views |
+| `/harness_demo-review` | Pass: runs the demo against a PR's head when it is on the demo path |
+| `/harness_premortem` | Pass: a fresh reviewer tries to break a design before it is implemented |
+| `/harness_postmortem` | Pass: reads a red delivery's gate and land events, hands causes to triage |
+| `/harness_tuning` | Pass: reads the last PRs' events against the error budget, proposes tuning |
 
 ---
 
 ## Always-Apply Rules
 
-This file is the SSoT for always-on principles. Workflow-style rules live as
-on-demand skills in `.claude/skills/` (`branch-naming`, `tdd`,
-`subagent-delegation`).
+This file is the SSoT for always-on principles, including the branch-naming
+and TDD rules below.
 
 ### Coding Principles
 
@@ -91,13 +72,21 @@ Refs: #<issue>
 
 ### Branch Naming
 
-See the `branch-naming` skill (`.claude/skills/branch-naming/SKILL.md`) for full detail.
+Format: `<type>/<issue_number>-<short_summary>`, the summary a few kebab-case
+words from the issue title (e.g. `feature/36-standardize-commit-messages`).
 
-Format: `<type>/<issue_number>-<short_summary>`
+Types: `feature` | `bugfix` | `release`. A type whose `Refs:` line is optional
+(`chore` here; `DEVKIT_REFS_OPTIONAL_TYPES` in `.vig-os`) takes the issue-less
+form `<type>/<short_summary>`, e.g. `chore/sync-main-to-dev`. The
+issue-numbered set is configurable with `DEVKIT_BRANCH_TYPES` in `.vig-os`. The
+local `validate-branch-name` hook and CI's branch-name gate run the same
+validator (`prek run validate-branch-name` checks the current branch).
 
-Types: `feature` | `bugfix` | `release`
-
-Use `gh issue develop` to create and link branches. Always confirm branch name with user before creating.
+Use `gh issue develop <issue> --base <base> --name <branch> --checkout` to
+create and link branches; check `gh issue develop --list <issue>` first, so an
+issue never gets a second linked branch. A sub-issue bases on its parent's
+linked branch when there is one. Always confirm branch name with user before
+creating.
 
 The base/merge-target branch depends on the repo's workflow model (`DEVKIT_WORKFLOW` in `.vig-os`): `gitflow` (default) bases topic branches on `dev`; `trunk` bases them on `main`. This repo runs `gitflow`. See `docs/RELEASE_CYCLE.md` (Workflow models) and `docs/MIGRATION.md`.
 
@@ -107,8 +96,6 @@ Every piece of knowledge lives in exactly one place. Reference it everywhere els
 
 ### TDD
 
-See the `tdd` skill (`.claude/skills/tdd/SKILL.md`) for the scenario checklist and full detail.
-
 1. Write the failing test first. Run it. Confirm it fails.
 2. **Commit** the failing test (`test: ...`) following the Commit Message Standard above. Do not proceed before committing.
 3. Write minimal code to pass. Run it. Confirm it passes. **Commit** the implementation.
@@ -117,6 +104,12 @@ See the `tdd` skill (`.claude/skills/tdd/SKILL.md`) for the scenario checklist a
 All commits must follow the Commit Message Standard. Never use `--no-verify`.
 
 Each phase gets its own commit. Do not write implementation before its test. Skip TDD only for non-testable changes (config, templates, docs) -- note why.
+
+Before writing a test, check which scenarios apply: happy path, edge cases,
+error paths, input validation, state and side effects, idempotency,
+concurrency, and for a fix, a regression test that proves the bug is fixed. Use
+the narrowest test type that covers the behavior (unit before integration,
+smoke or end-to-end).
 
 ---
 
