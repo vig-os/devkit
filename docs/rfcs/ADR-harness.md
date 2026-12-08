@@ -784,6 +784,11 @@ cheap guard, both refuse a PR whose head is in another repository (GitHub's
 branch pushed to the base repository is trusted as far as its pusher is.
 `deliver` likewise runs `deliver.command` from the delivered commit with the
 caller's full environment, credentials included: deliver only trunk commits.
+`land`'s gate matches contexts by name across all apps, and among check runs
+of one name the newest wins (slice-4 ruling b), so a same-repo head could add
+a newer job of the same name that passes. That is inside this trust boundary
+(the head's author can already change what its jobs do), and GitHub's required
+status checks and rulesets on the base still apply to the merge.
 
 The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 3)
 fill in the rest of `ci-local`:
