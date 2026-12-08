@@ -7,6 +7,9 @@ Only rendered prose counts:
 - ``[[name]]`` references are read from the ``text`` of inline content;
 - link targets are the ``href`` of links and the ``src`` of images, which
   includes reference-style links (``[text][label]``) with a definition;
+  :func:`resolve` turns one into a repository path;
+- Claude Code ``@path`` imports are read from the ``text`` of inline content
+  (:func:`imports`);
 - nothing is read from inline code, indented or fenced code blocks, or raw HTML
   (blocks, inline tags and comments).
 
@@ -49,11 +52,13 @@ Known limits:
 
 from __future__ import annotations
 
+import posixpath
 import re
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import import_module
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline import backtick
@@ -84,6 +89,8 @@ _LINE_BREAK = re.compile(r"\r\n?|\n")
 _REFERENCE = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _HTML_ID = re.compile(r"<[a-zA-Z][^>]*?\s(?:id|name)\s*=\s*[\"']([^\"']+)[\"']")
 _BREAKS = ("softbreak", "hardbreak")
+_IMPORT = re.compile(r"(?:^|(?<=\s))@([^\s\0]+)")
+_EXTERNAL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
 _HTML = ("html_block", "html_inline")
 
 
@@ -199,13 +206,36 @@ def references(text: str) -> list[tuple[int, str]]:
     return found
 
 
-def links(text: str) -> list[Link]:
-    """Every link and image target in prose, in file order."""
+def links(text: str, kinds: tuple[str, ...] = ("link_open", "image")) -> list[Link]:
+    """Every link and image target in prose, in file order.
+
+    ``kinds`` narrows the tokens read: ``("image",)`` gives the images alone.
+    """
     found = []
     for line, child in _inline(text):
         target = child.attrs.get("href" if child.type == "link_open" else "src")
-        if child.type in ("link_open", "image") and isinstance(target, str):
+        if child.type in kinds and isinstance(target, str):
             found.append(Link(line, target))
+    return found
+
+
+def imports(text: str) -> list[Link]:
+    """Every Claude Code ``@path`` import in prose, in file order.
+
+    An import is ``@`` at the start of a line or after whitespace, followed by
+    the path up to the next whitespace. Only text counts: a code span, raw HTML
+    or any other inline token in between breaks the run, so ``me@x``,
+    ``**b**@x`` and `` `@x` `` import nothing, and neither does a code block.
+    """
+    found = []
+    for children in _paragraphs(text):
+        runs: dict[int, list[str]] = {}
+        for line, child in children:
+            if child.type not in _BREAKS:
+                part = child.content if child.type == "text" else "\0"
+                runs.setdefault(line, []).append(part)
+        for line, parts in runs.items():
+            found += [Link(line, m[1]) for m in _IMPORT.finditer("".join(parts))]
     return found
 
 
@@ -278,6 +308,11 @@ def prose_lines(text: str, bullets: str = "-*") -> list[ProseLine]:
             found += _paragraph_lines(token)
         previous = kind
     return found
+
+
+def source_lines(text: str) -> list[str]:
+    """The raw lines of ``text``, split where the parser splits them."""
+    return _lines(text)
 
 
 def _lines(text: str) -> list[str]:
@@ -382,3 +417,29 @@ def anchors(text: str) -> set[str]:
         seen[slug] = count + 1
         found.add(f"{slug}-{count}" if count else slug)
     return found
+
+
+@dataclass(frozen=True)
+class Target:
+    """A resolved link: ``path`` ("" is the root) or ``error``, plus its fragment."""
+
+    path: str | None
+    fragment: str
+    error: str | None = None
+
+
+def resolve(origin: str, written: str) -> Target | None:
+    """Resolve a link written in ``origin``; None for an external link."""
+    if written.startswith("<") and written.endswith(">"):
+        written = written[1:-1]
+    if _EXTERNAL.match(written):
+        return None
+    target, _, fragment = written.partition("#")
+    target, fragment = unquote(target.split("?", 1)[0]), unquote(fragment)
+    if not target:
+        return Target(origin, fragment)
+    base = "" if target.startswith("/") else posixpath.dirname(origin)
+    joined = posixpath.normpath(posixpath.join(base, target.lstrip("/")))
+    if joined == ".." or joined.startswith("../"):
+        return Target(None, fragment, f"link target {target} leaves the repository")
+    return Target("" if joined == "." else joined, fragment)

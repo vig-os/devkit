@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **harness: refcheck R7, the context layout guards** ([#2124](https://github.com/vig-os/devkit/issues/2124))
+  - `harness refcheck` now runs R7 when it is listed in `refcheck.rules`: the root and every context directory (where a live ADR `Scope` glob, an `ownership.yaml` `area_paths` glob or `context.extra_dirs` roots) must hold an `AGENTS.md` and a `CLAUDE.md` whose first non-blank line is `@AGENTS.md`
+  - The pair, with the files it imports, stays within `context.root_max_lines` at the root and `context.nested_max_lines` elsewhere; generated blocks (`<!-- harness:<name>:begin -->` … `end -->`) appear only in nested files and pair up there; no auto-loaded file imports (`@path`, followed through imported files) or embeds (`![..](path)`) a `context.volatile` file or a symlink; and with `context.path_max_bytes` set, the loaded bytes along each root-to-directory path, imports included, stay within it
+  - New `harness context template <dir>` prints an `AGENTS.md` template for a context directory, the command R7 names when one is missing
 - **Default-off scaffold feature groups and `DEVKIT_FEATURES_ENABLED`** ([#2122](https://github.com/vig-os/devkit/issues/2122))
   - The scaffold feature groups now form one registry with a default per group: the nine existing groups are default-on (opt out with `DEVKIT_FEATURES_DISABLED`, unchanged), and the new `.vig-os` key `DEVKIT_FEATURES_ENABLED` opts in to default-off groups
   - `harness` is registered as the first default-off group; what enabling it scaffolds is described in the harness seeds entry below
