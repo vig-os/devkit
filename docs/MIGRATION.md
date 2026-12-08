@@ -1705,9 +1705,21 @@ merging.
 
 Outside the workflow, cross with an explicit
 `install.sh --version 2.0.0 --force` on an upgrade branch. Without
-`--version`, the container path scaffolds the GHCR `:latest` image, which
-follows the newest release of any major, so always pass the version when
-upgrading.
+`--version`, `install.sh --force` re-applies the `DEVKIT_VERSION` pin in your
+`.vig-os`, in every delivery mode, so it never moves you to another release,
+let alone another major
+([#2139](https://github.com/vig-os/devkit/issues/2139)). Only a repo without a
+pin (a fresh install) gets the GHCR `:latest` image, which follows the newest
+release of any major. To upgrade, always pass the version you want.
+
+**The devcontainer's update notice stays on your major's line.** The
+`version-check.sh` notice in the container ("devkit X.Y.Z is available") reads
+GitHub's `releases/latest`. While the [latest-major
+ceiling](RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling) is 1,
+2.x releases are not marked "Latest", so a 1.x devcontainer is never told about
+2.x. That is intended: a new major is adopted deliberately, by dispatching
+`devkit-upgrade.yml` with the version or by `install.sh --version <X.Y.Z>
+--force` as above, never because a notice suggested it.
 
 **When the guard takes effect.** Scheduled runs always use your **default
 branch's** copy of `devkit-upgrade.yml`, so the guard applies from the first
