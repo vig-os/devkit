@@ -375,6 +375,89 @@ jobs:
           fi
           echo "## Consumer matrix: all cells passed" >> "$GITHUB_STEP_SUMMARY"
 
+  # Harness mutation testing (ADR-harness §8, #2121). mutmut mutates the guard
+  # modules (prbody, prcheck, refcheck, tracking; `[tool.mutmut]` in
+  # packages/vig-utils/pyproject.toml) and runs only the tests covering each
+  # mutant; scripts/harness_mutation.py holds the kill rate to the committed
+  # floor, which only moves up. Too slow for a per-commit hook, so it runs here,
+  # and only when the PR changes the harness package, its tests or this job's
+  # config: otherwise the job passes after the scope step, so the summary still
+  # sees a result. A dispatch always runs it.
+  harness-mutation:
+    name: Harness Mutation
+    runs-on: ubuntu-26.04
+    # A full run is ~10 min on 4 cores, plus a cold dev shell on a Cachix miss.
+    timeout-minutes: 40
+    if: |
+      github.event_name != 'workflow_dispatch' ||
+      inputs.test-suite == 'all' ||
+      inputs.test-suite == 'project'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The scope diff and the floor's only-up check read the base branch.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide whether the change needs mutation testing
+        id: scope
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          run="$(python3 scripts/harness_mutation.py scope --base "origin/${BASE_REF}")"
+          echo "run=${run}" >> "$GITHUB_OUTPUT"
+          echo "harness changed: ${run}"
+
+      - name: Set up environment
+        if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/setup-env
+        with:
+          sync-dependencies: 'true'
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      # Exact key, no restore-keys: identical inputs reuse every verdict (a
+      # re-run, or a push touching only files outside the key). A partial
+      # restore is unsound: mutmut re-runs a mutant when its own function
+      # changes, not when an unmutated module it calls (source.py, config.py)
+      # does, so a stale kill could pass the floor.
+      - name: Cache mutmut results
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: packages/vig-utils/mutants
+          key: harness-mutation-${{ runner.os }}-${{ hashFiles('packages/vig-utils/src/**', 'packages/vig-utils/tests/harness/**', 'packages/vig-utils/tests/conftest.py', 'packages/vig-utils/pyproject.toml', 'uv.lock', 'flake.lock') }}
+
+      - name: Run mutation testing
+        if: steps.scope.outputs.run == 'true'
+        working-directory: packages/vig-utils
+        run: |
+          set -euo pipefail
+          mutmut=(uv run --project ../.. --frozen --group mutation mutmut)
+          "${mutmut[@]}" run --max-children "$(nproc)"
+          "${mutmut[@]}" export-cicd-stats
+          echo "Surviving and untested mutants (mutmut show <name> for the diff):"
+          "${mutmut[@]}" results
+
+      - name: Hold the kill rate to the floor
+        if: steps.scope.outputs.run == 'true'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          args=(--stats packages/vig-utils/mutants/mutmut-cicd-stats.json)
+          if [ -n "${BASE_REF}" ]; then
+            args+=(--base-ref "origin/${BASE_REF}")
+          fi
+          uv run --frozen python scripts/harness_mutation.py check "${args[@]}"
+
   # Commit-message validation (#1019). `validate-commit-msg` is a commit-msg
   # stage hook, so `prek run --all-files` (the project-lint lane) never runs
   # it — and the only other enforcement path, the local core.hooksPath shim,
@@ -666,6 +749,7 @@ jobs:
       - project-bats
       - project-flake
       - consumer-matrix
+      - harness-mutation
       - commit-checks
       - python-security
       - security-scan
@@ -686,6 +770,7 @@ jobs:
           echo "Project BATS: ${{ needs.project-bats.result }}"
           echo "Project Flake Gates: ${{ needs.project-flake.result }}"
           echo "Consumer Matrix: ${{ needs.consumer-matrix.result }}"
+          echo "Harness Mutation: ${{ needs.harness-mutation.result }}"
           echo "Commit Messages: ${{ needs.commit-checks.result }}"
           echo "Python Security: ${{ needs.python-security.result }}"
           echo "Security Scan: ${{ needs.security-scan.result }}"
@@ -738,6 +823,11 @@ jobs:
 
           if [ "${{ needs.consumer-matrix.result }}" = "failure" ] || [ "${{ needs.consumer-matrix.result }}" = "cancelled" ]; then
             echo "ERROR: Consumer matrix failed or was cancelled"
+            FAILED=true
+          fi
+
+          if [ "${{ needs.harness-mutation.result }}" = "failure" ] || [ "${{ needs.harness-mutation.result }}" = "cancelled" ]; then
+            echo "ERROR: Harness mutation testing failed or was cancelled"
             FAILED=true
           fi
 

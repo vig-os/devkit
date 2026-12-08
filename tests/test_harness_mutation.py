@@ -215,8 +215,9 @@ def test_the_job_runs_only_on_harness_changes_and_holds_the_floor():
     """Kills: the job running on every PR, or never comparing against the base."""
     run = run_text_of_job(_job())
     assert 'scripts/harness_mutation.py scope --base "origin/${BASE_REF}"' in run
-    assert "mutmut run" in run
-    assert "mutmut export-cicd-stats" in run
+    assert "--group mutation mutmut)" in run
+    assert '"${mutmut[@]}" run --max-children' in run
+    assert '"${mutmut[@]}" export-cicd-stats' in run
     assert '--base-ref "origin/${BASE_REF}"' in run
     gated = [s for s in _job()["steps"] if "mutmut" in str(s.get("run", ""))]
     assert gated

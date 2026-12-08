@@ -235,3 +235,6 @@ __marimo__/
 
 # Bats
 node_modules/
+
+# mutmut working directory (harness mutation testing, #2121)
+packages/vig-utils/mutants/
