@@ -1180,6 +1180,41 @@ They are mutation-tested like the other guards (§8). R7 checks that:
 5. when `context.path_max_bytes` is set, the total auto-loaded bytes along any
    root-to-directory path stays within it.
 
+The rulings on [#2124](https://github.com/vig-os/devkit/issues/2124) define the
+terms the guards use:
+
+- **Context directories.** A glob "roots at" its directory prefix before the
+  first segment containing `*`; a glob without `*` names one file and roots at
+  its directory. "Ownership area" means the `area_paths` globs in
+  `ownership.yaml`. Only live ADRs (`proposed` or `accepted`) count, as for
+  ownership. The root is a context directory too.
+- **Nested files** are the auto-loaded files other than the root pair.
+- **Budget.** A `CLAUDE.md`'s lines other than its import line count towards
+  its directory's budget, together with the `AGENTS.md` beside it.
+- **Generated block.** It is any pair of lines `<!-- harness:<name>:begin -->`
+  and `<!-- harness:<name>:end -->`, where `<name>` matches `[a-z][a-z0-9-]*`.
+  That is the family the roadmap view already uses (`harness:roadmap`); the
+  governing-ADRs block is `harness:governing-adrs`. Guard 3 matches raw,
+  stripped lines and ignores code fences, so it fails closed, the same way
+  render splices raw lines:
+  - any such line in the root `AGENTS.md` or `CLAUDE.md` fails;
+  - in a nested file, an unpaired, misordered or nested marker fails.
+- **Imports** are Claude Code `@path` tokens at the start of a line or after
+  whitespace, outside code spans and fences, resolved relative to the importing
+  file. `@~/` paths, absolute paths and paths that leave the repository point
+  outside it and are ignored. An imported file is loaded too, so guard 4
+  follows imports through every imported file in the repository.
+- **Embeds** are CommonMark image syntax `![..](target)` whose target resolves
+  (like a refcheck link) to a match of a `context.volatile` glob. A plain link
+  such as `[x](docs/NOW.md)` stays allowed: NOW is read on demand, and a link
+  is how an agent is pointed at it.
+- **`path_max_bytes`** is checked for every context directory: the sum of the
+  auto-loaded bytes in the root plus in every context directory that is an
+  ancestor of it, itself included.
+- **Template.** `harness context template <dir>` prints an `AGENTS.md` for the
+  consumer to write; a nested one holds the empty governing-ADRs block, and the
+  root's holds no generated block.
+
 **Change discipline.** A PR that changes a prefix file flushes every agent's
 cache, so the `context_marker` prcheck rule requires a line starting with
 `context.approval_marker` (default `Owner-approved-context:`) in the PR body.
