@@ -74,6 +74,8 @@ only_mutate = [
 pytest_add_cli_args = ["--timeout=60"]
 pytest_add_cli_args_test_selection = [
   "tests/harness/test_harness_context.py",
+  "tests/harness/test_harness_context_diff.py",
+  "tests/harness/test_harness_governing.py",
   "tests/harness/test_harness_prbody.py",
   "tests/harness/test_harness_prcheck_base.py",
   "tests/harness/test_harness_prcheck_context.py",
