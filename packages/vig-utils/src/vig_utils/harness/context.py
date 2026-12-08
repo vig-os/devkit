@@ -117,6 +117,26 @@ def auto_loaded(config: Config, paths: Collection[str]) -> list[str]:
     return [p for d in context_dirs(config) for p in pair(d) if p in paths]
 
 
+def measured(config: Config, paths: Collection[str]) -> list[str]:
+    """The measured set among ``paths``: the auto-loaded files plus every
+    ``context.prefix_files`` path, present or not (a deleted one changed too)."""
+    found = auto_loaded(config, paths)
+    extra = config.harness["context"]["prefix_files"]
+    return [*found, *(path for path in extra if path not in found)]
+
+
+def governing(config: Config, folder: str) -> list:
+    """The live ADRs with a ``Scope`` glob rooting at ``folder``, by number."""
+    return sorted(
+        (
+            adr
+            for adr in config.adrs
+            if adr.live and any(glob_root(glob) == folder for glob in adr.scope)
+        ),
+        key=lambda adr: adr.number,
+    )
+
+
 @dataclass
 class Layout:
     """What R7 reads: the base config, the working tree and its file reader."""

@@ -52,9 +52,9 @@ spec says, with a warning that names the variable only; ``role`` and ``lane``
 then read as unset. A key that appears twice is malformed: the emitter does not
 pick one.
 
-Known limit: the emitter checks ``context.prefix_changed`` file ids against the
-schema's pattern only. Dropping ids outside the measured set of §7 belongs to
-the context work (#2124), which owns that set.
+The emitter checks ``context.prefix_changed`` file ids against the schema's
+pattern only; :mod:`.contextdiff`, its only caller, keys them by members of the
+measured set of §7.
 """
 
 from __future__ import annotations

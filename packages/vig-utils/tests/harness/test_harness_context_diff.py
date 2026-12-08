@@ -183,3 +183,12 @@ def test_a_bad_ref_fails_closed(tmp_path, capsys):
     code = main(["context", "diff", "nope", "HEAD", "--root", str(tmp_path)])
     assert code == 1
     assert "cannot resolve git ref 'nope'" in capsys.readouterr().err
+
+
+def test_root_changed_holds_when_any_root_file_changed(tmp_path, capsys):
+    """Kills: root_changed requiring every changed file to be a root file."""
+    repo(tmp_path)
+    commit(tmp_path, **{"CLAUDE.md": SHIM + "x\n", "src/core/AGENTS.md": "# C\n"})
+    _, _, attributes = diff(tmp_path, capsys)
+    assert set(files(attributes)) == {"CLAUDE.md", "src/core/AGENTS.md"}
+    assert attributes["root_changed"] == {"boolValue": True}
