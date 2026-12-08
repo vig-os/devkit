@@ -6,11 +6,25 @@ Test port 8. Every case runs against the synthetic repo of
 
 from __future__ import annotations
 
+import io
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
+import vig_utils
 from harness_fixtures import git
-from prcheck_fixtures import advance_base, change, failures, last_event, make, run
-from vig_utils.harness import events
+from prcheck_fixtures import (
+    advance_base,
+    change,
+    failures,
+    last_event,
+    last_resource,
+    make,
+    run,
+)
+from vig_utils.harness import contract, events, prcheck
 from vig_utils.harness.cli import main
 
 
@@ -114,3 +128,89 @@ def test_the_diff_starts_at_the_merge_base_not_the_moved_base(tmp_path, capsys):
     advance_base(tmp_path, **{"src/tools/later.py": "later\n"})
     assert failures(tmp_path, capsys, "Implements: [[alpha]]") == []
     assert last_event(tmp_path)["changed_files"] == {"intValue": "1"}
+
+
+# --- mutation-found cases (#2121 slice 5c) --------------------------------------
+
+
+def prcheck_argv(root: Path, body: str) -> list[str]:
+    return ["prcheck", "--root", str(root), "--base", "base", "--body-file", body]
+
+
+def test_a_passing_rule_reports_ok(tmp_path, capsys):
+    """Kills: a passing rule's status line reading 'failed' or misspelt."""
+    make(tmp_path)
+    change(tmp_path, **{"src/core/x.py": "x\n"})
+    _, out, _ = run(tmp_path, capsys, "Implements: [[alpha]]")
+    assert out.splitlines()[0] == "scope: ok"
+
+
+def test_the_body_can_come_from_stdin(tmp_path, capsys, monkeypatch):
+    """Kills: '--body-file -' read as a file named '-' (a CI step piping the body)."""
+    make(tmp_path)
+    change(tmp_path, **{"src/core/x.py": "x\n"})
+    monkeypatch.setattr("sys.stdin", io.StringIO("Implements: [[alpha]]\n"))
+    assert main(prcheck_argv(tmp_path, "-")) == 0
+
+
+def test_the_body_is_utf8_whatever_the_locale(tmp_path, capsys):
+    """Kills: the body decoded with the locale's encoding, so a UTF-8 body fails
+    (or reads as mojibake) on a runner with an ASCII or Latin-1 locale."""
+    make(tmp_path)
+    change(tmp_path, **{"src/core/x.py": "x\n"})
+    body = tmp_path / ".git" / "PR_BODY.md"
+    body.write_text("Implements: [[alpha]]\n\nCafé.\n", encoding="utf-8")
+    argv = prcheck_argv(tmp_path, str(body))
+    assert main(argv) == 0
+    capsys.readouterr()
+    ascii_locale = {"PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "LC_ALL": "C"}
+    package = str(Path(vig_utils.__file__).resolve().parents[1])
+    script = "import sys; from vig_utils.harness.cli import main; sys.exit(main(sys.argv[1:]))"
+    result = subprocess.run(
+        [sys.executable, "-c", script, *argv],
+        env={**os.environ, **ascii_locale, "PYTHONPATH": package},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_body_that_is_not_utf8_fails_closed_and_says_so(tmp_path, capsys):
+    """Kills: a body with bytes that are not UTF-8 failing without saying why."""
+    make(tmp_path)
+    body = tmp_path / ".git" / "PR_BODY.md"
+    body.write_bytes(b"Implements: [[alpha]]\n\xff\n")
+    assert main(prcheck_argv(tmp_path, str(body))) == 1
+    _, err = capsys.readouterr()
+    assert f"harness prcheck: {body}: not UTF-8: " in err
+
+
+def test_config_warnings_are_printed(tmp_path, capsys, monkeypatch):
+    """Kills: a deprecated config contract read without telling the consumer."""
+    monkeypatch.setattr(contract, "NEWEST_MINOR", {1: 0, 2: 0})
+    make(tmp_path)
+    change(tmp_path, **{"src/core/x.py": "x\n"})
+    body = tmp_path / ".git" / "PR_BODY.md"
+    body.write_text("Implements: [[alpha]]\n")
+    assert main(prcheck_argv(tmp_path, str(body))) == 0
+    _, err = capsys.readouterr()
+    assert (
+        "harness prcheck: warning: docs/process/harness.yaml: contract 1 is "
+        "deprecated; this devkit reads contract 2 and drops 1 in its next major"
+    ) in err.splitlines()
+
+
+def test_the_event_records_the_duration_and_the_base_stamp(
+    tmp_path, capsys, monkeypatch
+):
+    """Kills: duration_ms in seconds, offset by the clock or mis-scaled, and the
+    event stamped from the head, whose config the PR itself writes."""
+    make(tmp_path)
+    harness = (tmp_path / "docs/process/harness.yaml").read_text()
+    change(tmp_path, **{"docs/process/harness.yaml": harness.replace("1.0.0", "9.9.9")})
+    ticks = iter([100.0])
+    monkeypatch.setattr(prcheck.time, "monotonic", lambda: next(ticks, 101.0))
+    run(tmp_path, capsys, "Implements: [[alpha]]")
+    assert last_event(tmp_path)["duration_ms"] == {"intValue": "1000"}
+    assert last_resource(tmp_path)["harness.version"] == "1.0.0"

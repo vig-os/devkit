@@ -120,6 +120,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `scripts/harness_mutation.py` holds the kill rate to the floor in `packages/vig-utils/tests/harness/mutation-floor.json`, recorded at the 92.84% baseline; the floor only moves up, and a surviving mutant is killed with a test, never by lowering it
   - `harness prcheck`: `gh pr list` times out after 60 s and fails closed, and a file renamed onto a generated view now counts its changed lines in `size_cap`
   - refcheck's surviving mutants are killed by new R4, R5, R8, R9, R10 and runner cases (54 of 72; the other 18 are equivalent), and the floor rises to 95.17%
+  - prcheck's surviving mutants are killed by new scope, size_cap, edge_items, open_pr_cap and runner cases (37 of 45; the other 8 are equivalent), and the floor rises to 96.76%
 
 ### Changed
 
