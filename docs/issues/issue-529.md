@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-04-29T14:40:41Z
-updated: 2026-12-07T01:19:09Z
+updated: 2026-12-08T07:20:12Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/devkit/issues/529
@@ -13,12 +13,18 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-07T11:17:38.944Z
+synced: 2026-12-08T13:01:40.319Z
 ---
 
 # [Issue 529]: [Dependency Dashboard](https://github.com/vig-os/devkit/issues/529)
 
 This issue lists Renovate updates and detected dependencies. Read the [Dependency Dashboard](https://docs.renovatebot.com/key-concepts/dashboard/) docs to learn more.<br>[View this repository on the Mend.io Web Portal](https://developer.mend.io/github/vig-os/devkit).
+
+## Rate-Limited
+
+The following updates are currently rate-limited. To force their creation now, click on a checkbox below.
+
+ - [ ] <!-- unlimit-branch=renovate/pin-dependencies -->build(pip): pin dependency markdown-it-py to v4.2.0
 
 ## Open
 
@@ -39,7 +45,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 ## Detected Dependencies
 
-<details><summary>github-actions (41)</summary>
+<details><summary>github-actions (42)</summary>
 <blockquote>
 
 <details><summary>.github/actions/setup-env/action.yml (3)</summary>
@@ -82,7 +88,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 </details>
 
-<details><summary>.github/workflows/ci.yml (38)</summary>
+<details><summary>.github/workflows/ci.yml (47)</summary>
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `actions/upload-artifact v7.0.1@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` → [Updates: `v7.0.2`]
@@ -99,6 +105,12 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `actions/cache v6.1.0@55cc8345863c7cc4c66a329aec7e433d2d1c52a9`
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
+ - `actions/cache v6.1.0@55cc8345863c7cc4c66a329aec7e433d2d1c52a9`
+ - `actions/upload-artifact v7.0.1@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` → [Updates: `v7.0.2`]
+ - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
+ - `actions/download-artifact v8.0.1@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c` → [Updates: `v8.0.2`]
+ - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
+ - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `actions/upload-artifact v7.0.1@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` → [Updates: `v7.0.2`]
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `actions/download-artifact v8.0.1@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c` → [Updates: `v8.0.2`]
@@ -107,6 +119,9 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `actions/upload-artifact v7.0.1@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` → [Updates: `v7.0.2`]
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
  - `actions/dependency-review-action v5.0.0@a1d282b36b6f3519aa1f3fc636f609c47dddb294` → [Updates: `v5.0.1`]
+ - `ubuntu 26.04`
+ - `ubuntu 26.04`
+ - `ubuntu 26.04`
  - `ubuntu 26.04`
  - `ubuntu 26.04`
  - `ubuntu 26.04`
@@ -458,6 +473,14 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 </details>
 
+<details><summary>assets/workspace/.github/workflows/harness-context.yml (3)</summary>
+
+ - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
+ - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
+ - `actions/upload-artifact v7.0.1@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` → [Updates: `v7.0.2`]
+
+</details>
+
 <details><summary>assets/workspace/.github/workflows/prepare-hotfix.yml (9)</summary>
 
  - `actions/checkout v7.0.1@3d3c42e5aac5ba805825da76410c181273ba90b1`
@@ -578,10 +601,16 @@ The following updates have all been created. To force a retry/rebase of any, cli
 </blockquote>
 </details>
 
-<details><summary>pep621 (2)</summary>
+<details><summary>pep621 (3)</summary>
 <blockquote>
 
-<details><summary>pyproject.toml (19)</summary>
+<details><summary>packages/vig-utils/pyproject.toml (1)</summary>
+
+ - `markdown-it-py >=4.0` → [Updates: `==4.2.0`]
+
+</details>
+
+<details><summary>pyproject.toml (21)</summary>
 
  - `github-backup ==0.65.1` → [Updates: `==0.69.1`]
  - `jinja2 ==3.1.6`
@@ -589,6 +618,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `pytest ==9.1.1` → [Updates: `==9.2.0`]
  - `pyyaml ==6.0.3` → [Updates: `==6.0.4`]
  - `testinfra ==6.0.0`
+ - `mutmut ==3.10.0`
+ - `pytest-timeout ==2.4.0`
  - `rich ==15.0.0`
  - `pip-licenses ==5.5.5` → [Updates: `==6.0.1`]
  - `bandit ==1.9.4`

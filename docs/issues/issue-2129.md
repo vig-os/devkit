@@ -2,18 +2,18 @@
 type: issue
 state: closed
 created: 2026-12-07T11:07:19Z
-updated: 2026-12-07T15:21:35Z
+updated: 2026-12-07T23:07:51Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/2129
-comments: 1
+comments: 2
 labels: none
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-07T17:55:53.011Z
+synced: 2026-12-08T13:01:35.909Z
 ---
 
 # [Issue 2129]: [.vulnixignore: drop rsync@3.5.0 exception (fixed by #1821) and renew fzf before 2026-12-16](https://github.com/vig-os/devkit/issues/2129)
@@ -34,4 +34,12 @@ Refs #2052, #2083, #1821
 _Posted on December 7, 2026 at 03:21 PM_
 
 Fixed by #2130 (merged into dev as 13845aed): the rsync@3.5.0 exception is deleted and the fzf exceptions are renewed to 2027-01-27. It ships to main with the next release (2.0.0). If the first nightly dev scan on the new pin still reports rsync, reopen this issue.
+
+---
+
+# [Comment #2]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 11:07 PM_
+
+Released in [devkit 1.20.0](https://github.com/vig-os/devkit/releases/tag/1.20.0).
 

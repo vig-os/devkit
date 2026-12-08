@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-12-06T21:44:47Z
-updated: 2026-12-07T17:31:46Z
+updated: 2026-12-07T23:07:53Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/2119
-comments: 3
+comments: 6
 labels: feature
 assignees: none
 milestone: none
 projects: none
 parent: 2117
 children: none
-synced: 2026-12-07T17:55:56.472Z
+synced: 2026-12-08T13:01:39.293Z
 ---
 
 # [Issue 2119]: [harness: telemetry event schema and emitter (.harness/events.jsonl, optional OTLP)](https://github.com/vig-os/devkit/issues/2119)
@@ -58,4 +58,32 @@ Design ruling (architect, fills an ADR §3 gap; nothing decided changes): how th
 - `harness.files_hash`: `sha256:<hex>` over the files matched by `harness_files`, read from that source. Each file contributes `path\0content\0`, sorted by path. Each glob must match at least one file, otherwise fail closed. This makes the same ref give the same hash on every host.
 
 Slice 3 also adds these four sentences to ADR §3.
+
+---
+
+# [Comment #4]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 06:12 PM_
+
+Re-review of slice 2 (#2143) gave APPROVE. Slice 3 takes these nits:
+1. `emit.py:262` `_open_sink`: open `events.jsonl` with `dir_fd`, the already-checked `.harness` directory fd, to close the race between the directory check and the open.
+2. `emit.py:279-281`: wrap the rollback's `ftruncate` in `try/except OSError`, so the original exception (for example KeyboardInterrupt) is re-raised.
+3. Make the directory-symlink test assert the refusal, not the warning text.
+Slice 3 also implements `Stamp.from_config` per the ruling above.
+
+---
+
+# [Comment #5]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 07:21 PM_
+
+All three slices are on dev: #2141 (schemas), #2143 (emitter) and #2154 (Collector round trip and Stamp, merged as 46905c5c). Ships in 2.0.0, and this issue closes with the release link. Test nits from #2154's review, to pick up when the code is next touched: an EOF-torn tail against the Collector; document that kvlist ordering is normalised; a literal `harness_files` directory entry.
+
+---
+
+# [Comment #6]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 11:07 PM_
+
+The groundwork merged so far shipped inert in [devkit 1.20.0](https://github.com/vig-os/devkit/releases/tag/1.20.0). The full feature ships in 2.0.0, and this issue closes with that release link.
 

@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-11-06T01:15:46Z
-updated: 2026-12-07T15:21:32Z
+updated: 2026-12-07T23:07:55Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/2052
-comments: 5
+comments: 6
 labels: area:image, security
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-07T17:55:58.172Z
+synced: 2026-12-08T13:01:39.805Z
 ---
 
 # [Issue 2052]: [vulnix: new HIGH sqlite 3.53.3 and rsync 3.5.0 CVEs block the release gate (no nixpkgs fix yet)](https://github.com/vig-os/devkit/issues/2052)
@@ -117,4 +117,12 @@ _Posted on December 7, 2026 at 03:21 PM_
 The rsync half is done. #1821 merged as 732172f4 and moved the pin 08d3a975 -> 3c1b4aef (nixos-26.05 head, 2026-12-05). That rev descends from 190957f1 and ships rsync 3.5.2. The image env's derivation closure at the new pin has rsync-3.5.2 and no rsync-3.5.0, so #2130 (merged as 13845aed) deletes `CVE-2026-119741@rsync@3.5.0` and leaves a tombstone (#2129).
 
 The sqlite half is unchanged. The new pin still ships sqlite 3.53.3, and all four `@sqlite@3.53.3` entries still expire on 2027-01-06 (#2126). Exits: a 26.05 sqlite >= 3.54.0 for 119373/119374/119379, and the backport NixOS/nixpkgs#592796 for 119586. Keep this issue open for sqlite.
+
+---
+
+# [Comment #6]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 11:07 PM_
+
+The rsync half is released: the pin advance #1821 and the register cleanup #2130 shipped in [devkit 1.20.0](https://github.com/vig-os/devkit/releases/tag/1.20.0). sqlite stays open here (expiry 2027-01-06).
 

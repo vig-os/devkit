@@ -2,18 +2,18 @@
 type: issue
 state: closed
 created: 2026-12-07T16:00:10Z
-updated: 2026-12-07T16:45:35Z
+updated: 2026-12-07T23:07:49Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/2135
-comments: 1
+comments: 2
 labels: none
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-07T17:55:51.335Z
+synced: 2026-12-08T13:01:34.946Z
 ---
 
 # [Issue 2135]: [Publish 2.x releases with make_latest=false until pre-guard devkit-upgrade copies are gone](https://github.com/vig-os/devkit/issues/2135)
@@ -38,4 +38,12 @@ This must land before the 2.0.0 train. Refs #2117, #2131
 _Posted on December 7, 2026 at 04:45 PM_
 
 Fixed by #2138 (merged into dev as 068a4006). Starting with 2.0.0, promote marks a release Latest only when its major is at or below `LATEST_MAJOR_CEILING` (1). docs/RELEASE_CYCLE.md describes the exit criterion.
+
+---
+
+# [Comment #2]() by [gerchowl]()
+
+_Posted on December 7, 2026 at 11:07 PM_
+
+Released in [devkit 1.20.0](https://github.com/vig-os/devkit/releases/tag/1.20.0).
 
