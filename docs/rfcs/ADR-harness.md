@@ -641,10 +641,11 @@ and full events with no MCP, no key and no Collector.
 | R10 | Accepted ADRs are frozen against the base: only header lines, a supersession note and sections appended under `adr.amendment_heading` may change | `adr.amendment_heading` |
 
 The checked Markdown files exclude the paths listed in `.vig-os.managed`, the
-managed-path list `init-workspace.sh` rewrites on every scaffold or upgrade (the
-consumer does not own those files, and devkit's own CI checks them as source);
-without that list, as in devkit itself, every file is checked and refcheck says
-so once (ruling on [#2164](https://github.com/vig-os/devkit/issues/2164)).
+managed-path list `init-workspace.sh` rewrites on every scaffold or upgrade,
+read at the base like the config (the consumer does not own those files, and
+devkit's own CI checks them as source); without that list, as in devkit itself,
+every file is checked and refcheck says so once (ruling on
+[#2164](https://github.com/vig-os/devkit/issues/2164)).
 
 R10's supersession note is exactly one line directly under the H1 title,
 `> Superseded by ADR-NNNN` (`adr.ref_prefix` plus the number, optionally

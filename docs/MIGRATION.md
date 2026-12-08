@@ -873,8 +873,8 @@ unknown keys:
 
 Every scaffold or upgrade run rewrites `.vig-os.managed` next to `.vig-os`
 ([#2164](https://github.com/vig-os/devkit/issues/2164)). It lists the files
-devkit manages in the repo, one workspace-relative path per line after a
-`#` banner, byte-sorted: every template file the run wrote as a regular file,
+devkit manages in the repo, one workspace-relative path per line after a `#`
+banner, byte-sorted: every template file the run wrote as a regular file,
 less the preserved class (the seeds and other files the repo owns after the
 first write, such as `README.md`, `justfile.project` or
 `docs/process/harness.yaml`) and the paths this run's mode, features or
@@ -884,7 +884,10 @@ Commit it like every managed file; Scaffold Drift regenerates it and fails
 on a hand edit. `harness refcheck` skips exactly these paths, because their
 links point at devkit paths the repo does not have and devkit's own CI
 checks them as source. Without the list, as in devkit itself or a repo not
-yet re-scaffolded, refcheck checks every file and says so once.
+yet re-scaffolded, refcheck checks every file and says so once. With
+`--base`, refcheck reads the list at the base, like its config, so a change
+never exempts its own files: an upgrade PR that brings new managed Markdown
+has it checked until it merges.
 
 ### Declared project languages
 

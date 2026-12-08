@@ -116,6 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - An ADR header line with an empty value (`- Scope:`) no longer ends the header
 - **harness: refcheck skips devkit-managed files and reads fence closers as CommonMark does** ([#2164](https://github.com/vig-os/devkit/issues/2164))
   - Every scaffold or upgrade writes `.vig-os.managed`, the sorted list of the files devkit manages in the repo (preserved seeds excluded); refcheck skips exactly those, so a scaffolded harness consumer passes with the default config
+  - With `--base` the list is read at the base, like the config, so a change never exempts its own files
   - Without the list, as in devkit itself, refcheck checks every file and says so once
   - A fence closer indented 4 or more spaces no longer closes a fence, so an unclosed fence can no longer hide the rest of a file
 
