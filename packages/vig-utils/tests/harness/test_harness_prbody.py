@@ -258,3 +258,16 @@ def test_entities_are_decoded_before_the_loose_fold():
     """Kills: ``Impl&#101;ments:`` dodging the loose detector in hidden text."""
     assert implements_like("Impl&#101;ments&colon; [[a]]") is True
     assert implements_like("Impl&amp;ements: [[a]]") is False
+
+
+# --- mutation-found cases (#2121 slice 5d) --------------------------------------
+
+
+def test_every_bad_escape_line_is_reported():
+    """Kills: a later line clearing the errors before it: a valid Implements:
+    line after bad Cross-scope lines dropping their errors."""
+    body = "Cross-scope: [[a]]\n\nCross-scope: ADR-0001\n\nImplements: [[a]]\n"
+    assert list(parse(body).errors) == [
+        "body line 1: Cross-scope [[a]] has no reason",
+        "body line 3: Cross-scope ADR-0001 has no reason",
+    ]
