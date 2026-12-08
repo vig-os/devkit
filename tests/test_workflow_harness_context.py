@@ -11,11 +11,13 @@ Refs: #2124
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
+import yaml
 
 from tests.test_scaffold_harness import ENABLED, PLAIN, _tree
 from tests.workflow_scaffold import (
@@ -27,10 +29,9 @@ from tests.workflow_scaffold import (
     steps_of_job,
 )
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
+ROOT = Path(__file__).resolve().parent.parent
 REL = ".github/workflows/harness-context.yml"
+REL_NAME = Path(REL).name
 DOC = load_workflow(WORKFLOWS / "harness-context.yml")
 STEPS = steps_of_job(DOC, "measure")
 
@@ -100,3 +101,22 @@ def test_it_measures_the_push_with_the_merged_pr() -> None:
 def test_it_ships_with_the_harness_group_only(tmp_path: Path) -> None:
     assert not (_tree(tmp_path, "plain", PLAIN) / REL).exists()
     assert (_tree(tmp_path, "enabled", ENABLED) / REL).is_file()
+
+
+def test_zizmor_baselines_it_for_the_toolchain_image_only() -> None:
+    """The measure job runs on the runtime-resolved toolchain image, which
+    cannot be SHA-pinned (unpinned-images); its checkout persists no
+    credential, so it is not exempted from artipacked."""
+    for baseline in ("zizmor.yml", "assets/workspace/zizmor.yml"):
+        rules = yaml.safe_load((ROOT / baseline).read_text(encoding="utf-8"))["rules"]
+        exempt = {audit for audit, cfg in rules.items() if REL_NAME in cfg["ignore"]}
+        assert exempt == {"unpinned-images"}, baseline
+
+
+def test_renovate_leaves_it_to_devkit_upgrade() -> None:
+    """A managed workflow is regenerated on upgrade, so the shipped Renovate
+    preset never bumps its pins in a consumer (#1332)."""
+    preset = ROOT / "assets/workspace/.github/renovate-default.json"
+    rules = json.loads(preset.read_text(encoding="utf-8"))["packageRules"]
+    assert REL in rules[-1]["matchFileNames"]
+    assert rules[-1]["enabled"] is False
