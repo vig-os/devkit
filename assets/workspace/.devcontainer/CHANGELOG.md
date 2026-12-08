@@ -146,6 +146,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - With `--base` the list is read at the base, like the config, so a change never exempts its own files
   - Without the list, as in devkit itself, refcheck checks every file and says so once
   - A fence closer indented 4 or more spaces no longer closes a fence, so an unclosed fence can no longer hide the rest of a file
+- **harness tests no longer fail when git repacks a fixture repo** ([#2181](https://github.com/vig-os/devkit/issues/2181))
+  - From git 2.54 the default "geometric" auto-maintenance repacks once 2 loose objects land in `.git/objects/17/`, which a tiny repo can hit by chance; the tests that delete an object to make it unreadable then found no loose file and failed
+  - The prcheck and refcheck fixture repos now turn off `maintenance.auto` and `gc.auto`, and the deletion helper fails with a clear message if the object is not loose
 
 ### Security
 

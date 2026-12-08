@@ -10,7 +10,7 @@ import json
 from typing import TYPE_CHECKING
 
 import yaml
-from harness_fixtures import consumer, git, write_repo
+from harness_fixtures import consumer, git, init_repo, write_repo
 from vig_utils.harness import events
 from vig_utils.harness.cli import main
 
@@ -50,7 +50,7 @@ def make(root: Path, rules: str, refcheck: str = "", **files: str) -> Path:
         **files,
     }
     write_repo(root, f"refcheck: {{rules: [{rules}]{refcheck}}}\n", **content)
-    git(root, "init", "-q", "-b", "main")
+    init_repo(root)
     return root
 
 

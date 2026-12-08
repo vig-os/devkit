@@ -90,11 +90,25 @@ def git(root: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+def init_repo(root: Path) -> None:
+    """``git init`` root on ``main`` with automatic gc and maintenance off.
+
+    Git packs a repo's loose objects on its own after writing commands; from
+    git 2.54 that can happen in a repo of a handful of objects (see
+    ``SHARD_17``). :func:`drop_object` needs them loose, so nothing may repack
+    behind a test's back.
+    """
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "maintenance.auto", "false")
+    git(root, "config", "gc.auto", "0")
+
+
 def drop_object(root: Path, rev: str) -> str:
     """Delete the loose object ``rev`` names, so git cannot read it; return its id.
 
     The unreadable-object cases need the object stored loose: a packed one has
-    no file of its own to delete.
+    no file of its own to delete. Only repos made with :func:`init_repo`
+    guarantee that.
     """
     oid = git(root, "rev-parse", rev)
     path = root / ".git/objects" / oid[:2] / oid[2:]
