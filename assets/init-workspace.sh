@@ -706,13 +706,9 @@ feature_active() {
 
 # Groups that 2.0.0 retired (#2123, ADR-harness §6): tombstones that stay valid
 # names, because an unknown name aborts the scaffold and manifests still list
-# them. They ship nothing; their 1.x paths are pruned by retired_group_paths.
+# them. They ship nothing; their 1.x paths are pruned by retired_group_paths,
+# and notice_retired_feature_groups (below version_lt) says so.
 RETIRED_FEATURE_GROUPS=(skills worktree)
-for _feat in "${DISABLED_FEATURES[@]}"; do
-    if [[ " ${RETIRED_FEATURE_GROUPS[*]} " == *" $_feat "* ]]; then
-        echo "Note: feature group '$_feat' retired in 2.0.0 and ships nothing; DEVKIT_FEATURES_DISABLED=$_feat is a no-op you may drop (#2123)."
-    fi
-done
 
 # Every registered group that is NOT active, in registry order: the set whose
 # paths the copy-exclude, the --preview DELETIONS report and the post-copy prune
@@ -2234,6 +2230,12 @@ retired_paths() {
 # was active at the previous pin (feature_active). Like justfile.base, a
 # `.devcontainer/` row is also mode-guarded: a direnv or bare consumer's own
 # `.devcontainer/` is never touched (#738).
+#
+# A skill row names a FILE, never the directory: the prune removes only what
+# devkit shipped, so a file the consumer added inside a retired skill dir is
+# kept, and with it the dir (retired_skill_dir_outcomes). Every 1.x release
+# shipped exactly `SKILL.md` in each of these dirs, plus `README.md` in
+# `inception_explore`.
 retired_group_paths() {
     local name
     # The issue-workflow skills (owner decision 2026-12-06).
@@ -2242,11 +2244,12 @@ retired_group_paths() {
         git_commit inception_architect inception_explore inception_plan \
         inception_scope issue_claim issue_create issue_triage pr_create \
         pr_post-merge pr_solve solve-and-pr subagent-delegation tdd; do
-        printf '2.0.0 skills .claude/skills/%s\n' "$name"
+        printf '2.0.0 skills .claude/skills/%s/SKILL.md\n' "$name"
     done
+    printf '%s\n' '2.0.0 skills .claude/skills/inception_explore/README.md'
     # The worktree pipeline (owner decision 2026-12-07).
     for name in ask brainstorm ci-check ci-fix execute plan pr solve-and-pr verify; do
-        printf '2.0.0 worktree .claude/skills/worktree_%s\n' "$name"
+        printf '2.0.0 worktree .claude/skills/worktree_%s/SKILL.md\n' "$name"
     done
     printf '%s\n' '2.0.0 worktree .devcontainer/justfile.worktree'
 }
@@ -2313,14 +2316,74 @@ retired_prune_paths() {
 
 # True when retired path $2 (retired in version $1) is due for the prune: the
 # version, presence, template and PRESERVE_FILES gates of retired_prune_paths.
+# A path under a symlinked directory is never due: the prune must not reach
+# through a link into whatever the consumer pointed it at.
 retired_path_due() {
     local ver="$1" path="$2"
     [[ -n "$ver" && -n "$path" ]] || return 1
     version_lt "$PREVIOUS_PIN" "$ver" || return 1
+    under_symlinked_dir "$path" && return 1
     path_present "$WORKSPACE_DIR/$path" || return 1
     [[ ! -e "$TEMPLATE_DIR/$path" ]] || return 1
     ! is_preserved_file "$path"
 }
+
+# True when a parent directory of workspace rel-path $1 is a symlink.
+under_symlinked_dir() {
+    local dir="${1%/*}"
+    [[ "$dir" == "$1" ]] && return 1
+    while :; do
+        [[ -L "$WORKSPACE_DIR/$dir" ]] && return 0
+        [[ "$dir" == */* ]] || return 1
+        dir="${dir%/*}"
+    done
+}
+
+# What the prune leaves of each retired skill dir it touches, given the pruned
+# paths (retired_prune_paths) as arguments: `emptied <dir>` when the dir holds
+# nothing but pruned files (and empty dirs), so it goes too; otherwise one
+# `left <path>` per file that stays, the consumer's own. Shared by the
+# --preview report and the executor, so the two cannot disagree.
+retired_skill_dir_outcomes() {
+    local -A pruned=() seen=()
+    local p dir entry rel
+    local -a left
+    for p in "$@"; do pruned["$p"]=1; done
+    for p in "$@"; do
+        [[ "$p" == .claude/skills/*/* ]] || continue
+        dir="${p%/*}"
+        [[ -z "${seen[$dir]:-}" ]] || continue
+        seen["$dir"]=1
+        left=()
+        while IFS= read -r -d '' entry; do
+            rel="${entry#"$WORKSPACE_DIR"/}"
+            [[ -n "${pruned[$rel]:-}" ]] || left+=("$rel")
+        done < <(find "$WORKSPACE_DIR/$dir" -mindepth 1 ! -type d -print0 | sort -z)
+        if ((${#left[@]} == 0)); then
+            printf 'emptied %s\n' "$dir"
+        else
+            printf 'left %s\n' "${left[@]}"
+        fi
+    done
+}
+
+# The tombstone notice (#2123). While the pin is below 2.0.0 the key is what
+# keeps a consumer's own files at the retired paths out of the prune: dropping
+# it before this adoption merges would let the next upgrade from the 1.x pin
+# delete them. Only from a 2.x pin is it a plain no-op.
+notice_retired_feature_groups() {
+    local feat
+    for feat in "${DISABLED_FEATURES[@]}"; do
+        _in_list "$feat" "${RETIRED_FEATURE_GROUPS[@]}" || continue
+        if [[ "$PREVIOUS_PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+            && ! version_lt "$PREVIOUS_PIN" 2.0.0; then
+            echo "Note: feature group '$feat' retired in 2.0.0 and ships nothing; DEVKIT_FEATURES_DISABLED=$feat is a no-op you may drop (#2123)."
+        else
+            echo "Note: feature group '$feat' retired in 2.0.0 and ships nothing; keep DEVKIT_FEATURES_DISABLED=$feat until this upgrade is merged: it protects your same-named files (#2123)."
+        fi
+    done
+}
+notice_retired_feature_groups
 
 # Feature groups (#1284, #2122): append each inactive group's paths to
 # MODE_CONFIG_EXCLUDES, which both the --preview ADDED classifier and the rsync
@@ -3917,10 +3980,20 @@ if [[ "$FORCE" == "true" ]]; then
 
     # Retired scaffold paths (#1348): shipped by the consumer's old devkit,
     # managed by no current mechanism. Reported like every other deletion so
-    # --preview shows them before anything is touched.
+    # --preview shows them before anything is touched. A retired skill dir the
+    # prune empties is listed too; a consumer file left in one is preserved.
+    _retired=()
     while IFS= read -r _p; do
-        [[ -n "$_p" ]] && DELETIONS+=("$_p (retired scaffold path — #1348)")
+        [[ -n "$_p" ]] || continue
+        _retired+=("$_p")
+        DELETIONS+=("$_p (retired scaffold path — #1348)")
     done < <(retired_prune_paths)
+    while read -r _outcome _p; do
+        case "$_outcome" in
+            emptied) DELETIONS+=("$_p/ (retired skill dir, emptied — #2123)") ;;
+            left) PRESERVED+=("$_p (yours, kept in a retired skill dir — #2123)") ;;
+        esac
+    done < <(retired_skill_dir_outcomes ${_retired[@]+"${_retired[@]}"})
 
     # Show preserved files
     if [[ ${#PRESERVED[@]} -gt 0 ]]; then
@@ -4452,11 +4525,28 @@ done
 # tree and no current mechanism manages. Gating and rationale live in
 # retired_prune_paths above; this is purely its executor, so the --preview
 # report and the real run can never disagree.
+# A retired skill dir goes only when the prune empties it; the outcomes are
+# taken before anything is deleted, from the same function as the preview.
+_retired=()
 while IFS= read -r _p; do
-    [[ -n "$_p" ]] || continue
+    [[ -n "$_p" ]] && _retired+=("$_p")
+done < <(retired_prune_paths)
+_outcomes="$(retired_skill_dir_outcomes ${_retired[@]+"${_retired[@]}"})"
+for _p in ${_retired[@]+"${_retired[@]}"}; do
     echo "Pruning retired scaffold path $_p (shipped before this repo's ${PREVIOUS_PIN} pin, #1348)..."
     rm -rf "${WORKSPACE_DIR:?}/$_p"
-done < <(retired_prune_paths)
+done
+while read -r _outcome _p; do
+    case "$_outcome" in
+        emptied)
+            echo "Removing retired skill dir $_p/, now empty (#2123)..."
+            rm -rf "${WORKSPACE_DIR:?}/$_p"
+            ;;
+        left)
+            echo "Kept your $_p: a file devkit never shipped, in a retired skill dir (#2123)."
+            ;;
+    esac
+done <<< "$_outcomes"
 
 # 0.4.0 retired .devcontainer/justfile.base (recipes relocated to
 # justfile.project), so drop the stale copy an upgraded 0.3.x repo carries —

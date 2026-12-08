@@ -1099,15 +1099,23 @@ defaults it combines them with are **today's** registry defaults, not those of
 the pinned release: that is exact as long as no group's default flips, which
 holds for `skills` and `worktree` (default-on throughout 1.x).
 
-**Retired group paths.** Upgrading from a 1.x pin prunes the retired skill
-directories and `.devcontainer/justfile.worktree` only where their group was
-active at that pin, as devkit shipped them there; if you had `skills` or
-`worktree` disabled, files of yours at those paths are kept. Like every retired
-path, the prune goes by the pin, not the content: an edited copy in an active
-group is pruned too. `.devcontainer/justfile.worktree` is also pruned in the
-container modes only. `.claude/agent-models.toml` and `.claude/worktrees.json`
-belonged to no group and are pruned for every 1.x pin. `--preview` lists the
-same deletions.
+**Retired group paths.** Upgrading from a 1.x pin prunes the files devkit
+shipped in the retired skill directories (each `SKILL.md`, and
+`inception_explore/README.md`) and `.devcontainer/justfile.worktree`, only
+where their group was active at that pin; if you had `skills` or `worktree`
+disabled, files of yours at those paths are kept. Like every retired path, the
+prune goes by the pin, not the content: an edited copy in an active group is
+pruned too. Any other file in a retired skill directory is yours: it stays, the
+directory with it, and the upgrade names it; a directory left empty is removed,
+and nothing is followed through a symlinked directory.
+`.devcontainer/justfile.worktree` is also pruned in the container modes only.
+`.claude/agent-models.toml` and `.claude/worktrees.json` belonged to no group
+and are pruned for every 1.x pin. `--preview` lists the same deletions.
+
+While your pin is below 2.0.0, keep `skills` and `worktree` in
+`DEVKIT_FEATURES_DISABLED` until the 2.0.0 adoption is merged: from a 1.x pin
+the key is what keeps your same-named files out of the prune. From a 2.x pin it
+is a no-op you may drop; the upgrade's notice says which applies.
 
 **Preserved-class caveat.** The consumer-owned extension seams
 `release-extension.yml`, `prepare-release-extension.yml` and
