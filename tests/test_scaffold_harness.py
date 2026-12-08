@@ -475,6 +475,78 @@ def test_a_consumer_file_at_a_group_path_is_not_listed(tmp_path: Path) -> None:
     assert "justfile.harness" not in _listed(tmp_path / "own-tree")
 
 
+# A consumer's own file under a managed directory (#2197): the list comes from
+# the template, never from the working tree or the --smoke-test overlay.
+CONSUMER_OWNED = (
+    ".github/workflows/direnv-smoke.yml",
+    ".github/workflows/my-own.yml",
+    ".devcontainer/scripts/my-own.sh",
+)
+SMOKE_OVERLAY = (
+    ".github/workflows/direnv-smoke.yml",
+    ".github/workflows/repository-dispatch.yml",
+)
+
+
+def _add_consumer_files(tree: Path) -> Path:
+    for rel in CONSUMER_OWNED:
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text("# the consumer's own file\n")
+    return tree
+
+
+def test_a_consumer_file_under_a_managed_dir_is_not_listed_on_a_fresh_scaffold(
+    tmp_path: Path,
+) -> None:
+    seed = _add_consumer_files(_seeded(tmp_path, "fresh", PLAIN))
+    _rescaffold(tmp_path, seed, "fresh-tree")
+    tree = tmp_path / "fresh-tree"
+    listed = _listed(tree)
+    for rel in CONSUMER_OWNED:
+        assert (tree / rel).is_file(), rel
+        assert rel not in listed, rel
+    assert listed == _listed(_tree(tmp_path, "plain", PLAIN))
+
+
+def test_a_consumer_file_under_a_managed_dir_is_not_listed_on_an_upgrade(
+    tmp_path: Path,
+) -> None:
+    first = _add_consumer_files(_tree(tmp_path, "first", PLAIN))
+    _rescaffold(tmp_path, first, "upgraded")
+    listed = _listed(tmp_path / "upgraded")
+    for rel in CONSUMER_OWNED:
+        assert rel not in listed, rel
+    assert listed == _listed(first)
+
+
+def test_the_smoke_test_overlay_is_not_listed(tmp_path: Path) -> None:
+    """The overlay is the smoke fixture's, not part of the consumer contract."""
+    proc = scaffold(
+        tmp_path, seed=_seeded(tmp_path, "smoke", PLAIN), name="smoke", smoke_test=True
+    )
+    assert proc.returncode == 0, proc.stderr
+    tree = tmp_path / "smoke"
+    listed = _listed(tree)
+    for rel in SMOKE_OVERLAY:
+        assert (tree / rel).is_file(), rel
+        assert rel not in listed, rel
+    assert listed == _listed(_tree(tmp_path, "plain", PLAIN))
+
+
+def test_scaffold_drift_passes_after_a_smoke_test_upgrade(tmp_path: Path) -> None:
+    """The smoke deploy upgrades with --smoke-test; Scaffold Drift re-runs without.
+
+    The drift check re-scaffolds the committed tree with ``--force`` and no
+    ``--smoke-test``, then diffs: the re-run must change nothing (#2197).
+    """
+    first = _add_consumer_files(_tree(tmp_path, "first", PLAIN))
+    proc = scaffold(tmp_path, seed=first, name="deployed", smoke_test=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    deployed = tmp_path / "deployed"
+    _rescaffold(tmp_path, deployed, "drift")
+    assert _tree_diff(deployed, tmp_path / "drift") == []
+
+
 def test_a_preview_writes_no_list(tmp_path: Path) -> None:
     proc = _run(tmp_path, "preview", ENABLED, preview=True)
     assert proc.returncode == 0, proc.stderr
