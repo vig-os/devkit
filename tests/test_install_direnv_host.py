@@ -122,6 +122,47 @@ def test_container_modes_still_plan_the_image_run(tmp_path: Path, mode: str) -> 
     assert "flake " not in out
 
 
+def _pinned_run(
+    tmp_path: Path, mode: str, *args: str
+) -> subprocess.CompletedProcess[str]:
+    """A container-mode --force dry run of a repo pinned to 1.7.0."""
+    bindir, _ = _runtime_stubs(tmp_path, working=True)
+    project = _project(tmp_path, mode)
+    (project / ".vig-os").write_text(
+        f"DEVKIT_MODE={mode}\nDEVKIT_VERSION=1.7.0\n", encoding="utf-8"
+    )
+    argv = ["--dry-run", "--skip-preflight", "--force", *args, str(project)]
+    return subprocess.run(
+        ["bash", str(INSTALL), *argv],
+        env=_env(bindir),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("mode", ["devcontainer", "both"])
+def test_container_modes_honour_the_manifest_pin(tmp_path: Path, mode: str) -> None:
+    """Kills: a 1.x consumer re-running install.sh --force without --version
+    scaffolding the :latest image, which can be a newer major (#2139)."""
+    proc = _pinned_run(tmp_path, mode)
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert "Devkit version from .vig-os manifest: 1.7.0" in out
+    assert "ghcr.io/vig-os/devcontainer:1.7.0" in out
+    assert "VIG_OS_VERSION=1.7.0" in out
+    assert "devcontainer:latest" not in out
+
+
+def test_an_explicit_version_beats_the_manifest_pin(tmp_path: Path) -> None:
+    """Kills: the pin overriding --version, so no upgrade could cross it."""
+    proc = _pinned_run(tmp_path, "devcontainer", "--version", "2.0.0")
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert "ghcr.io/vig-os/devcontainer:2.0.0" in out
+    assert "devcontainer:1.7.0" not in out
+
+
 def _gnu_sed() -> bool:
     out = subprocess.run(["sed", "--version"], capture_output=True, text=True)
     return out.returncode == 0 and "GNU" in out.stdout
