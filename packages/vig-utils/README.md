@@ -361,13 +361,13 @@ harness refcheck [--root PATH] [--base REF]
 - R7: the context layout of ADR-harness §7. The root and every context
   directory (where a live ADR `Scope` glob, an `area_paths` glob or
   `context.extra_dirs` roots) hold an `AGENTS.md` and a `CLAUDE.md` whose first
-  non-blank line is `@AGENTS.md`; each pair stays within
-  `context.root_max_lines` or `context.nested_max_lines`; generated blocks
-  (`<!-- harness:<name>:begin -->` … `end -->`) appear only in nested files and
-  pair up there; no auto-loaded file imports (`@path`) or embeds
-  (`![..](path)`) a `context.volatile` file; and the auto-loaded bytes along
-  each root-to-directory path stay within `context.path_max_bytes` when it is
-  set. The details are in the docstring of `vig_utils/harness/context.py`.
+  non-blank line is `@AGENTS.md`; each pair, with the files it imports, stays
+  within `context.root_max_lines` or `context.nested_max_lines`; generated
+  blocks (`<!-- harness:<name>:begin -->` … `end -->`) appear only in nested
+  files and pair up there; no auto-loaded file imports (`@path`, followed
+  through imported files) a `context.volatile` file or a symlink, or embeds
+  (`![..](path)`) a volatile file; and the loaded bytes along each
+  root-to-directory path stay within `context.path_max_bytes` when it is set. The details are in the docstring of `vig_utils/harness/context.py`.
 - Every run appends one `harness.refcheck` event to `.harness/events.jsonl`
   (see [Harness events](#harness-events-vig_utilsharnessevents)); a record that
   cannot be written or stamped is a warning and never changes the exit code.

@@ -18,10 +18,10 @@ config (at ``--base`` when given) and the files from the working tree:
    of every auto-loaded ``CLAUDE.md`` is ``@AGENTS.md`` (surrounding whitespace
    aside). Other content may follow; a ``CLAUDE.md`` without the import fails
    with the migration step. A symlinked context file fails and is not read;
-2. **budgets:** the lines of a directory's ``AGENTS.md`` plus those of its
-   ``CLAUDE.md`` (the import line aside) stay within
-   ``context.root_max_lines`` at the root and ``context.nested_max_lines``
-   elsewhere;
+2. **budgets:** the lines a directory loads, its ``AGENTS.md``, its
+   ``CLAUDE.md`` (the import line aside) and every file they import, each
+   once, stay within ``context.root_max_lines`` at the root and
+   ``context.nested_max_lines`` elsewhere;
 3. **generated blocks** are line pairs ``<!-- harness:<name>:begin -->`` and
    ``<!-- harness:<name>:end -->`` (``<name>`` is ``[a-z][a-z0-9-]*``), the
    family :mod:`.views` uses. Markers are matched on raw, stripped lines,
@@ -33,11 +33,14 @@ config (at ``--base`` when given) and the files from the working tree:
    resolved like a link) a path matching a ``context.volatile`` glob. Imports
    resolve against the importing file's directory; ``@~/…``, absolute paths and
    paths that leave the repository are outside it and ignored. Imports are
-   followed through every imported file in the repository, since an imported
-   file is loaded too; a plain link is never followed and is allowed;
-5. **bytes:** when ``context.path_max_bytes`` is set, the auto-loaded bytes of
-   the root and of every context directory that is an ancestor of (or is) a
-   context directory stay within it, for each context directory.
+   followed through every imported file in the repository, each once, since
+   an imported file is loaded too; a plain link is never followed and is
+   allowed. An import of a symlink, or through a symlinked directory, fails
+   and is not followed, so NOW cannot be loaded under another name;
+5. **bytes:** when ``context.path_max_bytes`` is set, for each context
+   directory, the bytes loaded by it and by every context directory that is
+   its ancestor (the root included), their imports counted and every file
+   once, stay within it.
 
 Known limit: a context directory is read from glob text, so a glob with
 ``*`` in its first segment (``*.md``, ``**/x``) roots at the root, which is a
@@ -66,6 +69,7 @@ SHIM = f"@{AGENTS}"
 MARKER = re.compile(r"<!-- harness:([a-z][a-z0-9-]*):(begin|end) -->")
 GOVERNING = "governing-adrs"
 _FIRST = f"first line is {SHIM}"
+_ITSELF = "import the file itself"
 _MIGRATION = (
     f"the first non-blank line must be {SHIM}; move the content into {AGENTS} "
     "and leave the shim, or add the import line"
@@ -124,9 +128,37 @@ class Layout:
         loaded = auto_loaded(self.config, self.tree.paths)
         self.files = [path for path in loaded if path not in self.tree.links]
         self.root = pair(ROOT)
+        self._texts: dict[str, str] = {}
 
     def text(self, path: str) -> str:
-        return (self.read(path) or "") if path in self.files else ""
+        """A file's text (cached); ``""`` when it is not a file."""
+        if path not in self._texts:
+            self._texts[path] = self.read(path) or ""
+        return self._texts[path]
+
+    def follow(self, start: list[str]) -> tuple[list[str], list[str]]:
+        """The files loaded from ``start``, which come first, then every file its
+        ``@`` imports reach, each once; and guard 4's failures on the way.
+
+        An import of a symlink, or through a symlinked directory, fails and is
+        not followed. Only files in the repository are followed.
+        """
+        globs = self.settings["volatile"]
+        failures, loaded = [], list(start)
+        for path in loaded:
+            for line, verb, target in _volatile_in(path, self.text(path), globs):
+                where = f"{path}:{line}: {verb} {target}"
+                if match_any(target, globs):
+                    failures.append(f"{where}, which is in context.volatile")
+                elif _linked(self.tree, target):
+                    failures.append(f"{where}, which is a symlink; {_ITSELF}")
+                elif target in self.tree.paths and target not in loaded:
+                    loaded.append(target)
+        return loaded, failures
+
+    def reach(self, folder: str) -> list[str]:
+        """A context directory's regular pair files plus the files they import."""
+        return self.follow([p for p in pair(folder) if p in self.files])[0]
 
     def shim_line(self, path: str) -> tuple[int, bool]:
         """The 1-based first non-blank line of a CLAUDE.md, and whether it imports."""
@@ -158,18 +190,20 @@ def missing_files(layout: Layout) -> list[str]:
 
 
 def budgets(layout: Layout) -> list[str]:
-    """Guard 2: the lines of each directory's pair, the import line aside."""
+    """Guard 2: the lines a directory loads (its pair and their imports), less
+    the ``CLAUDE.md`` import line."""
     failures = []
     for folder in layout.dirs:
-        agents, claude = pair(folder)
-        lines = len(markdown.source_lines(layout.text(agents)))
-        lines += len(markdown.source_lines(layout.text(claude)))
+        claude = pair(folder)[1]
+        reached = layout.reach(folder)
+        lines = sum(len(markdown.source_lines(layout.text(p))) for p in reached)
         lines -= layout.shim_line(claude)[1] if claude in layout.files else 0
         key = "root_max_lines" if folder == ROOT else "nested_max_lines"
         cap = layout.settings[key]
         if lines > cap:
             failures.append(
-                f"{shown(folder)}: {AGENTS} and {CLAUDE} hold {lines} lines, "
+                f"{shown(folder)}: {AGENTS}, {CLAUDE} and their imports hold "
+                f"{lines} lines, "
                 f"above context.{key} {cap}"
             )
     return failures
@@ -236,22 +270,15 @@ def _volatile_in(path: str, text: str, volatile: list[str]) -> Iterator[tuple]:
             yield link.line, "embeds", found.path
 
 
+def _linked(tree: Tree, path: str) -> bool:
+    """Whether ``path``, or a directory on it, is a symlink in the tree."""
+    parts = path.split("/")
+    return any("/".join(parts[:n]) in tree.links for n in range(1, len(parts) + 1))
+
+
 def volatile(layout: Layout) -> list[str]:
-    """Guard 4: no import or embed of a volatile file, imports followed."""
-    globs = layout.settings["volatile"]
-    failures, queue, seen = [], list(layout.files), set(layout.files)
-    while queue:
-        path = queue.pop(0)
-        text = layout.read(path) or ""
-        for line, verb, target in _volatile_in(path, text, globs):
-            if match_any(target, globs):
-                failures.append(
-                    f"{path}:{line}: {verb} {target}, which is in context.volatile"
-                )
-            elif target in layout.tree.paths - layout.tree.links - seen:
-                seen.add(target)
-                queue.append(target)
-    return failures
+    """Guard 4: no import or embed of a volatile file or a symlink, imports followed."""
+    return layout.follow(layout.files)[1]
 
 
 def path_bytes(layout: Layout) -> list[str]:
@@ -259,17 +286,16 @@ def path_bytes(layout: Layout) -> list[str]:
     cap = layout.settings["path_max_bytes"]
     if cap is None:
         return []
-    size = {
-        folder: sum(len(layout.text(p).encode()) for p in pair(folder))
-        for folder in layout.dirs
-    }
+    reached = {folder: layout.reach(folder) for folder in layout.dirs}
     failures = []
     for folder in layout.dirs:
-        total = sum(
-            size[up]
+        loaded = {
+            path
             for up in layout.dirs
             if up in (ROOT, folder) or folder.startswith(f"{up}/")
-        )
+            for path in reached[up]
+        }
+        total = sum(len(layout.text(path).encode()) for path in loaded)
         if total > cap:
             failures.append(
                 f"{shown(folder)}: {total} auto-loaded bytes from the root, above "
