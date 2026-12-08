@@ -10,7 +10,10 @@ items are read at the base, never from the change itself; the changed files
 are the diff from the merge base of base and head to the head (renames
 detected, NUL-separated, so spaces, Unicode and renames survive); the head's
 items and repro files are read at the head commit, so uncommitted files never
-count. A ref, diff, body or item file that cannot be read fails closed.
+count. A ref, diff, body or item file that cannot be read fails closed, and so
+does a base config whose ``tracking.views`` paths collide (the rule ``harness
+check`` and ``harness render`` apply): a matrix view on the roadmap's path would
+otherwise exempt the roadmap's hand-written lines from ``size_cap``.
 
 **scope** (the body is parsed by :mod:`.prbody`):
 
@@ -109,7 +112,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vig_utils.harness.check import fail
+from vig_utils.harness.check import fail, require_distinct_views
 from vig_utils.harness.config import load_config
 from vig_utils.harness.context import AGENTS, CLAUDE
 from vig_utils.harness.emit import record
@@ -532,6 +535,7 @@ def load_pr(
     """Read everything prcheck judges; any unreadable input is a ConfigError."""
     base, head = refs
     config = load_config(base)
+    require_distinct_views(config)
     for warning in config.warnings:
         _warn(warning)
     fork = base.merge_base(head)
