@@ -1212,6 +1212,9 @@ terms the guards use:
   is a symlink fails R7 ("imports a symlink; import the file itself") and is
   not followed. This fails closed, like a symlinked context file, and stops
   NOW being laundered through a link.
+- **Symlinked embeds.** Likewise, an embed `![..](target)` whose target, or
+  any directory on its path, is a symlink fails R7 ("embeds a symlink; embed
+  the file itself").
 - **Embeds** are CommonMark image syntax `![..](target)` whose target resolves
   (like a refcheck link) to a match of a `context.volatile` glob. A plain link
   such as `[x](docs/NOW.md)` stays allowed: NOW is read on demand, and a link
