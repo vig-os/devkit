@@ -72,6 +72,22 @@ def test_the_trunk_gate_follows_devkit_workflow(
     assert parse_github_output(output) == {"measure": measure}
 
 
+def test_gh_runs_with_the_jobs_own_token() -> None:
+    """Kills: a PAT or App token (a ``secrets.*`` value) swapped in for the job's
+    own ``github.token`` where ``gh`` runs, which would give the trunk-push job
+    more than its own read access (#2185)."""
+    tokens = {
+        (job, step.get("name")): step["env"]["GH_TOKEN"]
+        for job, spec in DOC["jobs"].items()
+        for step in spec.get("steps", [])
+        if "GH_TOKEN" in step.get("env", {})
+    }
+    jobs = {job: spec.get("env", {}) for job, spec in DOC["jobs"].items()}
+    assert tokens == {("measure", "Find the merged PR"): "${{ github.token }}"}
+    assert not [job for job, env in jobs.items() if "GH_TOKEN" in env]
+    assert "GH_TOKEN" not in DOC.get("env", {})
+
+
 def test_later_steps_run_only_on_the_trunk() -> None:
     gated = [s for s in STEPS if s.get("id") not in ("trunk", "checkout")]
     assert gated
