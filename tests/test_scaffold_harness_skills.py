@@ -119,6 +119,7 @@ def test_disabling_prunes_the_managed_skills(tmp_path: Path) -> None:
     first = _tree(tmp_path, "first", ENABLED)
     (first / ".vig-os").write_text(PLAIN)
     preview = _rescaffold(tmp_path, first, "preview", preview=True)
+    assert "DELETED" in preview.stdout
     deletions = preview.stdout.split("DELETED", 1)[-1]
     proc = _rescaffold(tmp_path, first, "second")
     assert _skill_dirs(tmp_path / "second") == []
@@ -148,18 +149,43 @@ def test_a_consumer_skill_at_a_harness_path_is_left_alone(tmp_path: Path) -> Non
     assert "harness_lead" not in proc.stdout
 
 
-def test_a_banner_outside_the_header_slot_is_not_provenance(tmp_path: Path) -> None:
-    """Only the line right after the front matter is the banner's slot."""
+BANNER_LINE = f"{MANAGED_BANNER} — regenerated on upgrade; local edits are lost. -->"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "---\nname: harness_triage\n---\n\n" + BANNER_LINE + "\n",
+        BANNER_LINE + "\n",
+        "---\nname: harness_triage\n" + BANNER_LINE + "\n",
+        "",
+    ],
+    ids=["banner-after-a-blank", "no-front-matter", "unterminated", "empty"],
+)
+def test_a_banner_outside_the_header_slot_is_not_provenance(
+    tmp_path: Path, text: str
+) -> None:
+    """Only the line right after the closing front-matter line is the slot."""
     seed = _seeded(tmp_path, "quoted", PLAIN)
-    text = (
-        "---\nname: harness_triage\ndescription: mine\n---\n\n"
-        f"{MANAGED_BANNER} — quoted from devkit. -->\n"
-    )
     _own_skill(seed, "harness_triage", text)
-    _rescaffold(tmp_path, seed, "quoted-tree")
+    preview = _rescaffold(tmp_path, seed, "quoted-preview", preview=True)
+    proc = _rescaffold(tmp_path, seed, "quoted-tree")
     assert (
         tmp_path / "quoted-tree/.claude/skills/harness_triage/SKILL.md"
     ).read_text() == text
+    assert "harness_triage" not in preview.stdout
+    assert "harness_triage" not in proc.stdout
+
+
+def test_a_crlf_managed_skill_is_still_devkits(tmp_path: Path) -> None:
+    """A CRLF checkout (``core.autocrlf``) of a managed skill is pruned too, as
+    a CRLF managed plain file is."""
+    first = _tree(tmp_path, "first", ENABLED)
+    for skill in (first / ".claude/skills").glob("harness_*/SKILL.md"):
+        skill.write_bytes(skill.read_bytes().replace(b"\n", b"\r\n"))
+    (first / ".vig-os").write_text(PLAIN)
+    _rescaffold(tmp_path, first, "second")
+    assert _skill_dirs(tmp_path / "second") == []
 
 
 def test_a_symlinked_skill_is_left_alone(tmp_path: Path) -> None:
@@ -202,6 +228,11 @@ def _front_matter(text: str) -> tuple[dict, list[str]]:
 
 def _skill_files() -> list[Path]:
     return sorted((WORKSPACE / ".claude/skills").glob("harness_*/*.md"))
+
+
+def test_the_content_checks_see_every_file() -> None:
+    """The parametrized checks below would pass vacuously on an empty glob."""
+    assert len(_skill_files()) == len(SKILLS) + 1
 
 
 # Every Markdown file of the set, the shared judge reference included.
@@ -259,24 +290,37 @@ def _numbers(node: object) -> set[str]:
 
 @EACH_FILE
 def test_no_skill_restates_a_tunable_number(path: Path) -> None:
-    """A number lives in harness.yaml; a skill names its key instead."""
+    """A number lives in harness.yaml; a skill names its key instead.
+
+    Every float and every integer of two or more digits in the seed is
+    checked. Single digits (caps such as ``open_prs_max``) are left out: exit
+    codes and section numbers would make the check fire on prose.
+    """
     numbers = _numbers(yaml.safe_load(SEED_HARNESS.read_text()))
     words = set(re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", path.read_text()))
     assert not words & numbers, sorted(words & numbers)
 
 
-def _cli_exists(words: list[str]) -> bool:
+def _cli_help(words: list[str]) -> str | None:
+    """``harness <words> --help``, or None when the command does not exist."""
     from vig_utils.harness.cli import main
 
-    with (
-        contextlib.redirect_stdout(io.StringIO()),
-        contextlib.redirect_stderr(io.StringIO()),
-    ):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
         try:
             main([*words, "--help"])
         except SystemExit as stop:
-            return stop.code == 0
-    return False
+            return out.getvalue() if stop.code == 0 else None
+    return None
+
+
+def _recipe_params() -> dict[str, int]:
+    """Each ``justfile.harness`` recipe and its number of parameters."""
+    text = (WORKSPACE / "justfile.harness").read_text()
+    return {
+        match[1]: len(re.findall(r"(?:^|\s)[a-z][a-z_-]*(?==|\s|$)", match[2]))
+        for match in re.finditer(r"^([a-z][a-z-]*)(.*):$", text, re.M)
+    }
 
 
 def _event_names(node: object = None) -> list[str]:
@@ -295,22 +339,21 @@ def _event_names(node: object = None) -> list[str]:
 
 @EACH_FILE
 def test_every_command_recipe_type_and_event_exists(path: Path) -> None:
-    recipes = set(
-        re.findall(
-            r"^([a-z][a-z-]*)\b[^\n]*:$",
-            (WORKSPACE / "justfile.harness").read_text(),
-            re.M,
-        )
-    )
+    recipes = _recipe_params()
+    helps: list[str] = []
     types = {p.stem for p in (HARNESS_PKG / "judgments").glob("*.json")}
     events = set(_event_names())
     for span in _spans(path):
         words = span.split()
         if words[0] == "harness" and len(words) > 1:
             command = [w for w in words[1:3] if re.fullmatch(r"[a-z][a-z-]*", w)]
-            assert _cli_exists(command), span
+            assert command, span
+            help_text = _cli_help(command)
+            assert help_text is not None, span
+            helps.append(help_text)
         elif words[0] == "just":
             assert words[1] in recipes, span
+            assert len(words) - 2 <= recipes[words[1]], span
         elif re.fullmatch(r"(harness|context)\.[a-z_.]+", span) and span not in (
             "harness.yaml",
         ):
@@ -322,6 +365,9 @@ def test_every_command_recipe_type_and_event_exists(path: Path) -> None:
             (".yaml", ".md", ".json", ".jsonl")
         ):
             assert span in types, span
+    # Every flag a span names is a flag of a command the same file cites.
+    for flag in re.findall(r"(?<![\w-])--[a-z][a-z-]*", " ".join(_spans(path))):
+        assert any(flag in text for text in helps), flag
 
 
 def test_no_root_context_file_imports_a_skill() -> None:
