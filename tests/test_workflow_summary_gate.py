@@ -69,6 +69,7 @@ SUMMARY_COPIES: dict[str, tuple[Path, str, set[str]]] = {
             "project-bats",
             "project-flake",
             "consumer-matrix",
+            "harness-mutation",
             "commit-checks",
             "python-security",
             "security-scan",

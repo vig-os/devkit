@@ -19,7 +19,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.workflow_scaffold import load_workflow, run_text_of_job
+
 ROOT = Path(__file__).resolve().parent.parent
+CI = ROOT / ".github" / "workflows" / "ci.yml"
 
 
 def _load():
@@ -199,3 +202,38 @@ def test_the_base_floor_is_read_at_the_base_ref(tmp_path):
     assert hm.base_floor(tmp_path, "HEAD") == 90.0
     with pytest.raises(hm.FloorError):
         hm.base_floor(tmp_path, "no-such-ref")
+
+
+# --- the CI job -----------------------------------------------------------------
+
+
+def _job() -> dict:
+    return load_workflow(CI)["jobs"]["harness-mutation"]
+
+
+def test_the_job_runs_only_on_harness_changes_and_holds_the_floor():
+    """Kills: the job running on every PR, or never comparing against the base."""
+    run = run_text_of_job(_job())
+    assert 'scripts/harness_mutation.py scope --base "origin/${BASE_REF}"' in run
+    assert "mutmut run" in run
+    assert "mutmut export-cicd-stats" in run
+    assert '--base-ref "origin/${BASE_REF}"' in run
+    gated = [s for s in _job()["steps"] if "mutmut" in str(s.get("run", ""))]
+    assert gated
+    assert all(s.get("if") == "steps.scope.outputs.run == 'true'" for s in gated)
+
+
+def test_the_job_reuses_results_only_for_identical_inputs():
+    """Kills: a partial cache restore reusing kills that a helper-module change voids.
+
+    mutmut re-runs a mutant when its own function changes, but not when a module
+    it calls without mutating it (source.py, config.py, ...) does, so a restore
+    from another input set could keep a stale kill and pass the floor.
+    """
+    (cache,) = [s for s in _job()["steps"] if "actions/cache" in s.get("uses", "")]
+    assert "restore-keys" not in cache["with"]
+    key = cache["with"]["key"]
+    for path in ("packages/vig-utils/src/**", "packages/vig-utils/tests/harness/**"):
+        assert path in key
+    for path in ("packages/vig-utils/pyproject.toml", "uv.lock", "flake.lock"):
+        assert path in key
