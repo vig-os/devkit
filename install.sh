@@ -7,7 +7,8 @@
 #
 # Options:
 #   --force           Overwrite existing files (for upgrades)
-#   --version VER     Use specific version (default: latest)
+#   --version VER     Use specific version (default: the .vig-os DEVKIT_VERSION
+#                     pin, else the latest release)
 #   --docker          Force docker (default: auto-detect, prefers podman)
 #   --podman          Force podman
 #   --name NAME       Override project name (SHORT_NAME)
@@ -104,7 +105,8 @@ USAGE:
 
 OPTIONS:
     --force           Overwrite existing files (for upgrades)
-    --version VER     Use specific version (default: latest)
+    --version VER     Use specific version (default: the .vig-os DEVKIT_VERSION
+                      pin, else the latest release)
     --docker          Force docker runtime
     --podman          Force podman runtime
     --name NAME       Override project name (SHORT_NAME, used for module name)
@@ -828,19 +830,29 @@ if [ -n "$FORCE" ] && [ -z "$SMOKE_TEST" ] && [ -z "$PREVIEW" ] \
     run_preflight_guard "$PROJECT_PATH"
 fi
 
-# Resolve the release the host scaffold runs (#1871): an explicit --version wins;
-# otherwise an existing .vig-os pin (an upgrade re-applies the repo's own pin),
-# otherwise the newest X.Y.Z release tag on the devkit remote. The result reaches
-# a flake ref and a sed replacement, so it is held to the release-tag charset.
-# Dry runs use local pins only; remote latest resolution is deferred.
+# The release every mode scaffolds (#1871, #2139): an explicit --version wins;
+# otherwise an existing .vig-os pin, so an upgrade re-applies the repo's own
+# release and never crosses to a newer major unasked (GHCR :latest moves to the
+# newest final of any major). Without either, VERSION stays "latest".
+apply_manifest_pin() {
+    local pinned
+    [ "$VERSION" = "latest" ] || return 0
+    pinned="$(read_manifest_value "$PROJECT_PATH/.vig-os" DEVKIT_VERSION || true)"
+    if [ -n "$pinned" ] && [ "$pinned" != "latest" ]; then
+        VERSION="$pinned"
+        info "Devkit version from .vig-os manifest: $VERSION"
+    fi
+}
+apply_manifest_pin
+
+# The host scaffold needs a concrete release (#1871): with no --version and no
+# pin, the newest X.Y.Z release tag on the devkit remote. The result reaches a
+# flake ref and a sed replacement, so it is held to the release-tag charset.
+# Dry runs resolve no remote tag; that resolution is deferred.
 resolve_host_version() {
-    local tag="$VERSION" pinned
+    local tag="$VERSION"
     if [ "$tag" = "latest" ]; then
-        pinned="$(read_manifest_value "$PROJECT_PATH/.vig-os" DEVKIT_VERSION || true)"
-        if [ -n "$pinned" ] && [ "$pinned" != "latest" ]; then
-            tag="$pinned"
-            info "Devkit version from .vig-os manifest: $tag"
-        elif [ "$DRY_RUN" = true ]; then
+        if [ "$DRY_RUN" = true ]; then
             info "Latest release resolution deferred until execution; pass --version for an exact plan"
         else
             tag="$(git ls-remote --tags --refs https://github.com/vig-os/devkit 2>/dev/null \
