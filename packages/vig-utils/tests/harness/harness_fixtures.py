@@ -121,7 +121,9 @@ def drop_object(root: Path, rev: str) -> str:
 # auto-maintenance estimates the loose-object count as 256 times the number of
 # files in .git/objects/17/; from git 2.54 (the "geometric" maintenance
 # strategy) it repacks once that estimate exceeds 256, so these two alone make
-# a commit pack a tiny repo.
+# a commit pack a tiny repo. Older git (the "gc" strategy, threshold 6912)
+# never repacks here, so the loose-object regression tests built on this pair
+# only fail without init_repo's settings on git >= 2.54.
 SHARD_17 = {
     "shard-17/a.txt": "shard 17 object 689\n",
     "shard-17/b.txt": "shard 17 object 757\n",
