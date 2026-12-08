@@ -475,9 +475,13 @@ jobs:
           # CPU and wall time, so a mutant that loops while allocating (a cycle
           # check pushing the same item forever) would thrash the runner until
           # the job times out; capped, it hits ENOMEM within a minute and its
-          # test fails, which is the kill it deserves.
-          ulimit -v 2097152
-          "${mutmut[@]}" run --max-children "$(nproc)" "${pattern}"
+          # test fails, which is the kill it deserves. Only mutmut is capped:
+          # uv cannot start its thread pool under the cap on a many-core host,
+          # so uv starts uncapped and bash caps mutmut before exec'ing it.
+          # shellcheck disable=SC2016  # $1/$2 expand in the inner bash
+          uv run --project ../.. --frozen --group mutation \
+            bash -c 'ulimit -v 2097152 && exec mutmut run --max-children "$1" "$2"' \
+            mutmut-run "$(nproc)" "${pattern}"
           "${mutmut[@]}" results --all true |
             python3 ../../scripts/harness_mutation.py tally --shard "${SHARD}" \
               --out "${RUNNER_TEMP}/tallies/tally-${SHARD}.json"

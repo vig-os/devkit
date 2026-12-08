@@ -269,7 +269,7 @@ def test_every_shard_runs_and_the_floor_sees_them_all():
     assert shard["strategy"]["fail-fast"] is False
     run = run_text_of_job(shard)
     assert 'shard --index "${SHARD}")"' in run
-    assert 'run --max-children "$(nproc)" "${pattern}"' in run
+    assert 'mutmut-run "$(nproc)" "${pattern}"' in run
     assert 'tally --shard "${SHARD}"' in run
     floor = jobs["harness-mutation-floor"]
     assert "harness-mutation" in floor["needs"]
