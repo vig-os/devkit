@@ -99,8 +99,8 @@
       "type": "object", "additionalProperties": false, "required": ["pr", "head_sha", "outcome", "base"],
       "properties": {
         "pr": {"$ref": "#/$defs/pr"}, "head_sha": {"$ref": "#/$defs/sha"}, "merge_sha": {"$ref": "#/$defs/sha"},
-        "outcome": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["merged", "gate_red", "head_moved", "refused"]}}},
-        "refusal": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["base", "head_type", "release_train"]}}},
+        "outcome": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["merged", "gate_red", "head_moved", "refused", "error"]}}},
+        "refusal": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["base", "head_type", "release_train", "fork"]}}},
         "base": {"type": "object", "additionalProperties": false, "required": ["stringValue"], "properties": {"stringValue": {"enum": ["main", "dev", "release", "other"]}}},
         "gate_wait_ms": {"$ref": "#/$defs/count"}
       },

@@ -46,8 +46,9 @@ and the event carry no host name.
 network; they go through :class:`Shell`, as every other command does, so the
 whole run can be driven offline.
 
-**Trust boundary.** ``ci-local`` executes the recipes, hooks and flake of the
-PR's head with the caller's full environment, credentials included. Reading the gate at the base protects only
+**Trust boundary.** ``ci-local`` (and ``harness land``, which runs it) executes
+the recipes, hooks and flake of the PR's head with the caller's full
+environment, credentials included. Reading the gate at the base protects only
 the list of steps, not what the head's recipes do. Run it only on a PR whose
 code you would run anyway, never on an untrusted fork PR. As a guard, a PR whose
 head is in another repository (``isCrossRepository``) is refused; a branch
@@ -203,14 +204,13 @@ def resolve(shell: Shell, root: Path, pr: int) -> Gate:
     return gate
 
 
-def load_gate(root: Path, gate: Gate) -> str:
-    """Read the gate config and manifest at the base; return ``DEVKIT_MODE``."""
+def load_gate(root: Path, gate: Gate) -> None:
+    """Read the gate config and ``DEVKIT_REPO`` at the base; fail closed."""
     gate.base_ref = GitRef(root, gate.base_remote)
     gate.config = load_config(gate.base_ref)
     gate.repo = stamp.manifest_value(gate.base_ref, "DEVKIT_REPO", default="")
     if not gate.repo:
         raise ConfigError([f"DEVKIT_REPO unset in .vig-os at {gate.base_remote}"])
-    return stamp.manifest_value(gate.base_ref, "DEVKIT_MODE")
 
 
 def post_status(shell: Shell, root: Path, gate: Gate, state: str) -> None:
@@ -295,8 +295,8 @@ def gate_run(shell: Shell, root: Path, gate: Gate, clock: Callable[[], float]) -
     return outcome
 
 
-def record(root: Path, gate: Gate, outcome: str, duration_ms: int) -> None:
-    """Emit the ``harness.ci_local`` event, stamped from the base; never a verdict."""
+def record(root: Path, gate: Gate, event: str, attributes: dict) -> None:
+    """Emit ``event``, stamped from the base; never a verdict."""
     try:
         if gate.base_ref is None:
             raise ConfigError(["the base cannot be read"])
@@ -304,24 +304,17 @@ def record(root: Path, gate: Gate, outcome: str, duration_ms: int) -> None:
         lanes = gate.config.harness["events"]["lanes"] if gate.config else []
     except ConfigError as error:
         print(
-            f"{PROG}: warning: {EVENT} not recorded: {'; '.join(error.errors)}",
+            f"harness: warning: {event} not recorded: {'; '.join(error.errors)}",
             file=sys.stderr,
         )
         return
-    attributes = {
-        "pr": gate.pr,
-        "head_sha": gate.head_sha,
-        "outcome": outcome,
-        "steps": gate.steps or None,
-        "duration_ms": duration_ms,
-    }
     emit(
         root,
-        EVENT,
+        event,
         attributes,
         event_stamp,
         lanes,
-        warn=lambda m: _say(f"warning: {m}"),
+        warn=lambda m: print(f"harness: warning: {m}", file=sys.stderr),
     )
 
 
@@ -340,7 +333,8 @@ def _notice(gate: Gate, duration_ms: int) -> None:
 def _gate(shell: Shell, root: Path, gate: Gate, clock: Callable[[], float]) -> str:
     """The run's outcome once the head is known; an error is said, not raised."""
     try:
-        mode = load_gate(root, gate)
+        load_gate(root, gate)
+        mode = stamp.manifest_value(gate.base_ref, "DEVKIT_MODE")
         if gate.cross_repo:
             _say(
                 "refused: the PR's head is in a fork; ci-local runs the head's "
@@ -380,6 +374,13 @@ def run_ci_local(
     outcome = _gate(shell, root, gate, clock)
     duration_ms = int((clock() - started) * 1000)
     _notice(gate, duration_ms)
-    record(root, gate, outcome, duration_ms)
+    attributes = {
+        "pr": gate.pr,
+        "head_sha": gate.head_sha,
+        "outcome": outcome,
+        "steps": gate.steps or None,
+        "duration_ms": duration_ms,
+    }
+    record(root, gate, EVENT, attributes)
     _say(outcome.upper() if outcome != "pass" else "OK")
     return {"pass": EXIT_PASS, "refused": EXIT_REFUSED}.get(outcome, EXIT_FAIL)

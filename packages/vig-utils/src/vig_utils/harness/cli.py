@@ -1,5 +1,5 @@
 """The ``harness`` command: ``check``, ``validate``, ``render [--check]``, ``refcheck``,
-``prcheck``, ``ci-local``, ``deliver`` and ``judge``."""
+``prcheck``, ``ci-local``, ``land``, ``deliver`` and ``judge``."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from vig_utils.harness import judge
 from vig_utils.harness.check import run_check, run_validate
 from vig_utils.harness.cilocal import SHA, run_ci_local
 from vig_utils.harness.deliver import run_deliver
+from vig_utils.harness.land import run_land
 from vig_utils.harness.prcheck import run_prcheck
 from vig_utils.harness.refcheck import run_refcheck
 from vig_utils.harness.views import run_render
@@ -121,8 +122,17 @@ def _sha(text: str) -> str:
     return text
 
 
-def _deliver(commands: argparse._SubParsersAction) -> None:
-    """``harness deliver <sha>`` (ADR-harness §5)."""
+def _land(commands: argparse._SubParsersAction) -> None:
+    """``harness land <pr>`` and ``harness deliver <sha>`` (ADR-harness §5)."""
+    land = commands.add_parser(
+        "land",
+        help="merge a topic PR whose gate.contexts passed at its exact head, "
+        "then deliver the merge",
+        description="Exit 0 when merged and the delivery is green or skipped, 1 "
+        "on a red gate, a moved head, an error or a red delivery, 2 when refused "
+        "(the base, the head type, a release-train PR or a fork).",
+    )
+    land.add_argument("pr", type=_pr_number, help="the PR number")
     deliver = commands.add_parser(
         "deliver",
         help="run deliver.command on a trunk commit and record its report",
@@ -131,7 +141,8 @@ def _deliver(commands: argparse._SubParsersAction) -> None:
     )
     deliver.add_argument("sha", type=_sha, help="the full SHA of the trunk commit")
     deliver.add_argument("--pr", type=_pr_number, help="the PR merged as the SHA")
-    _root(deliver)
+    for command in (land, deliver):
+        _root(command)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -174,9 +185,11 @@ def main(argv: list[str] | None = None) -> int:
         _ref(command)
     _prcheck(commands)
     _ci_local(commands)
-    _deliver(commands)
+    _land(commands)
     _judge(commands)
     args = parser.parse_args(argv)
+    if args.command == "land":
+        return run_land(args.root, args.pr)
     if args.command == "deliver":
         return run_deliver(args.root, args.sha, args.pr)
     if args.command == "ci-local":

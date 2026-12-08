@@ -495,6 +495,17 @@ def test_land_outcome_decides_refusal_and_merge_sha():
     ]
 
 
+@pytest.mark.parametrize("outcome", ["error", "gate_red", "head_moved"])
+def test_land_has_an_error_outcome_without_a_merge_sha(outcome):
+    events.validate(changed("harness.land", outcome=s(outcome), merge_sha=None))
+
+
+def test_land_refuses_a_fork():
+    events.validate(
+        changed("harness.land", outcome=s("refused"), refusal=s("fork"), merge_sha=None)
+    )
+
+
 def test_guard_failures_are_present_exactly_on_fail():
     assert "'failures' is a required property" in rejected(
         changed("harness.prcheck", failures=None)

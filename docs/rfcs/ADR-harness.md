@@ -417,7 +417,7 @@ This ADR names the test; #2119 builds it.
 | `harness.prcheck` | `harness prcheck` | `pr`, `head_sha`, `outcome`, `failures` (rule id → count), `changed_files`, `counted_lines`, `implements`, `cross_scope`, `new_edge_items`, `duration_ms` |
 | `harness.refcheck` | `harness refcheck` | `outcome`, `failures` (R1…R10 → count), `rules_enabled`, `files_checked`, `duration_ms` |
 | `harness.ci_local` | `just ci-local` | `pr`, `head_sha`, `outcome`, `steps` (step id → `{outcome, duration_ms}`), `duration_ms` |
-| `harness.land` | `just land` | `pr`, `head_sha`, `merge_sha`, `outcome` (`merged`, `gate_red`, `head_moved`, `refused`), `refusal` (`base`, `head_type`, `release_train`, or absent), `base`, `gate_wait_ms` |
+| `harness.land` | `just land` | `pr`, `head_sha`, `merge_sha`, `outcome` (`merged`, `gate_red`, `head_moved`, `refused`, `error`), `refusal` (`base`, `head_type`, `release_train`, `fork`, or absent), `base`, `gate_wait_ms` |
 | `harness.deliver` | `just deliver` | `sha`, `outcome` (`green`, `red`, `skipped`, `error`), `exit_code`, `duration_ms`, `report` (the hook's numeric fields, §5) |
 | `harness.triage` | `harness triage record` | `round`, `findings_in`, `deduped`, `filed`, `notes`, `cells` (concern × urgency → count), `floor_held` |
 | `harness.judge` / `harness.judge.verdict` | `harness judge` | see §4 |
@@ -774,15 +774,21 @@ then be hosted contexts. This is a documented limit. The status context carries
 no host name (site-agnostic).
 
 **Known limit: the trust boundary** (slice 4 of
-[#2122](https://github.com/vig-os/devkit/issues/2122)). `ci-local` executes the
-recipes, hooks and flake of the PR's head with the caller's full environment,
-credentials included. Reading the gate at the base protects only the list of
-steps, not what the head's recipes do. Run it only on PRs whose code you would
-run anyway, never on an untrusted fork PR. As a cheap guard, it refuses (exit 2)
-a PR whose head is in another repository (GitHub's `isCrossRepository`). A
+[#2122](https://github.com/vig-os/devkit/issues/2122)). `ci-local`, and `land`,
+which runs it, execute the recipes, hooks and flake of the PR's head with the
+caller's full environment, credentials included. Reading the gate at the base
+protects only the list of steps, not what the head's recipes do. Run them only
+on PRs whose code you would run anyway, never on an untrusted fork PR. As a
+cheap guard, both refuse a PR whose head is in another repository (GitHub's
+`isCrossRepository`): `ci-local` exits 2, and `land` refuses with `fork`. A
 branch pushed to the base repository is trusted as far as its pusher is.
 `deliver` likewise runs `deliver.command` from the delivered commit with the
 caller's full environment, credentials included: deliver only trunk commits.
+`land`'s gate matches contexts by name across all apps, and among check runs
+of one name the newest wins (slice-4 ruling b), so a same-repo head could add
+a newer job of the same name that passes. That is inside this trust boundary
+(the head's author can already change what its jobs do), and GitHub's required
+status checks and rulesets on the base still apply to the merge.
 
 The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 3)
 fill in the rest of `ci-local`:
@@ -825,6 +831,8 @@ render. It decides by **base and head-branch type together**:
 - The `release_train` refusals are hard-coded and win over `land.head_types`:
   `release` is not accepted in that list, and `chore/sync-main-to-dev-*` is
   refused even though `chore` is listed.
+- A **fork** PR (its head in another repository) is refused with `fork` in
+  both models, before any other check (the trust boundary above).
 - **Planning PRs** (§5 prcheck) use `chore/<short-summary>` branches. They
   implement no item, so they need no issue-tied type, and `land` accepts them
   under the default head types.
@@ -869,6 +877,35 @@ integration head. Release artifacts remain the release train's.
   `outcome: skipped`. It is visible, not silent.
 
 The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 4)
+fill in the rest of `land`:
+
+- **`error` outcome.** A failed `gh pr merge` ends `land` with
+  `outcome: error`, and so does a config or `gh` failure, or a merge whose
+  commit `gh` does not confirm (the PR may then be merged: check it). Nothing is
+  delivered after an `error`.
+- **(a) No waiting.** `land` does not wait for hosted CI. The gate must have
+  passed for the exact head SHA, and a `ci-local` run that does not exit 0 is
+  `gate_red`, whatever the statuses say. A pending context is not a pass: the
+  outcome stays `gate_red` (the closed enum has no separate value), and the
+  message says the gate is still running and to re-run `land` when it settles,
+  so it is not mistaken for a red gate. `gate_wait_ms` is the time spent in
+  step 2.
+- **(b) Both sources.** A context passes as a commit status whose latest state
+  is `success`, or as a check run whose newest run is `completed` with
+  conclusion `success`; a context present as both must pass as both. Missing,
+  neutral and skipped contexts are not passes.
+- **(c) `DEVKIT_WORKFLOW`** is read at the base; unset or empty is `gitflow`
+  (the default of [MIGRATION.md](../MIGRATION.md#workflow-models)), and any
+  other value than `gitflow` or `trunk` is an `error`.
+- **(d) Exit codes.** `land` exits 2 when refused; 1 on `gate_red`,
+  `head_moved` and `error`; and after `merged`, with `deliver`'s exit code: 0
+  when green or skipped, 1 when red or an error. A red delivery never undoes
+  the merge. `land` fetches the base before it delivers, so the merge commit is
+  local.
+- **(e) Forks.** A fork PR is refused with `fork`, a member of the closed
+  `harness.land` refusal enum.
+
+The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 4)
 fill in the rest of `deliver`:
 
 1. **Settings.** `deliver.settings` is passed to the command as JSON on
@@ -881,7 +918,8 @@ fill in the rest of `deliver`:
    relative command is therefore the script at `<sha>`, never the working
    tree's.
 4. **`HARNESS_PR`.** Without `--pr`, `HARNESS_PR` is removed from the
-   environment; it is set only when the PR is known.
+   environment; it is set only when the PR is known (`land`, or
+   `deliver --pr`).
 5. **The SHA.** The CLI accepts only a full, lowercase commit SHA: 40-hex
    (SHA-1) or 64-hex (SHA-256).
 6. **A bad report** is dropped whole, as the contract above says, with a
