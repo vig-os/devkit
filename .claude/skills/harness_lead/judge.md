@@ -13,18 +13,21 @@ confidence floor.
    the consumer pinned one. A pinned provider you cannot reach is an error:
    stop and report it, never substitute another. For `auto`, take the first
    that is available in this session:
-   - `s1`: the s1 MCP tools are present. Call `s1_decide` with the prompt,
-     `kind` mapped to `noul` (`yes_no`), `choice` or `score`, the labels as
-     its options, and `use_case` passed through.
+   - `s1`: the s1 MCP tools are present. Call `s1_decide` with the prompt
+     and `use_case` passed through. A `yes_no` type is a `noul` question
+     whose yes is the first of `labels` and whose no is the second; a
+     `choice` or `score` type passes `labels` as its options.
    - `haiku`: a subagent on the `haiku` model, given the prompt exactly,
      run `haiku_samples` times independently.
    - `self`: judge it yourself from the prompt.
 3. **Record.** `harness judge record --call-id <id> --provider <provider>`
-   with `--label <label>` (plus `--p <probability>` for s1, and
-   `--provider-call-id <id>` when s1 returned one) or `--samples a,b,c` for
-   haiku. It validates the label, computes the confidence, applies the
-   escalation and emits `harness.judge`. It prints
-   `{label, confidence, escalate, to}`.
+   with `--label <label>` (plus, for s1, `--p` and `--provider-call-id`
+   when s1 returned a call id) or `--samples a,b,c` for haiku. For s1, `--p`
+   is `p_yes` for a `yes_no` type, whichever label you record (`record`
+   inverts it for the no label), and the probability of the returned label
+   (`p`, or that level's probability for `score`) otherwise. It validates
+   the label, computes the confidence, applies the escalation and emits
+   `harness.judge`. It prints `{label, confidence, escalate, to}`.
 4. **Act on the answer.** `escalate: false`: use the label. `to: agent`:
    decide it yourself, with the label as one input. `to: owner`: put the
    question in the owner's question batch; do not decide it.

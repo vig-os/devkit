@@ -2163,11 +2163,13 @@ inactive_feature_owns() {
 
 # True when $1 is a real directory whose SKILL.md (a regular file, not a
 # symlink) opens with YAML front matter directly followed by the managed banner
-# line. A banner anywhere else is quoted text, not provenance.
+# line. A banner anywhere else is quoted text, not provenance. CRLF line ends
+# are read as LF, as the first-line banner match of a plain file tolerates them.
 managed_skill_dir() {
     local skill="$1/SKILL.md"
     [[ -d "$1" && ! -L "$1" && -f "$skill" && ! -L "$skill" ]] || return 1
-    awk 'NR == 1 { if ($0 != "---") exit; next }
+    awk '{ sub(/\r$/, "") }
+         NR == 1 { if ($0 != "---") exit; next }
          !closed { if ($0 == "---") closed = 1; next }
          { found = ($0 ~ /^<!-- Managed by vigOS devkit/); exit }
          END { exit !found }' "$skill"

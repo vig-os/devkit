@@ -29,8 +29,9 @@ mechanics. A number is cited as `harness.yaml: <key>`; read its value in
 - You may change the paths owned by those items' areas, plus
   `ownership.yaml: always_allowed` and `ownership.yaml: shared`.
 - An unavoidable change elsewhere needs one escape line per reason:
-  `Cross-scope: [[key]] <reason>` or `Cross-scope: ADR-NNNN <reason>`,
-  spelling the ADR number as its file name does.
+  `Cross-scope: [[key]] <reason>` or `Cross-scope: <prefix><number>
+  <reason>`, the prefix being `harness.yaml: adr.ref_prefix` and the number
+  spelled as the ADR's file name spells it.
 - An edge item (a `gap` or `bug` found on the way) is filed with `severity`,
   `concern`, `found_in` and `repro`. The repro is a test matching
   `harness.yaml: prcheck.repro_globs` that carries a
@@ -46,7 +47,9 @@ mechanics. A number is cited as `harness.yaml: <key>`; read its value in
 
 - `just harness-check <base>`, as in `just harness-check origin/dev`; it emits
   `harness.refcheck`.
-- `just prcheck <base> <pr>` once the PR exists; it emits `harness.prcheck`.
+- `just prcheck <base> <pr>` once the PR exists, from your branch's checkout
+  at the pushed head: the recipe checks `<base>..HEAD` unless given a head.
+  It emits `harness.prcheck`.
 
 You never merge: the lead lands the PR with `just land <pr>`.
 

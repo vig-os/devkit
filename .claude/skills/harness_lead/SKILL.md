@@ -21,17 +21,24 @@ holds the rest.
 
 ## Gating and landing a PR
 
-1. `just prcheck <base> <pr>` runs the listed PR rules against the PR's head
-   and body; it emits `harness.prcheck`.
-2. `just ci-local <pr>` runs `harness.yaml: gate.steps` at the PR's head SHA
-   in a clean worktree and its own dev shell, then posts
-   `harness.yaml: gate.local_context` as a commit status; it emits
-   `harness.ci_local`. It needs a flake (direnv or both mode), and it runs
-   the PR's code with your credentials: only for PRs whose code you would
-   run anyway, never a fork.
-3. `just land <pr>` checks every `harness.yaml: gate.contexts` at the exact
+1. `just prcheck <base> <pr> <head-sha>` runs the listed PR rules against
+   the PR's diff and body; it emits `harness.prcheck`. The diff is
+   `<base>..<head-sha>` in your clone, so pass the PR's head explicitly
+   (`gh pr view <pr> --json headRefOid`) after fetching it
+   (`git fetch origin pull/<pr>/head`). Without it the recipe checks your own
+   `HEAD`, which is not the PR.
+2. `just land <pr>` checks every `harness.yaml: gate.contexts` at the exact
    head, merges with `harness.yaml: gate.merge_method`, then delivers the
-   merge; it emits `harness.land` and `harness.deliver`.
+   merge; it emits `harness.land` and `harness.deliver`. When
+   `harness.yaml: gate.local_context` is one of the contexts, `land` runs
+   `ci-local` itself first; do not run it twice.
+
+`just ci-local <pr>` on its own runs `harness.yaml: gate.steps` at the PR's
+head SHA in a clean worktree and its own dev shell, posts
+`harness.yaml: gate.local_context` as a commit status, and emits
+`harness.ci_local`, without merging. It needs a flake (direnv or both mode),
+and it runs the PR's code with your credentials: only for PRs whose code you
+would run anyway, never a fork.
 
 `land` never waits for CI. Its `outcome`:
 

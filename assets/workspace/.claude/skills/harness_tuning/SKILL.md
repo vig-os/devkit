@@ -30,12 +30,14 @@ figures only across records of the same harness version.
 1. **Measure** against `harness.yaml: error_budget` (change failure rate,
    rework rate), `harness.yaml: budget` and `harness.yaml:
    batch.gate_target_minutes`.
-2. **Propose** a change to one value in `docs/process/harness.yaml`, or to
-   `docs/process/operating-model.md`, with the figure that motivates it. The
-   owner decides; the pass never applies a change alone.
-3. **Bump the harness version** with the change, in `harness.yaml: version`
-   and `harness.yaml: changelog`: patch for a tuned value or wording, minor
-   for a new pass, cap or rule, major for a new loop, metric or role.
+2. **Propose** a change to `docs/process/harness.yaml` or
+   `docs/process/operating-model.md`, with the figure that motivates it. Who
+   approves it is the operating model's to say.
+3. **Bump the harness version** with the change: `harness.yaml: version` and
+   a `harness.yaml: changelog` line, by the rule in the comment above
+   `version` in `harness.yaml`. Both files are in the default
+   `harness.yaml: harness_files`, so every event after the change carries the
+   new version and files hash.
 4. **Check** with `just harness-check <base>`.
 
 A judgment type whose verdicts show it often wrong is a finding for the

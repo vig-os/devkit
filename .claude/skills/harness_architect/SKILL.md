@@ -16,8 +16,10 @@ mechanics. A number is cited as `harness.yaml: <key>`; read its value in
   file, each with a unique `key` the rest of the repo cites as `[[key]]`.
   Never delete or rename a key on the base; move an old key into the item's
   `aliases`, or R6 fails.
-- **Milestones** in `docs/tracking/milestones.yaml`: the list order is the
-  roadmap order, and the first milestone with an open item is the active one.
+- **Milestones** in `milestones.yaml` under `harness.yaml: tracking.dir`:
+  the list order is the roadmap order, and the first milestone with an open
+  item is the active one unless the now source
+  (`harness.yaml: tracking.now_source`) names a `milestone`.
 - **ADRs** in `harness.yaml: adr.dir`, with `- Status:`, `- Scope:` and
   `- Areas:` header lines. An accepted ADR is frozen (R10): change it only
   under `harness.yaml: adr.amendment_heading`, or supersede it.
@@ -25,8 +27,9 @@ mechanics. A number is cited as `harness.yaml: <key>`; read its value in
   pair, print the template with `harness context template <dir>`, write it to
   `<dir>/AGENTS.md`, and add a `CLAUDE.md` whose first line is `@AGENTS.md`.
 
-A PR that changes only `ownership.yaml: always_allowed` paths is a planning
-PR: no `Implements:` line, on a `chore/<short-summary>` branch.
+A PR that changes only `ownership.yaml: always_allowed` paths (and the repro
+tests it files) is a planning PR: no `Implements:` line, on a
+`chore/<short-summary>` branch.
 
 ## Recipes
 

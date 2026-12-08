@@ -28,7 +28,8 @@ notes. Each finding is a short text in its own file, for the judge inputs.
    `harness.yaml: triage.floor` always escalates to you: such a finding is
    never filed on a cheap call alone, and never below its floor.
 3. **File.** At most `harness.yaml: passes.triage_max_new_items_per_round`
-   new items per round; the rest wait for the next round. A filed finding is
+   new items per round; the operating model says what becomes of the rest.
+   A filed finding is
    an edge item (kind `gap` or `bug`) with `severity`, `concern`, `found_in`
    (`#<pr>` or `[[key]]`) and a `repro` test that carries a
    `harness.yaml: prcheck.repro_markers` marker citing its `[[key]]`. The

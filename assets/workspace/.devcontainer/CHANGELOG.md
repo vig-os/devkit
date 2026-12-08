@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **harness: the role and pass skills** ([#2123](https://github.com/vig-os/devkit/issues/2123))
   - Enabling `harness` scaffolds `.claude/skills/harness_*`: the roles `harness_architect`, `harness_lead` and `harness_implementer`, and the passes `harness_triage`, `harness_consolidate`, `harness_demo-review`, `harness_premortem`, `harness_postmortem` and `harness_tuning`, plus a shared reference on calling the fast judge
   - Each skill defers to the repo's `docs/process/operating-model.md`, cites numbers as `harness.yaml: <key>`, and holds only the mechanics: the recipe, the judgment type and the event to expect
-  - The `skills` group no longer enumerates `harness_*`, so disabling `skills` keeps the harness skills; disabling `harness` prunes a skill directory only when its `SKILL.md` carries the managed banner right after its front matter
+  - The `skills` group no longer enumerates `harness_*`, so disabling `skills` keeps the harness skills; clearing `harness` from `DEVKIT_FEATURES_ENABLED` prunes a skill directory only when its `SKILL.md` carries the managed banner right after its front matter
 
 - **harness: context measurement, the governing-ADRs block and the context guide** ([#2124](https://github.com/vig-os/devkit/issues/2124))
   - New `harness context diff <before> <after>` compares the measured set (the auto-loaded `AGENTS.md`/`CLAUDE.md` files plus `context.prefix_files`, from each side's config) and records one `context.prefix_changed` event when any of its files changed, with the PR and whether its body carries the approval marker
