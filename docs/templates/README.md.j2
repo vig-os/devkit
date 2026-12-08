@@ -49,8 +49,9 @@ while `trunk` merges topic branches straight to `main` (releases still fork
 # Use specific version
 curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --version 0.2.1 ~/my-project
 
-# Upgrade existing project (overwrites template files)
-curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --force ~/my-project
+# Upgrade an existing project to X.Y.Z (overwrites template files); without
+# --version, --force re-applies the release pinned in .vig-os (DEVKIT_VERSION)
+curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --force --version X.Y.Z ~/my-project
 
 # Override project name
 curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --name my_custom_name ~/my-project
@@ -61,7 +62,7 @@ curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bas
 # Choose the delivery mode: devcontainer | direnv | both (default: both)
 # direnv runs without Docker/Podman: it needs nix, jq and rsync, and scaffolds from the
 # devkit flake source at the .vig-os pin (upgrade) or the newest release (fresh install);
-# a direnv --force without --version keeps the .vig-os pin (container mode moves to latest)
+# in every mode, a --force without --version keeps the .vig-os pin
 curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --mode direnv ~/my-project
 
 # Print an offline plan without network or runtime probes

@@ -1662,9 +1662,10 @@ The contract:
 A devkit release reaches a consumer through **two coupled channels** that must
 move together ([#1263](https://github.com/vig-os/devkit/issues/1263)):
 
-- **Scaffold + image** — `install.sh --force` rewrites the managed files and
-  advances `DEVKIT_VERSION` in `.vig-os` (your `flake.nix`/`.envrc`/
-  `pyproject.toml` and a populated `.devcontainer/` are preserved).
+- **Scaffold + image** — `install.sh --force --version X.Y.Z` rewrites the
+  managed files and advances `DEVKIT_VERSION` in `.vig-os` to `X.Y.Z` (your
+  `flake.nix`/`.envrc`/`pyproject.toml` and a populated `.devcontainer/` are
+  preserved). Without `--version` it re-applies the current pin.
 - **Dev-shell toolchain** (`vig-utils`, hook sets, `mkProjectShell`) — governed
   by the `vigos` input in `flake.lock`, advanced by `nix flake update vigos`.
 

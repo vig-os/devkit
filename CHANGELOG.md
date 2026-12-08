@@ -170,6 +170,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`install.sh` container modes honour the `.vig-os` version pin** ([#2139](https://github.com/vig-os/devkit/issues/2139))
   - Without `--version`, `install.sh` now re-applies the `DEVKIT_VERSION` pin in `devcontainer` and `both` modes too, as direnv mode already did, so re-running `install.sh --force` never silently moves a 1.x consumer to the GHCR `:latest` image of a newer major; an explicit `--version` still wins, and a repo without a pin still gets `:latest`
   - MIGRATION.md says so, and that the devcontainer's update notice (`version-check.sh`, which reads `releases/latest`) does not announce 2.x while the latest-major ceiling is 1
+  - An explicit `--version` (even `latest`) wins over the pin, and one that crosses the pinned major says so; the pin is held to the release-tag charset in every mode, and the preflight guard's suggested `chore/devkit-upgrade-<version>` branch names the pinned release
+  - Upgrade commands that relied on no-version-means-latest now pass `--version`: the devcontainer's manual upgrade notice prints `--version <latest>`, and the README upgrade example uses `--version X.Y.Z`
 
 ### Security
 
