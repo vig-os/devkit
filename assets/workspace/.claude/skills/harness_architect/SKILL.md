@@ -30,8 +30,9 @@ mechanics. A number is cited as `harness.yaml: <key>`; read its value in
   `<dir>/AGENTS.md`, and add a `CLAUDE.md` whose first line is `@AGENTS.md`.
 
 A PR that changes only `ownership.yaml: always_allowed` paths (and the repro
-tests it files) is a planning PR: no `Implements:` line, on a
-`chore/<short-summary>` branch.
+tests it files) and has no `Implements:` line is a planning PR. Its branch is
+the operating model's convention (devkit's default: `chore/<short-summary>`);
+`land` checks only that the type is one of `harness.yaml: land.head_types`.
 
 ## Recipes
 

@@ -25,10 +25,11 @@ rounds.
 3. **Close what is done.** Set `status` to `done` or `rejected` on items the
    round settled; only open items can be implemented.
 4. **Re-render and check.** `just roadmap`, then `just harness-check <base>`.
-5. **Open a planning PR** on a `chore/<short-summary>` branch. It changes
-   only `ownership.yaml: always_allowed` paths (and repro tests it files)
-   and has no `Implements:` line, so its body must not contain anything that
-   reads like one.
+5. **Open a planning PR.** It changes only `ownership.yaml: always_allowed`
+   paths (and repro tests it files) and has no `Implements:` line, so its
+   body must not contain anything that reads like one. Its branch is the
+   operating model's convention (devkit's default: `chore/<short-summary>`);
+   `land` checks only that the type is one of `harness.yaml: land.head_types`.
 
 The calls themselves: [calling the fast judge](../harness_lead/judge.md).
 

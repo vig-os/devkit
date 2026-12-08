@@ -14,11 +14,13 @@ mechanics. A number is cited as `harness.yaml: <key>`; read its value in
 
 ## Branch and commits
 
-- The branch is `<type>/<issue>-<short-summary>` (letters, digits and
-  hyphens), and its type is one of `harness.yaml: land.head_types`, or
-  `land` refuses the PR.
-- Test first: commit the failing test, then the code that passes it, then
-  any refactor, each as its own commit.
+- `land` refuses a PR whose head branch is not `<type>/...` with `<type>`
+  one of `harness.yaml: land.head_types`; that is all it checks. The rest of
+  the name is the repo's convention, in your operating model (devkit's
+  default: `<type>/<issue>-<short-summary>`).
+- How you commit is the operating model's too. Its default is test first:
+  the failing test, then the code that passes it, then any refactor, each as
+  its own commit. Your `docs/process` overrides it.
 
 ## Scope
 
