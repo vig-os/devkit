@@ -337,44 +337,97 @@ def _event_names(node: object = None) -> list[str]:
     return []
 
 
-@EACH_FILE
-def test_every_command_recipe_type_and_event_exists(path: Path) -> None:
+def _citation_errors(spans: list[str]) -> list[str]:
+    """Each cited command, recipe, type or event that does not exist."""
+    errors: list[str] = []
     recipes = _recipe_params()
     helps: list[str] = []
     types = {p.stem for p in (HARNESS_PKG / "judgments").glob("*.json")}
     events = set(_event_names())
-    for span in _spans(path):
+    for span in spans:
         words = span.split()
         if words[0] == "harness" and len(words) > 1:
             command = [w for w in words[1:3] if re.fullmatch(r"[a-z][a-z-]*", w)]
-            assert command, span
-            help_text = _cli_help(command)
-            assert help_text is not None, span
-            helps.append(help_text)
+            help_text = _cli_help(command) if command else None
+            if help_text is None:
+                errors.append(span)
+            else:
+                helps.append(help_text)
         elif words[0] == "just":
-            assert words[1] in recipes, span
-            assert len(words) - 2 <= recipes[words[1]], span
+            if len(words) < 2 or len(words) - 2 > recipes.get(words[1], -1):
+                errors.append(span)
         elif re.fullmatch(r"(harness|context)\.[a-z_.]+", span) and span not in (
             "harness.yaml",
         ):
-            assert span in events or span in {
+            if span not in events and span not in {
                 "harness.version",
                 "harness.files_hash",
-            }, span
+            }:
+                errors.append(span)
         elif re.fullmatch(r"[a-z_]+\.[a-z_]+", span) and not span.endswith(
             (".yaml", ".md", ".json", ".jsonl")
         ):
-            assert span in types, span
+            if span not in types:
+                errors.append(span)
     # Every harness flag a span names is a flag of a harness command the same
     # file cites. A flag of another tool (`gh pr view --json`) is not ours to
     # check, so only a `harness ...` span or a bare `--flag` span is read.
     harness_spans = [
-        span
-        for span in _spans(path)
-        if span.split()[0] == "harness" or span.startswith("--")
+        span for span in spans if span.split()[0] == "harness" or span.startswith("--")
     ]
     for flag in re.findall(r"(?<![\w-])--[a-z][a-z-]*", " ".join(harness_spans)):
-        assert any(flag in text for text in helps), flag
+        if not any(flag in text for text in helps):
+            errors.append(flag)
+    return errors
+
+
+@EACH_FILE
+def test_every_command_recipe_type_and_event_exists(path: Path) -> None:
+    assert not _citation_errors(_spans(path))
+
+
+# Citations the check must refuse, each with what makes it wrong.
+REJECTED = {
+    "shortened flag": ["harness judge record --call <id>"],
+    "flag cut at a hyphen": ["harness judge record --call-id <id> --provider-call x"],
+    "flag of a sibling subcommand": [
+        "harness judge record --call-id <id> --label x",
+        "harness judge verdict <call_id> right --label x",
+    ],
+    "bare flag of a sibling subcommand": [
+        "harness judge record --call-id <id>",
+        "harness judge prepare <type>",
+        "--label",
+    ],
+    "extra positional": ["harness check foo"],
+    "value outside the choices": ["harness judge verdict <call_id> maybe"],
+    "unknown command": ["harness bogus"],
+    "group without its subcommand": ["harness judge"],
+    "recipe flag": ["just ci-local --bogus"],
+    "extra recipe argument": ["just ci-local <pr> <extra>"],
+    "unknown recipe": ["just bogus"],
+}
+
+
+@pytest.mark.parametrize("spans", REJECTED.values(), ids=REJECTED.keys())
+def test_the_citation_check_refuses_a_wrong_citation(spans: list[str]) -> None:
+    assert _citation_errors(spans), spans
+
+
+# Citations the check must accept: one of each shape the skills use.
+ACCEPTED = {
+    "flags of the command": ["harness judge record --call-id <id> --provider s1"],
+    "bare flag after its command": ["harness judge record --call-id <id>", "--p"],
+    "positionals and choices": ["harness judge verdict <call_id> right|wrong"],
+    "repeatable option value": ["harness judge prepare <type> --input <n>=@<f>"],
+    "flag of another tool": ["gh pr view <pr> --json headRefOid"],
+    "recipe with all its arguments": ["just prcheck <base> <pr> <head-sha>"],
+}
+
+
+@pytest.mark.parametrize("spans", ACCEPTED.values(), ids=ACCEPTED.keys())
+def test_the_citation_check_accepts_a_right_citation(spans: list[str]) -> None:
+    assert not _citation_errors(spans), spans
 
 
 def test_no_root_context_file_imports_a_skill() -> None:
