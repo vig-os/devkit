@@ -27,6 +27,7 @@ Refs: #1348
 
 from __future__ import annotations
 
+import shutil
 from typing import TYPE_CHECKING
 
 import pytest
@@ -380,7 +381,9 @@ def test_a_symlinked_retired_skill_dir_is_never_followed(tmp_path: Path) -> None
     target = tmp_path / "elsewhere"
     (seed / ".claude/skills/tdd").rename(target)
     (seed / ".claude/skills/tdd").symlink_to(target)
-    proc = scaffold(tmp_path, seed=seed, name="link")
+    # Built in place: the helper's seed copy would dereference the link.
+    shutil.copytree(seed, tmp_path / "link", symlinks=True)
+    proc = scaffold(tmp_path, name="link")
     assert proc.returncode == 0, proc.stderr
     assert (target / "SKILL.md").is_file()
     assert (tmp_path / "link/.claude/skills/tdd").is_symlink()
