@@ -32,8 +32,6 @@ uv run check-action-pins --help
 | `prepare-commit-msg-strip-trailers` | Python | Remove blocked trailers from commit messages |
 | `check-agent-identity` | Python | Block commits from agent fingerprints in author identity |
 | `check-pr-agent-fingerprints` | Python | Block PR title/body fingerprints |
-| `resolve-branch` | Shell wrapper | Parse branch name from `gh issue develop --list` output |
-| `derive-branch-summary` | Shell wrapper | Generate branch-summary slug from an issue title |
 | `check-skill-names` | Shell wrapper | Enforce skill directory naming convention |
 | `setup-labels` | Shell wrapper | Sync labels from `.github/label-taxonomy.toml` |
 | `harness` | Python | Harness mechanism; `harness check` validates the harness config ([ADR](../../docs/rfcs/ADR-harness.md)) |
@@ -163,27 +161,6 @@ Inputs are read from environment variables:
 ```bash
 PR_TITLE="..." PR_BODY="..." check-pr-agent-fingerprints
 ```
-
-### `resolve-branch`
-
-Reads tab-separated lines from stdin (`branch<TAB>url`) and prints first branch.
-
-```bash
-gh issue develop --list | resolve-branch
-```
-
-### `derive-branch-summary`
-
-Produces a short kebab-case summary for branch names from an issue title.
-
-```bash
-derive-branch-summary "<issue-title>" [naming_rule_path] [model_tier]
-```
-
-Environment variables:
-- `BRANCH_SUMMARY_CMD`: test override command (stdout used as summary)
-- `BRANCH_SUMMARY_MODEL`: default model tier (if arg not provided)
-- `DERIVE_BRANCH_TIMEOUT`: timeout seconds (default `30`)
 
 ### `check-skill-names`
 
@@ -622,8 +599,6 @@ vig-utils sed 's|old|new|g' <file>
 The following shell helpers are shipped as package data and executed through Python wrappers:
 
 - `check-skill-names.sh`
-- `resolve-branch.sh`
-- `derive-branch-summary.sh`
 - `setup-labels.sh`
 
 The wrappers forward argv/stdin/stdout/stderr so they behave like native shell commands.
@@ -635,9 +610,6 @@ The wrappers forward argv/stdin/stdout/stderr so they behave like native shell c
 | `VIG_UTILS_REPO_ROOT` | repo-root resolution helpers and `setup-labels` | Override repository root discovery |
 | `PR_TITLE` | `check-pr-agent-fingerprints` | PR title content |
 | `PR_BODY` | `check-pr-agent-fingerprints` | PR body content |
-| `BRANCH_SUMMARY_CMD` | `derive-branch-summary` | Test override for summary generation |
-| `BRANCH_SUMMARY_MODEL` | `derive-branch-summary` | Default model tier if arg omitted |
-| `DERIVE_BRANCH_TIMEOUT` | `derive-branch-summary` | Timeout seconds |
 | `CI` / `GITHUB_ACTIONS` | `check-agent-identity` | Skip local identity checks in CI |
 
 ## Endpoint lint

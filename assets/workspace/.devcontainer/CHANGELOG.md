@@ -146,6 +146,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **`resolve-branch` and `derive-branch-summary` retired with the worktree pipeline** ([#2191](https://github.com/vig-os/devkit/issues/2191))
+  - The two `vig-utils` helper CLIs served only `just worktree-start`, and `derive-branch-summary` read the retired branch-naming skill and `.claude/agent-models.toml` by default; they are no longer installed in the image or the dev shell. **Breaking.**
+  - No replacement CLI; `gh issue develop --list | head -1 | cut -f1` prints what `resolve-branch` printed
+
 ### Fixed
 
 - **harness: config sources read the working tree and a git ref alike** ([#2121](https://github.com/vig-os/devkit/issues/2121))

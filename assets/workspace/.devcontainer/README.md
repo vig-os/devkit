@@ -28,7 +28,6 @@ or `/workspace/<project>/.devcontainer` inside the container).
 Some `just` recipes call helper commands that are provided by devcontainer bootstrap tooling
 rather than repo-local scripts.
 
-- Worktree helpers: `resolve-branch`, `derive-branch-summary`
 - GitHub helper: `gh-issues`
 - Label sync helper: `setup-labels` (used as `uv run setup-labels`)
 

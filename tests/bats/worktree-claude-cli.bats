@@ -14,7 +14,6 @@ setup() {
     WT_MAIN="${PROJECT_ROOT}/justfile.worktree"
     WT_TEMPLATE="${PROJECT_ROOT}/assets/workspace/.devcontainer/justfile.worktree"
     WT_FILES=("$WT_MAIN" "$WT_TEMPLATE")
-    DBS="${PROJECT_ROOT}/packages/vig-utils/src/vig_utils/shell/derive-branch-summary.sh"
 }
 
 @test "justfile.worktree copies have no cursor-agent invocation" {
@@ -47,16 +46,4 @@ setup() {
         run grep -nE '\.cursor/(agent-models|rules)' "$f"
         assert_failure
     done
-}
-
-# derive-branch-summary is invoked by worktree-start; it must drive the claude
-# CLI, not the removed cursor-agent binary (#627).
-@test "derive-branch-summary drives the claude CLI, not cursor-agent" {
-    run grep -nE 'cursor-agent|agent --print|agent chat' "$DBS"
-    assert_failure
-}
-
-@test "derive-branch-summary invokes the claude binary in print mode" {
-    run grep -nE 'claude (--print|-p)' "$DBS"
-    assert_success
 }
