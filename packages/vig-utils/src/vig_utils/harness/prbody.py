@@ -25,6 +25,11 @@ On the prose lines:
   question, asked against the base. The prefix is never empty: the contract
   schema requires it.
 
+An **approval marker** (``context.approval_marker``, ADR-harness §7) counts
+only on a prose line whose rendered text starts with it, case-sensitively
+(:func:`carries_marker`); markup may follow it (a link to the approval, say),
+but nothing, not even emphasis, may precede it.
+
 Independently, :func:`implements_like` (:attr:`Body.loose`) says whether the
 **raw** body holds text that reads like an Implements declaration:
 ``implements\\W{0,4}:`` in any case, after HTML entity decoding
@@ -97,6 +102,11 @@ class Body:
     escapes: tuple[Escape, ...]
     errors: tuple[str, ...]
     loose: bool
+
+
+def carries_marker(text: str, marker: str) -> bool:
+    """Whether a prose line of ``text`` starts with ``marker`` as text."""
+    return any(line.lead and line.text.startswith(marker) for line in prose_lines(text))
 
 
 def implements_like(text: str) -> bool:

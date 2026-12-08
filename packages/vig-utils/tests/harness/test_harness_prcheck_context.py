@@ -32,6 +32,8 @@ def test_a_root_pair_change_needs_the_marker(tmp_path, capsys):
         needs("CLAUDE.md"),
     ]
     assert failures(tmp_path, capsys, f"Summary.\n\n{MARKER}\n") == []
+    linked = f"- {MARKER} in [#12](https://example.com/12) `ok`\n"
+    assert failures(tmp_path, capsys, linked) == []
 
 
 def test_a_nested_file_or_other_change_needs_no_marker(tmp_path, capsys):
@@ -53,6 +55,8 @@ def test_a_hidden_or_mid_line_marker_does_not_count(tmp_path, capsys):
         f"> {MARKER}\n",
         f"## {MARKER}\n",
         f"Not yet {MARKER}\n",
+        f"`x` {MARKER}\n",
+        f"**{MARKER}**\n",
         "owner-approved-context: yes\n",
     )
     for body in bodies:

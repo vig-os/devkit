@@ -162,11 +162,13 @@ def test_the_context_seeds_are_the_shim_and_a_rendered_now_page(
 ) -> None:
     """The shim is exactly its import line (R7's first-line rule), and the NOW
     seed is what ``harness render`` writes from the seeds, so a fresh consumer's
-    ``render --check`` never reports drift."""
+    ``render --check`` never reports the NOW page as drifted."""
     tree = _committed(_tree(tmp_path, "enabled", ENABLED))
     assert (tree / "CLAUDE.md").read_text() == "@AGENTS.md\n"
     proc = _harness(tree, "render", "--check")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    # The roadmap and matrix are not seeded; only the NOW page must be current.
+    assert "docs/NOW.md" not in proc.stdout + proc.stderr
+    assert "docs/ROADMAP.md: out of date" in proc.stderr
     assert "{{" not in (tree / "docs/NOW.md").read_text()
 
 

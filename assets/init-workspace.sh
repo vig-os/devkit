@@ -209,6 +209,13 @@ PRESERVE_FILES=(
     "docs/process/operating-model.md"
     "docs/tracking/milestones.yaml"
     "docs/tracking/now.yaml"
+    # The context seeds (#2124, ADR-harness §7): the root AGENTS.md, the root
+    # CLAUDE.md shim (only `@AGENTS.md`, so it carries no banner) and the NOW
+    # page, which `harness render` rewrites whatever it holds (no banner
+    # either). A consumer's own root CLAUDE.md is never overwritten.
+    "AGENTS.md"
+    "CLAUDE.md"
+    "docs/NOW.md"
 )
 
 # Base recipes the shipped .github/workflows/ci.yml depends on (sync, precommit,
@@ -2106,7 +2113,10 @@ feature_paths() {
                 "docs/process/ownership.yaml" \
                 "docs/process/operating-model.md" \
                 "docs/tracking/milestones.yaml" \
-                "docs/tracking/now.yaml"
+                "docs/tracking/now.yaml" \
+                "AGENTS.md" \
+                "CLAUDE.md" \
+                "docs/NOW.md"
             ;;
     esac
 }
