@@ -20,8 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Every consumer, enabled or not, gets two unconditional lines: `import? 'justfile.harness'` in the managed root `justfile` and `.harness/` in the managed `.gitignore`
   - Disabling `harness` prunes only `justfile.harness`; a file at a harness path that devkit never wrote (no devkit banner) is neither pruned nor reported
 - **harness: `deliver`, and the `ci-local` trust boundary** ([#2122](https://github.com/vig-os/devkit/issues/2122))
-  - `harness deliver <sha>` (`just deliver <sha>`) runs `deliver.command <sha>`, read at that commit, with `HARNESS_DELIVER_REPORT`, `HARNESS_PR` (with `--pr`) and `deliver.settings` as JSON on standard input; exit 0 is green, 1 red, anything else an error, and a missing hook is a visible `skipped`
-  - The hook's numeric report fields go into the `harness.deliver` event; an invalid report is dropped with a warning and the outcome stands
+  - `harness deliver <sha>` (`just deliver <sha>`) runs `deliver.command <sha>`, read at that commit, in a clean checkout of that commit, with `HARNESS_DELIVER_REPORT`, `HARNESS_PR` (with `--pr`) and `deliver.settings` as JSON on standard input; exit 0 is green, 1 red, anything else an error, and a missing hook is a visible `skipped`
+  - The hook's numeric report fields (at most 32, int64 or finite numbers, 64 KiB) go into the `harness.deliver` event; an invalid report is dropped with a warning, the outcome stands and the event is still recorded
   - `ci-local` now refuses a fork PR (exit 2), rejects a `gh pr view` answer that is not the expected JSON, and fails before posting any status when `DEVKIT_REPO` is unset at the base
   - `ci-local` documents its trust boundary: it runs the PR head's code with your credentials, so run it only on PRs you would run anyway
 - **harness: `ci-local`, the local gate** ([#2122](https://github.com/vig-os/devkit/issues/2122))

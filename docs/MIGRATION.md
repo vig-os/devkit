@@ -1016,8 +1016,9 @@ The default-off groups:
     exports `HARNESS_BASE`, `HARNESS_PR` and `HARNESS_HEAD_SHA` into every
     `gate.steps` step, and `harness-check` and `prcheck` default to them. It
     needs a flake: in the `devcontainer` and `bare` modes it refuses (exit 2).
-    `just deliver <sha>` runs `harness deliver`, the `deliver.command` hook on a
-    trunk commit;
+    `just deliver <sha>` runs `harness deliver`, the `deliver.command` hook,
+    from a checkout of that trunk commit and with your full environment, so
+    deliver only trunk commits;
   - **the trust boundary:** `ci-local` runs the recipes, hooks and flake of the
     PR's head with your full environment, credentials included. The gate read
     at the base fixes only the list of steps, not what the head's recipes do.

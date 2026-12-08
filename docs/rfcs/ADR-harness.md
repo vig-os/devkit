@@ -781,6 +781,8 @@ steps, not what the head's recipes do. Run it only on PRs whose code you would
 run anyway, never on an untrusted fork PR. As a cheap guard, it refuses (exit 2)
 a PR whose head is in another repository (GitHub's `isCrossRepository`). A
 branch pushed to the base repository is trusted as far as its pusher is.
+`deliver` likewise runs `deliver.command` from the delivered commit with the
+caller's full environment, credentials included: deliver only trunk commits.
 
 The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 3)
 fill in the rest of `ci-local`:
@@ -866,14 +868,22 @@ integration head. Release artifacts remain the release train's.
 - With `command: null`, the recipe prints that no hook is configured and emits
   `outcome: skipped`. It is visible, not silent.
 
-The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 4)
-fill in the rest of `deliver`:
+The design of `deliver` in [#2170](https://github.com/vig-os/devkit/pull/2170)
+(slice 4a of [#2122](https://github.com/vig-os/devkit/issues/2122)) fills in
+what the contract above leaves open. These are that PR's choices, not rulings
+on the issue:
 
 - **Config and command.** `deliver` reads `deliver.*` and its event stamp at
   `<sha>`, the delivered trunk commit, so the commit must be local. The command
-  is split as a shell would split it, run without a shell in the repo root, and
-  given `deliver.settings` as JSON on standard input. `HARNESS_PR` is set only
-  when the PR is known (`deliver --pr`), and unset otherwise.
+  is split as a shell would split it and run without a shell in a clean
+  detached checkout of `<sha>` (the `ci-local` worktree helper), so a relative
+  command is the script at `<sha>`, never the working tree's. It gets
+  `deliver.settings` as JSON on standard input. `HARNESS_PR` is set only when
+  the PR is known (`deliver --pr`), and unset otherwise.
+- **Report bounds.** The report file is at most 64 KiB, and an integer value
+  must fit the event schema's signed 64-bit range; a report outside either
+  bound is dropped with a warning, like any other invalid report, and the event
+  is still recorded.
 - **Exit codes.** `deliver` exits 0 when green or skipped, 1 when red or an
   error (a command that cannot start included), and 2 on a usage error.
 

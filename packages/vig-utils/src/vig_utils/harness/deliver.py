@@ -3,8 +3,10 @@
 **The hook.** ``deliver.command`` and ``deliver.settings`` are read from
 ``harness.yaml`` at ``<sha>``, the trunk commit being delivered, so the commit
 must be in the local repository. The command is split as a shell would split
-it, without a shell, and invoked as ``<command> <sha>`` in the repository root
-with:
+it, without a shell, and invoked as ``<command> <sha>`` in a clean detached
+checkout of ``<sha>`` (ci-local's worktree helper, in a temp dir outside the
+repo, removed on exit), so a relative command such as ``./scripts/deliver.sh``
+is the script at ``<sha>``, never the working tree's. It runs with:
 
 - ``HARNESS_DELIVER_REPORT``, a path in a new temp dir where the hook may write
   its report;
@@ -12,17 +14,22 @@ with:
   its PR), and unset otherwise;
 - ``deliver.settings`` as JSON on standard input, uninterpreted.
 
+**Trust boundary.** The hook is code from ``<sha>`` and runs with the caller's
+full environment, credentials included: deliver only trunk commits.
+
 **Outcome.** Hook exit 0 is ``green``, 1 is ``red`` (an unexpected artifact
-diff) and anything else, a command that cannot start included, is ``error``.
+diff) and anything else, a command that cannot start or a checkout that cannot
+be made included, is ``error``.
 With ``deliver.command: null`` the run says that no hook is configured and the
 outcome is ``skipped``: visible, not silent. ``harness deliver`` exits 0 on
 ``green`` and ``skipped``, 1 on ``red`` and ``error`` and when the commit's
 config cannot be read, and 2 on a usage error.
 
-**The report.** The hook may write a JSON object of numeric fields: each key
-matches ``^[a-z][a-z0-9_]{0,31}$``, at most 32 keys, each value an integer or a
-finite number (``true`` is not a number). Any other report is dropped whole,
-with a warning, and the outcome stands. The fields become the ``report`` map of
+**The report.** The hook may write a JSON object of numeric fields, at most
+64 KiB: each key matches ``^[a-z][a-z0-9_]{0,31}$``, at most 32 keys, each value
+a signed 64-bit integer or a finite number (``true`` is not a number), the
+bounds the event schema enforces. Any other report is dropped whole, with a
+warning; the outcome stands and the event is still recorded. The fields become the ``report`` map of
 the ``harness.deliver`` event (ADR-harness §3), stamped from ``<sha>``.
 """
 
@@ -40,6 +47,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from vig_utils.harness import cilocal, events
 from vig_utils.harness.config import load_config
 from vig_utils.harness.emit import Stamp, emit
 from vig_utils.harness.errors import ConfigError
@@ -52,6 +60,7 @@ PROG = "harness deliver"
 EVENT = "harness.deliver"
 REPORT_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
 REPORT_MAX_KEYS = 32
+REPORT_MAX_BYTES = 64 * 1024
 OUTCOMES = {0: "green", 1: "red"}
 
 
@@ -62,7 +71,9 @@ def _say(message: str) -> None:
 def _number(value: object) -> bool:
     if isinstance(value, bool):
         return False
-    return isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
+    if isinstance(value, int):
+        return value in events._INT64  # noqa: SLF001 - the event schema's own bound
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def read_report(path: Path) -> dict[str, int | float] | None:
@@ -70,6 +81,9 @@ def read_report(path: Path) -> dict[str, int | float] | None:
     if not path.exists():
         return None
     try:
+        if path.stat().st_size > REPORT_MAX_BYTES:
+            _say(f"warning: report dropped: over {REPORT_MAX_BYTES} bytes")
+            return None
         report = json.loads(path.read_text(), parse_constant=float)
     except (OSError, ValueError) as error:
         _say(f"warning: report dropped: not JSON ({error})")
@@ -81,19 +95,28 @@ def read_report(path: Path) -> dict[str, int | float] | None:
     elif not all(REPORT_KEY.fullmatch(key) for key in report):
         _say(f"warning: report dropped: a key does not match {REPORT_KEY.pattern}")
     elif not all(_number(value) for value in report.values()):
-        _say("warning: report dropped: a value is not a finite number")
+        _say("warning: report dropped: a value is not an int64 or a finite number")
     else:
         return report or None
     return None
 
 
 def run_hook(root: Path, command: str, sha: str, settings: dict, env: dict) -> int:
-    """Run ``<command> <sha>`` in ``root``, settings on stdin; 127 if it cannot start."""
+    """Run ``<command> <sha>`` in a checkout of ``sha``; 127 if it cannot start."""
     try:
         argv = [*shlex.split(command), sha]
-        return subprocess.run(  # noqa: S603 - argv list, never a shell
-            argv, cwd=root, input=json.dumps(settings), text=True, env=env, check=False
-        ).returncode
+        with cilocal.worktree(cilocal.Shell(), root, sha) as checkout:
+            return subprocess.run(  # noqa: S603 - argv list, never a shell
+                argv,
+                cwd=checkout,
+                input=json.dumps(settings),
+                text=True,
+                env=env,
+                check=False,
+            ).returncode
+    except cilocal.ShellError as error:
+        _say(f"no checkout of {sha}: {'; '.join(error.errors)}")
+        return 127
     except (OSError, ValueError) as error:
         _say(f"the hook cannot start: {error}")
         return 127
