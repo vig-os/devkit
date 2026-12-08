@@ -461,6 +461,9 @@ REJECTED = {
     ],
     "extra positional": ["harness check foo"],
     "value outside the choices": ["harness judge verdict <call_id> maybe"],
+    "option value outside its choices": [
+        "harness judge record --call-id <id> --provider bogus"
+    ],
     "unknown command": ["harness bogus"],
     "group without its subcommand": ["harness judge"],
     "recipe flag": ["just ci-local --bogus"],
