@@ -1,5 +1,5 @@
 """The ``harness`` command: ``check``, ``validate``, ``render [--check]``, ``refcheck``,
-``prcheck``, ``ci-local`` and ``judge``."""
+``prcheck``, ``ci-local``, ``deliver`` and ``judge``."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ from pathlib import Path
 
 from vig_utils.harness import judge
 from vig_utils.harness.check import run_check, run_validate
-from vig_utils.harness.cilocal import run_ci_local
+from vig_utils.harness.cilocal import SHA, run_ci_local
+from vig_utils.harness.deliver import run_deliver
 from vig_utils.harness.prcheck import run_prcheck
 from vig_utils.harness.refcheck import run_refcheck
 from vig_utils.harness.views import run_render
@@ -113,6 +114,26 @@ def _ci_local(commands: argparse._SubParsersAction) -> None:
     _root(parser)
 
 
+def _sha(text: str) -> str:
+    """A full lowercase commit SHA."""
+    if not SHA.fullmatch(text):
+        raise ValueError(text)
+    return text
+
+
+def _deliver(commands: argparse._SubParsersAction) -> None:
+    """``harness deliver <sha>`` (ADR-harness §5)."""
+    deliver = commands.add_parser(
+        "deliver",
+        help="run deliver.command on a trunk commit and record its report",
+        description="Exit 0 when the hook is green or none is configured, 1 when "
+        "it is red or errors, 2 on a usage error.",
+    )
+    deliver.add_argument("sha", type=_sha, help="the full SHA of the trunk commit")
+    deliver.add_argument("--pr", type=_pr_number, help="the PR merged as the SHA")
+    _root(deliver)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch; usage errors exit 2."""
     parser = argparse.ArgumentParser(
@@ -153,8 +174,11 @@ def main(argv: list[str] | None = None) -> int:
         _ref(command)
     _prcheck(commands)
     _ci_local(commands)
+    _deliver(commands)
     _judge(commands)
     args = parser.parse_args(argv)
+    if args.command == "deliver":
+        return run_deliver(args.root, args.sha, args.pr)
     if args.command == "ci-local":
         return run_ci_local(args.root, args.pr)
     if args.command == "prcheck":

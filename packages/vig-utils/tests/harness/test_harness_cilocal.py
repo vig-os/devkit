@@ -21,6 +21,7 @@ from vig_utils.harness.cli import main
 PR = 42
 MANIFEST = "DEVKIT_VERSION=2.0.0\nDEVKIT_REPO=owner/name\nDEVKIT_MODE={mode}\n"
 STEPS = ("lint", "test", "harness-check")
+MISSING = object()
 
 
 class FakeShell:
@@ -33,6 +34,8 @@ class FakeShell:
         self.probe = 0
         self.status_fails: set[str] = set()
         self.view_fails = False
+        self.cross_repo = False
+        self.view: dict[str, object] = {}
         self.reads: list[list[str]] = []
         self.calls: list[tuple[list[str], Path, dict[str, str]]] = []
         self.statuses: list[dict[str, str]] = []
@@ -43,7 +46,18 @@ class FakeShell:
         if argv[:3] == ["gh", "pr", "view"]:
             if self.view_fails:
                 raise cilocal.ShellError(["gh pr view failed"])
-            return json.dumps({"headRefOid": self.head, "baseRefName": "base"})
+            view = {
+                "headRefOid": self.head,
+                "baseRefName": "base",
+                "headRefName": "feature/1-x",
+                "isCrossRepository": self.cross_repo,
+                **self.view,
+            }
+            # Answer only the fields asked for, as gh does.
+            asked = argv[argv.index("--json") + 1].split(",")
+            return json.dumps(
+                {k: view[k] for k in asked if k in view and view[k] is not MISSING}
+            )
         if argv[:2] == ["gh", "api"]:
             fields = dict(a.split("=", 1) for a in argv if "=" in a)
             if fields["state"] in self.status_fails:
@@ -84,12 +98,14 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "create_connection", refuse)
 
 
-def make(tmp_path: Path, mode: str = "direnv", extra: str = "") -> Path:
+def make(
+    tmp_path: Path, mode: str = "direnv", extra: str = "", manifest: str = MANIFEST
+) -> Path:
     """A repo whose ``origin/base`` holds the gate config; HEAD is the PR head."""
     root = tmp_path / "repo"
     root.mkdir()
     gate = f"gate: {{steps: [{', '.join(STEPS)}]}}\nbatch: {{gate_target_minutes: 1}}\n"
-    consumer(root, gate + extra, **{".vig-os": MANIFEST.format(mode=mode)})
+    consumer(root, gate + extra, **{".vig-os": manifest.format(mode=mode)})
     (root / ".gitignore").write_text(".harness/\n")
     git(root, "init", "-q", "-b", "main")
     git(root, "add", "-A")
@@ -262,10 +278,59 @@ def test_refuses_without_a_flake(
     assert f"DEVKIT_MODE={mode}" in capsys.readouterr().err
 
 
+def test_refuses_a_fork_pr(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = make(tmp_path)
+    shell = FakeShell(root)
+    shell.cross_repo = True
+    assert run(root, shell) == 2
+    assert shell.calls == []
+    assert shell.statuses == []
+    assert event(root)["outcome"] == {"stringValue": "refused"}
+    assert "fork" in capsys.readouterr().err
+
+
+def test_an_unset_devkit_repo_fails_before_any_status(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make(tmp_path, manifest="DEVKIT_VERSION=2.0.0\nDEVKIT_MODE={mode}\n")
+    shell = FakeShell(root)
+    assert run(root, shell) == 1
+    assert shell.statuses == []
+    assert shell.calls == []
+    assert "DEVKIT_REPO unset" in capsys.readouterr().err
+
+
+def test_post_status_refuses_an_empty_repo(tmp_path: Path) -> None:
+    gate = cilocal.Gate(PR, "a" * 40, "base", repo="")
+    with pytest.raises(cilocal.ShellError, match="DEVKIT_REPO unset"):
+        cilocal.post_status(FakeShell(make(tmp_path)), tmp_path, gate, "pending")
+
+
 def test_an_unresolvable_pr_fails_without_an_event(tmp_path: Path) -> None:
     root = make(tmp_path)
     shell = FakeShell(root)
     shell.view_fails = True
+    assert run(root, shell) == 1
+    assert shell.calls == []
+    assert not (root / ".harness/events.jsonl").exists()
+
+
+@pytest.mark.parametrize("value", [MISSING, None, "true"])
+def test_a_malformed_cross_repository_flag_fails_closed(
+    tmp_path: Path, value: object
+) -> None:
+    root = make(tmp_path)
+    shell = FakeShell(root)
+    shell.view = {"isCrossRepository": value}
+    assert run(root, shell) == 1
+    assert shell.statuses == []
+    assert shell.calls == []
+
+
+def test_a_head_that_is_not_a_sha_fails_without_an_event(tmp_path: Path) -> None:
+    root = make(tmp_path)
+    shell = FakeShell(root)
+    shell.head = "main"
     assert run(root, shell) == 1
     assert shell.calls == []
     assert not (root / ".harness/events.jsonl").exists()

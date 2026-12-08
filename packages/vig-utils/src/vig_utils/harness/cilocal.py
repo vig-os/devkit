@@ -7,10 +7,12 @@
 2. reads the gate at the base (``origin/<base>``), never from the change: the
    ``gate`` settings and ``batch.gate_target_minutes`` of ``harness.yaml``, and
    ``DEVKIT_MODE`` and ``DEVKIT_REPO`` of ``.vig-os``;
-3. refuses unless ``DEVKIT_MODE`` is ``direnv`` or ``both``: the gate needs the
-   head's flake, so in ``devcontainer`` and ``bare`` mode the gate must be
-   hosted contexts (a documented limit);
-4. posts ``gate.local_context`` as a ``pending`` commit status at the head SHA;
+3. refuses a PR whose head is in another repository (a fork; see the trust
+   boundary below), and refuses unless ``DEVKIT_MODE`` is ``direnv`` or
+   ``both``: the gate needs the head's flake, so in ``devcontainer`` and
+   ``bare`` mode the gate must be hosted contexts (a documented limit);
+4. posts ``gate.local_context`` as a ``pending`` commit status at the head SHA
+   of ``DEVKIT_REPO`` (read at the base; unset, nothing is posted);
 5. creates a clean detached worktree at that SHA in a new temp dir outside the
    repo, starts its dev shell once (``nix develop <wt> -c true``), then runs
    each ``gate.steps`` step as ``nix develop <wt> -c just <step>`` in it, so the
@@ -44,6 +46,13 @@ and the event carry no host name.
 network; they go through :class:`Shell`, as every other command does, so the
 whole run can be driven offline.
 
+**Trust boundary.** ``ci-local`` executes the recipes, hooks and flake of the
+PR's head with the caller's full environment, credentials included. Reading the gate at the base protects only
+the list of steps, not what the head's recipes do. Run it only on a PR whose
+code you would run anyway, never on an untrusted fork PR. As a guard, a PR whose
+head is in another repository (``isCrossRepository``) is refused; a branch
+pushed to the base repository is trusted as much as its pusher.
+
 **Known limits.** The PR head is fetched as GitHub's ``refs/pull/<pr>/head``.
 A step listed twice in ``gate.steps`` runs twice, and the event keeps its last
 run, since the ``steps`` map is keyed by step id.
@@ -54,6 +63,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -79,6 +89,13 @@ EVENT = "harness.ci_local"
 FLAKE_MODES = ("direnv", "both")
 EXIT_PASS, EXIT_FAIL, EXIT_REFUSED = 0, 1, 2
 _STEP_FAILED = 1
+SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+_VIEW = {
+    "headRefOid": str,
+    "baseRefName": str,
+    "headRefName": str,
+    "isCrossRepository": bool,
+}
 
 
 class ShellError(HarnessError):
@@ -117,6 +134,8 @@ class Gate:
     pr: int
     head_sha: str
     base: str
+    head_ref: str = ""
+    cross_repo: bool = False
     config: Config | None = None
     base_ref: GitRef | None = None
     repo: str = ""
@@ -144,16 +163,32 @@ def _say(message: str) -> None:
     print(f"{PROG}: {message}", file=sys.stderr)
 
 
-def resolve(shell: Shell, root: Path, pr: int) -> Gate:
-    """The PR's head SHA and base branch, with both fetched from ``origin``."""
-    view = shell.read(
-        ["gh", "pr", "view", str(pr), "--json", "headRefOid,baseRefName"], root
-    )
+def pr_view(shell: Shell, root: Path, pr: int, fields: Mapping[str, type]) -> dict:
+    """``gh pr view --json`` of ``fields``, each checked against its type."""
+    view = shell.read(["gh", "pr", "view", str(pr), "--json", ",".join(fields)], root)
     try:
         data = json.loads(view)
-        gate = Gate(pr, str(data["headRefOid"]), str(data["baseRefName"]))
-    except (ValueError, KeyError, TypeError) as error:
-        raise ShellError([f"gh pr view {pr}: unexpected output ({error})"]) from error
+    except ValueError as error:
+        raise ShellError([f"gh pr view {pr}: not JSON ({error})"]) from error
+    if not isinstance(data, dict) or any(
+        not isinstance(data.get(key), kind) for key, kind in fields.items()
+    ):
+        raise ShellError([f"gh pr view {pr}: unexpected output"])
+    return data
+
+
+def resolve(shell: Shell, root: Path, pr: int) -> Gate:
+    """The PR's head SHA, head branch and base branch; fetch the base and the head."""
+    data = pr_view(shell, root, pr, _VIEW)
+    if not SHA.fullmatch(data["headRefOid"]):
+        raise ShellError([f"gh pr view {pr}: the head is not a commit SHA"])
+    gate = Gate(
+        pr,
+        data["headRefOid"],
+        data["baseRefName"],
+        data["headRefName"],
+        data["isCrossRepository"],
+    )
     shell.read(
         [
             "git",
@@ -172,12 +207,16 @@ def load_gate(root: Path, gate: Gate) -> str:
     """Read the gate config and manifest at the base; return ``DEVKIT_MODE``."""
     gate.base_ref = GitRef(root, gate.base_remote)
     gate.config = load_config(gate.base_ref)
-    gate.repo = stamp.manifest_value(gate.base_ref, "DEVKIT_REPO")
+    gate.repo = stamp.manifest_value(gate.base_ref, "DEVKIT_REPO", default="")
+    if not gate.repo:
+        raise ConfigError([f"DEVKIT_REPO unset in .vig-os at {gate.base_remote}"])
     return stamp.manifest_value(gate.base_ref, "DEVKIT_MODE")
 
 
 def post_status(shell: Shell, root: Path, gate: Gate, state: str) -> None:
     """Post ``gate.local_context`` at the head SHA; raise ShellError on failure."""
+    if not gate.repo:
+        raise ShellError(["DEVKIT_REPO unset; no commit status can be posted"])
     shell.read(
         [
             "gh",
@@ -302,6 +341,12 @@ def _gate(shell: Shell, root: Path, gate: Gate, clock: Callable[[], float]) -> s
     """The run's outcome once the head is known; an error is said, not raised."""
     try:
         mode = load_gate(root, gate)
+        if gate.cross_repo:
+            _say(
+                "refused: the PR's head is in a fork; ci-local runs the head's "
+                "code with your credentials, so it never runs a fork PR"
+            )
+            return "refused"
         if mode not in FLAKE_MODES:
             _say(
                 f"refused: DEVKIT_MODE={mode} has no flake; ci-local runs in the "

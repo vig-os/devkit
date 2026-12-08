@@ -773,6 +773,17 @@ It needs a flake, so it runs in the `direnv` and `both` modes. In
 then be hosted contexts. This is a documented limit. The status context carries
 no host name (site-agnostic).
 
+**Known limit: the trust boundary** (slice 4 of
+[#2122](https://github.com/vig-os/devkit/issues/2122)). `ci-local` executes the
+recipes, hooks and flake of the PR's head with the caller's full environment,
+credentials included. Reading the gate at the base protects only the list of
+steps, not what the head's recipes do. Run it only on PRs whose code you would
+run anyway, never on an untrusted fork PR. As a cheap guard, it refuses (exit 2)
+a PR whose head is in another repository (GitHub's `isCrossRepository`). A
+branch pushed to the base repository is trusted as far as its pusher is.
+`deliver` likewise runs `deliver.command` from the delivered commit with the
+caller's full environment, credentials included: deliver only trunk commits.
+
 The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 3)
 fill in the rest of `ci-local`:
 
@@ -856,6 +867,29 @@ integration head. Release artifacts remain the release train's.
 - `deliver.settings` is passed to the command as JSON, uninterpreted.
 - With `command: null`, the recipe prints that no hook is configured and emits
   `outcome: skipped`. It is visible, not silent.
+
+The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 4)
+fill in the rest of `deliver`:
+
+1. **Settings.** `deliver.settings` is passed to the command as JSON on
+   standard input.
+2. **Read at `<sha>`.** `deliver.*` and the event stamp are read at `<sha>`,
+   the delivered trunk commit, so the commit must be local.
+3. **Checkout.** The command is split as a shell would split it and run
+   without a shell, with its working directory set to a clean detached checkout
+   of `<sha>` (the `ci-local` worktree helper), which is removed afterwards. A
+   relative command is therefore the script at `<sha>`, never the working
+   tree's.
+4. **`HARNESS_PR`.** Without `--pr`, `HARNESS_PR` is removed from the
+   environment; it is set only when the PR is known.
+5. **The SHA.** The CLI accepts only a full, lowercase commit SHA: 40-hex
+   (SHA-1) or 64-hex (SHA-256).
+6. **A bad report** is dropped whole, as the contract above says, with a
+   warning; the outcome stands and the event is still recorded.
+7. **Bounds.** Report integers are bounded to the event schema's signed 64-bit
+   range, and the report file to 64 KiB.
+- **Exit codes.** `deliver` exits 0 when green or skipped, 1 when red or an
+  error (a command that cannot start included), and 2 on a usage error.
 
 **Hooks and hosted CI.** The gate invokes the guards directly, so it never
 depends on hook wiring. The `harness-check` hook entry is added in #2121 to both

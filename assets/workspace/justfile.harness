@@ -50,3 +50,8 @@ prcheck base=env("HARNESS_BASE", "") pr=env("HARNESS_PR", "") head=env("HARNESS_
 [group('harness')]
 ci-local pr:
     harness ci-local {{ quote(pr) }}
+
+# Run deliver.command on a trunk commit and record its report
+[group('harness')]
+deliver sha:
+    harness deliver {{ quote(sha) }}
