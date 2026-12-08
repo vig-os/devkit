@@ -184,6 +184,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - With `--base` the list is read at the base, like the config, so a change never exempts its own files
   - Without the list, as in devkit itself, refcheck checks every file and says so once
   - A fence closer indented 4 or more spaces no longer closes a fence, so an unclosed fence can no longer hide the rest of a file
+- **`.vig-os.managed` no longer lists the smoke-test overlay, so a smoke deploy passes Scaffold Drift** ([#2197](https://github.com/vig-os/devkit/issues/2197))
+  - The list comes from the template, mode, feature groups, workflow model and preserve/exclude rules only, so a fresh scaffold and an upgrade write the same list and Scaffold Drift's re-run reproduces it
+  - A `--smoke-test` run listed the overlay's workflows (`direnv-smoke.yml`, `repository-dispatch.yml`), which the drift re-run (without `--smoke-test`) does not, so every smoke deploy failed Scaffold Drift
+  - A repo's own file under a managed directory, such as its own workflow in `.github/workflows/`, is never listed
 - **harness tests no longer fail when git repacks a fixture repo** ([#2181](https://github.com/vig-os/devkit/issues/2181))
   - From git 2.54 the default "geometric" auto-maintenance repacks once 2 loose objects land in `.git/objects/17/`, which a tiny repo can hit by chance; the tests that delete an object to make it unreadable then found no loose file and failed
   - The prcheck and refcheck fixture repos now turn off `maintenance.auto` and `gc.auto`, and the deletion helper fails with a clear message if the object is not loose
