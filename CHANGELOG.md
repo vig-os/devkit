@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [2.0.0] - TBD
+
+### Added
+
 - **harness: the role and pass skills** ([#2123](https://github.com/vig-os/devkit/issues/2123))
   - Enabling `harness` scaffolds `.claude/skills/harness_*`: the roles `harness_architect`, `harness_lead` and `harness_implementer`, and the passes `harness_triage`, `harness_consolidate`, `harness_demo-review`, `harness_premortem`, `harness_postmortem` and `harness_tuning`, plus a shared reference on calling the fast judge
   - Each skill defers to the repo's `docs/process/operating-model.md`, cites numbers as `harness.yaml: <key>`, and holds only the mechanics: the recipe, the judgment type and the event to expect
@@ -145,8 +159,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Crossing to 2.x stays explicit: dispatch `devkit-upgrade.yml` with `version`, or run `install.sh --version`. See [MIGRATION.md](https://github.com/vig-os/devkit/blob/main/docs/MIGRATION.md#scheduled-upgrades-stay-within-your-major).
   - The ceiling is raised once the pre-guard copies are gone; the exit criterion is in [RELEASE_CYCLE.md](https://github.com/vig-os/devkit/blob/main/docs/RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling).
 
-### Deprecated
-
 ### Removed
 
 - **`resolve-branch` and `derive-branch-summary` retired with the worktree pipeline** ([#2191](https://github.com/vig-os/devkit/issues/2191))
@@ -191,8 +203,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - MIGRATION.md says so, and that the devcontainer's update notice (`version-check.sh`, which reads `releases/latest`) does not announce 2.x while the latest-major ceiling is 1
   - An explicit `--version` (even `latest`) wins over the pin, and one that crosses the pinned major says so; the pin is held to the release-tag charset in every mode, and the preflight guard's suggested `chore/devkit-upgrade-<version>` branch names the pinned release
   - Upgrade commands that relied on no-version-means-latest now pass `--version`: the devcontainer's manual upgrade notice prints `--version <latest>`, and the README upgrade example uses `--version X.Y.Z`
-
-### Security
 
 ## [1.20.0](https://github.com/vig-os/devkit/releases/tag/1.20.0) - 2026-12-07
 
