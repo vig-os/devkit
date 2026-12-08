@@ -1016,14 +1016,18 @@ The default-off groups:
     exports `HARNESS_BASE`, `HARNESS_PR` and `HARNESS_HEAD_SHA` into every
     `gate.steps` step, and `harness-check` and `prcheck` default to them. It
     needs a flake: in the `devcontainer` and `bare` modes it refuses (exit 2).
-    `just deliver <sha>` runs `harness deliver`, the `deliver.command` hook,
-    from a checkout of that trunk commit and with your full environment, so
-    deliver only trunk commits;
-  - **the trust boundary:** `ci-local` runs the recipes, hooks and flake of the
-    PR's head with your full environment, credentials included. The gate read
-    at the base fixes only the list of steps, not what the head's recipes do.
-    Run it only on PRs whose code you would run anyway, never on an untrusted
-    fork PR; it refuses a PR whose head is in a fork;
+    `just land <pr>` runs `harness land`: it merges a topic PR into the trunk
+    (`dev` under gitflow, `main` under trunk) only when every `gate.contexts`
+    context passed at the PR's exact head, with `--match-head-commit` and
+    `gate.merge_method`, never a release-train PR, then runs
+    `just deliver <merge sha>`. `just deliver <sha>` runs `harness deliver`,
+    the `deliver.command` hook, from a checkout of that trunk commit and with
+    your full environment, so deliver only trunk commits;
+  - **the trust boundary:** `ci-local` and `land` run the recipes, hooks and
+    flake of the PR's head with your full environment, credentials included.
+    The gate read at the base fixes only the list of steps, not what the
+    head's recipes do. Run them only on PRs whose code you would run anyway,
+    never on an untrusted fork PR; both refuse a PR whose head is in a fork;
   - the seeds `docs/process/harness.yaml` (the contract-1 defaults of ADR §2),
     `docs/process/ownership.yaml`, `docs/process/operating-model.md`,
     `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its

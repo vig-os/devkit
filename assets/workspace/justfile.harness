@@ -51,7 +51,12 @@ prcheck base=env("HARNESS_BASE", "") pr=env("HARNESS_PR", "") head=env("HARNESS_
 ci-local pr:
     harness ci-local {{ quote(pr) }}
 
-# Run deliver.command on a trunk commit and record its report
+# Merge a topic PR whose gate passed at its exact head, then deliver the merge
+[group('harness')]
+land pr:
+    harness land {{ quote(pr) }}
+
+# Run deliver.command on a trunk commit (land runs it after every merge)
 [group('harness')]
 deliver sha:
     harness deliver {{ quote(sha) }}
