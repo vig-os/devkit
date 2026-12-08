@@ -1,5 +1,6 @@
 """The ``harness`` command: ``check``, ``validate``, ``render [--check]``, ``refcheck``,
-``prcheck``, ``ci-local``, ``land``, ``deliver``, ``judge`` and ``context``."""
+``prcheck``, ``ci-local``, ``land``, ``deliver``, ``judge`` and ``context``
+(``template``, ``diff``)."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from pathlib import Path
 from vig_utils.harness import context, judge
 from vig_utils.harness.check import run_check, run_validate
 from vig_utils.harness.cilocal import SHA, run_ci_local
+from vig_utils.harness.contextdiff import run_context_diff
 from vig_utils.harness.deliver import run_deliver
 from vig_utils.harness.land import run_land
 from vig_utils.harness.prcheck import run_prcheck
@@ -166,6 +168,20 @@ def _context(commands: argparse._SubParsersAction) -> None:
     template.add_argument(
         "dir", type=_folder, help="the directory, relative to the root (. is it)"
     )
+    diff = calls.add_parser(
+        "diff",
+        help="record context.prefix_changed when a push changed a measured file",
+        description="Compare the measured set (auto-loaded files plus "
+        "context.prefix_files) between two commits; exit 0 when measured, 1 "
+        "on an unreadable ref, config or file.",
+    )
+    diff.add_argument("before", help="the commit before the push")
+    diff.add_argument("after", help="the pushed commit")
+    diff.add_argument("--pr", type=_pr_number, help="the PR merged as <after>")
+    diff.add_argument(
+        "--body-file", help="that PR's body; approved when it carries the marker"
+    )
+    _root(diff)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -212,6 +228,10 @@ def main(argv: list[str] | None = None) -> int:
     _judge(commands)
     _context(commands)
     args = parser.parse_args(argv)
+    if args.command == "context" and args.context_command == "diff":
+        return run_context_diff(
+            args.root, args.before, args.after, args.pr, args.body_file
+        )
     if args.command == "context":
         print(context.template(args.dir), end="")
         return 0

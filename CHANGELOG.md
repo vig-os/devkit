@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **harness: context measurement, the governing-ADRs block and the context guide** ([#2124](https://github.com/vig-os/devkit/issues/2124))
+  - New `harness context diff <before> <after>` compares the measured set (the auto-loaded `AGENTS.md`/`CLAUDE.md` files plus `context.prefix_files`, from each side's config) and records one `context.prefix_changed` event when any of its files changed, with the PR and whether its body carries the approval marker
+  - Enabling `harness` now also scaffolds the managed `.github/workflows/harness-context.yml`: on every push to the trunk of `DEVKIT_WORKFLOW` it runs the diff for the merged PR and uploads the events as the `harness-events` artifact
+  - `harness render` keeps the governing-ADRs block (`<!-- harness:governing-adrs:begin -->` … `end -->`) of each per-folder `AGENTS.md` current from the ADR `Scope` lines, and `render --check` reports a stale one
+  - New `docs/HARNESS_CONTEXT.md`: stability ordering, approving and batching context edits, forks versus fresh agents, compaction, converting a root `CLAUDE.md`, and when to list R7
+
 - **harness: context seeds and prcheck `context_marker`** ([#2124](https://github.com/vig-os/devkit/issues/2124))
   - Enabling `harness` now also seeds the root `AGENTS.md`, a root `CLAUDE.md` holding only `@AGENTS.md`, and `docs/NOW.md`; like the other seeds they are written once when absent, so an existing root `CLAUDE.md` is never overwritten, and disabling the group never prunes them
   - `harness prcheck` runs `context_marker` when listed: a PR that changes the root `AGENTS.md` or `CLAUDE.md` or a `context.prefix_files` path needs a body line starting with `context.approval_marker` (default `Owner-approved-context:`), both read from the base; renames count by both paths, and `context.prefix_files` entries must be normalised paths (`./x` or `x/` is rejected)

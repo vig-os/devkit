@@ -1028,6 +1028,13 @@ The default-off groups:
     The gate read at the base fixes only the list of steps, not what the
     head's recipes do. Run them only on PRs whose code you would run anyway,
     never on an untrusted fork PR; both refuse a PR whose head is in a fork;
+  - the managed `.github/workflows/harness-context.yml`: on every push to the
+    trunk it runs `harness context diff` and uploads `.harness/events.jsonl`
+    as the `harness-events` artifact, so each change to the cached context
+    prefix is recorded once, whoever merged it
+    ([ADR-harness §7](rfcs/ADR-harness.md#7-context-layout-2124)). How to lay
+    out and change the context files is in
+    [HARNESS_CONTEXT.md](HARNESS_CONTEXT.md);
   - the seeds `docs/process/harness.yaml` (the contract-1 defaults of ADR §2),
     `docs/process/ownership.yaml`, `docs/process/operating-model.md`,
     `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its
@@ -1045,14 +1052,13 @@ The default-off groups:
   `justfile` carries `import? 'justfile.harness'` (just loads fine without the
   file), and the managed `.gitignore` carries `.harness/`, where the `harness`
   CLI (shipped in every install) writes its events. Disabling the group prunes
-  only `justfile.harness`. A file at one of the group's paths that devkit did
+  only `justfile.harness` and `harness-context.yml`. A file at one of the group's paths that devkit did
   not write (its first line is not a devkit banner) is the repo's own: it is
   neither pruned nor reported.
 
   After enabling, before `just harness-check` is green:
   - run `just roadmap` once to write the generated views;
-  - add the ADR index (`adr.index`, default `docs/adr/README.md`) and
-    `AGENTS.md` (named in the default `harness_files`);
+  - add the ADR index (`adr.index`, default `docs/adr/README.md`);
   - pass the base that R6 and R10 compare with, e.g.
     `just harness-check origin/dev`; without one they fail and say so.
 

@@ -1,0 +1,162 @@
+# Managed by vigOS devkit — regenerated on upgrade; local edits are lost.
+# Customize in justfile.project. Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# Context-prefix measurement (ADR-harness §7, vig-os/devkit#2124). Shipped only
+# while the `harness` feature group is enabled.
+#
+# The one emitter of `context.prefix_changed` for every change that reaches the
+# trunk, whoever merged it (web UI, the release train or `just land`; `land`
+# itself never emits it). On a push to the trunk, `harness context diff`
+# compares the measured set (the auto-loaded AGENTS.md/CLAUDE.md files plus
+# `context.prefix_files`) of the pushed commit with the one before it, and
+# records one event when any of those files changed. `pr` and `approved` come
+# from the PR the pushed commit belongs to; a direct push has neither. The
+# events file is uploaded as the `harness-events` artifact for the consumer's
+# Collector or ledger.
+
+name: Harness Context
+
+on:  # yamllint disable-line rule:truthy
+  push:
+    branches: [main, dev]
+
+permissions: {}  # restrict default; jobs declare their own
+
+jobs:
+  resolve-toolchain:
+    name: Resolve toolchain
+    runs-on: ${{ (github.event.pull_request && (github.event.pull_request.head.repo.fork || github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-26.04') || vars.CI_RUNNER_SMALL || vars.DEVKIT_CI_RESOLVE_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      mode: ${{ steps.resolve.outputs.mode }}
+      image: ${{ steps.resolve.outputs.image }}
+      image-tag: ${{ steps.resolve.outputs.image-tag }}
+      runners: ${{ steps.resolve.outputs.runners }}
+      runner-sources: ${{ steps.resolve.outputs.runner-sources }}
+      runner-json: ${{ steps.resolve.outputs.runner-json }}
+      dev-profile-path: ${{ steps.resolve.outputs.dev-profile-path }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .vig-os
+            .github/actions/resolve-toolchain
+          sparse-checkout-cone-mode: false
+          # Own path: on a persistent runner the sparse clone must not occupy the
+          # shared workspace root later jobs reuse (#1860).
+          path: .devkit-resolve
+
+      - name: Resolve toolchain
+        id: resolve
+        uses: ./.devkit-resolve/.github/actions/resolve-toolchain
+        with:
+          runner-small: ${{ vars.CI_RUNNER_SMALL }}
+          runner-large: ${{ vars.CI_RUNNER_LARGE }}
+          runner-xlarge: ${{ vars.CI_RUNNER_XLARGE }}
+          legacy-resolve-runner: ${{ vars.DEVKIT_CI_RESOLVE_RUNNER }}
+          working-directory: .devkit-resolve
+          registry-token: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+          registry-username: ${{ github.actor }}
+
+  measure:
+    name: Measure context prefix
+    needs: [resolve-toolchain]
+    runs-on: ${{ fromJSON(needs.resolve-toolchain.outputs.runners).small }}
+    # Empty image (direnv/bare) => runs on the host; non-empty => in-container.
+    container:
+      image: ${{ needs.resolve-toolchain.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PULL_TOKEN || github.token }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # The commit before the push is compared too.
+          fetch-depth: 0
+
+      # The trunk is the model's integration branch (ADR-harness §5): dev under
+      # gitflow (the default), main under trunk. Any other push (main under
+      # gitflow, the release train's promotion) carries changes already
+      # measured on the trunk, so it measures nothing.
+      - name: Trunk gate
+        id: trunk
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          workflow="$(sed -n 's/^DEVKIT_WORKFLOW=//p' .vig-os | tail -n 1)"
+          trunk=dev
+          if [ "$workflow" = trunk ]; then trunk=main; fi
+          if [ "$BRANCH" = "$trunk" ]; then
+            echo "measure=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "measure=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$BRANCH is not the trunk ($trunk); nothing to measure"
+          fi
+
+      - name: Set up devkit toolchain
+        if: steps.trunk.outputs.measure == 'true'
+        uses: ./.github/actions/setup-devkit-toolchain
+        with:
+          mode: ${{ needs.resolve-toolchain.outputs.mode }}
+          devkit-version: ${{ needs.resolve-toolchain.outputs.image-tag }}
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+          dev-profile-path: ${{ needs.resolve-toolchain.outputs.dev-profile-path }}
+
+      # The merged PR whose merge (or squash) commit is the pushed head. None
+      # for a direct push: then `pr` is absent and `approved` is false.
+      - name: Find the merged PR
+        id: pr
+        if: steps.trunk.outputs.measure == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          number="$(gh api "repos/${REPO}/commits/${SHA}/pulls" \
+            --jq '[.[] | select(.merged_at != null)][0].number // empty')"
+          if [ -n "$number" ]; then
+            gh api "repos/${REPO}/pulls/${number}" --jq '.body // ""' \
+              > "$RUNNER_TEMP/pr-body.md"
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: Measure the context prefix
+        id: measure
+        if: steps.trunk.outputs.measure == 'true'
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          # A new branch has no commit before it: nothing to compare.
+          if [ -z "${BEFORE//0/}" ]; then
+            echo "::notice::no commit before this push; nothing to measure"
+            exit 0
+          fi
+          args=()
+          if [ -n "$PR" ]; then
+            args=(--pr "$PR" --body-file "$RUNNER_TEMP/pr-body.md")
+          fi
+          harness context diff "$BEFORE" "$AFTER" "${args[@]}"
+
+      - name: Upload the events
+        id: upload
+        if: steps.trunk.outputs.measure == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: harness-events
+          path: .harness/events.jsonl
+          if-no-files-found: ignore

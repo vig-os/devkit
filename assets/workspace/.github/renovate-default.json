@@ -82,6 +82,7 @@
         ".github/workflows/ci.yml",
         ".github/workflows/codeql.yml",
         ".github/workflows/devkit-upgrade.yml",
+        ".github/workflows/harness-context.yml",
         ".github/workflows/prepare-hotfix.yml",
     ".github/workflows/prepare-release.yml",
         ".github/workflows/promote-release.yml",
