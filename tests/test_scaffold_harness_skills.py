@@ -78,10 +78,9 @@ def test_the_template_ships_exactly_the_adr_skill_set() -> None:
 
 
 def test_disabled_ships_no_harness_skill(tmp_path: Path) -> None:
-    """``skills`` is active by default and must not pull the harness set in."""
+    """Since 2.0.0 a default scaffold ships no skill at all (#2123)."""
     tree = _tree(tmp_path, "plain", PLAIN)
-    assert (tree / ".claude/skills/tdd").is_dir()
-    assert _skill_dirs(tree) == []
+    assert not (tree / ".claude/skills").exists()
 
 
 def test_enabled_ships_every_harness_skill(tmp_path: Path) -> None:
@@ -341,13 +340,21 @@ def _harness_command(
     return (None if _subcommands(parser) else parser), rest
 
 
+def _choice_errors(action: argparse.Action, token: str) -> list[str]:
+    """The alternatives of literal ``token`` (split on ``|``) outside the
+    choices of ``action``; none for a ``<placeholder>`` or a free value."""
+    if not action.choices or token.startswith("<"):
+        return []
+    return [alt for alt in token.split("|") if alt not in action.choices]
+
+
 def _argument_errors(parser: argparse.ArgumentParser, tokens: list[str]) -> list[str]:
     """Each token of a citation that ``parser`` does not take as written.
 
     A flag must be one of the command's option strings exactly (argparse's
     prefix matching would accept a shortened one); each other word is a
-    positional, at most as many as the command has, and a literal one (not
-    ``<placeholder>``) must be among its choices, alternatives split on ``|``.
+    positional, at most as many as the command has. A literal value, of an
+    option or a positional, must be among its choices.
     """
     options = {flag: act for act in parser._actions for flag in act.option_strings}
     positionals = [act for act in parser._actions if not act.option_strings]
@@ -358,14 +365,13 @@ def _argument_errors(parser: argparse.ArgumentParser, tokens: list[str]) -> list
             if token not in options:
                 errors.append(token)
             elif options[token].nargs != 0 and tokens:
-                tokens.pop(0)
+                errors += _choice_errors(options[token], tokens.pop(0))
         else:
             given.append(token)
     if len(given) > len(positionals):
         errors.append(" ".join(given[len(positionals) :]))
     for token, action in zip(given, positionals, strict=False):
-        if action.choices and not token.startswith("<"):
-            errors += [alt for alt in token.split("|") if alt not in action.choices]
+        errors += _choice_errors(action, token)
     return errors
 
 
@@ -461,6 +467,9 @@ REJECTED = {
     ],
     "extra positional": ["harness check foo"],
     "value outside the choices": ["harness judge verdict <call_id> maybe"],
+    "option value outside its choices": [
+        "harness judge record --call-id <id> --provider bogus"
+    ],
     "unknown command": ["harness bogus"],
     "group without its subcommand": ["harness judge"],
     "recipe flag": ["just ci-local --bogus"],

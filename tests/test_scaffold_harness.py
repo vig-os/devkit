@@ -113,7 +113,8 @@ def test_disabled_ships_no_harness_path_but_the_two_unconditional_lines(
 def test_enabling_adds_exactly_the_group_paths(tmp_path: Path) -> None:
     """Enabled minus disabled is the group's paths plus the manifest line.
 
-    The group's paths include the role and pass skill directories (#2123).
+    The group's paths include the role and pass skill directories (#2123),
+    the only skills devkit ships since 2.0.0, so their parent is new too.
 
     The managed-path list differs too: it names the group's managed file. So a
     disabled consumer sees no harness change beyond the two unconditional lines,
@@ -131,9 +132,11 @@ def test_enabling_adds_exactly_the_group_paths(tmp_path: Path) -> None:
             "docs/process",
             "docs/tracking",
             *MANAGED,
-            *(f".claude/skills/{name}" for name in HARNESS_SKILLS),
+            ".claude/skills",
         ]
     )
+    for name in HARNESS_SKILLS:
+        assert (enabled / ".claude/skills" / name / "SKILL.md").is_file(), name
     for rel in (*MANAGED, *SEEDS, *BARE_SEEDS):
         assert (enabled / rel).is_file(), rel
 
@@ -408,8 +411,8 @@ def test_the_list_holds_exactly_the_sorted_managed_files(tmp_path: Path) -> None
         assert (tree / rel).is_file() and not (tree / rel).is_symlink(), rel
     for rel in (
         "justfile.harness",
-        ".claude/skills/git_commit/SKILL.md",
-        ".claude/skills/inception_explore/README.md",
+        ".claude/skills/harness_lead/SKILL.md",
+        ".claude/skills/harness_lead/judge.md",
         "SECURITY.md",
     ):
         assert rel in listed, rel

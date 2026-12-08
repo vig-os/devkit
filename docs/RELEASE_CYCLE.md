@@ -80,7 +80,7 @@ the branch topology; the release/build/publish/promote choreography is identical
   ```
 
 The model is realized entirely at scaffold time (an anchored `dev -> main` render
-of the scaffolded workflows, branch-naming skill, and pre-commit branch guard,
+of the scaffolded workflows and the pre-commit branch guard,
 plus a `sync-main-to-dev.yml` copy-exclude), not by runtime workflow logic — see
 [`docs/rfcs/ADR-workflow-model.md`](rfcs/ADR-workflow-model.md). Consumer-facing
 opt-in and switching mechanics are documented in
@@ -1563,6 +1563,6 @@ Follow [Semantic Versioning 2.0.0](https://semver.org/):
 - [CHANGELOG Format](../CHANGELOG.md) - Keep a Changelog standard
 - [Commit Message Standard](COMMIT_MESSAGE_STANDARD.md) - Commit format and validation
 - [Downstream Release Workflows](DOWNSTREAM_RELEASE.md) - Release process for consumer projects using `assets/workspace/` templates (not this repo’s pipeline)
-- [Branch Naming Rules](../.claude/skills/branch-naming/SKILL.md) - Topic branch conventions
+- [Branch Naming Rules](../CLAUDE.md#branch-naming) - Topic branch conventions
 - [IEC 62304](https://www.iso.org/standard/38421.html) - Medical device software lifecycle
 - [Semantic Versioning](https://semver.org/) - Version numbering scheme

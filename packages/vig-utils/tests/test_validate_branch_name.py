@@ -143,7 +143,8 @@ class TestValidateBranchName:
         assert "<type>/<issue>-<summary> (types: feature,bugfix)" in error
         assert "<type>/<summary> (types: chore,docs)" in error
         assert "docs/COMMIT_MESSAGE_STANDARD.md" in error
-        assert "branch-naming skill" in error
+        # The branch-naming skill retired in 2.0.0 (#2123); nothing points at it.
+        assert "skill" not in error
 
     @pytest.mark.parametrize("branch", ["feature/1-x\nmain", "main\n"])
     def test_newlines_never_sneak_through(self, branch: str) -> None:

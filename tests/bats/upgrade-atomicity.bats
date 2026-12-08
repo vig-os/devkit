@@ -79,15 +79,15 @@ _upgrade_aborting_in_window() {
     mkdir -p "$ws"
     run _run_init both "$ws"
     assert_success
-    sed -i 's#^DEVKIT_FEATURES_DISABLED=.*#DEVKIT_FEATURES_DISABLED=skills,worktree#' "$ws/.vig-os"
+    sed -i 's#^DEVKIT_FEATURES_DISABLED=.*#DEVKIT_FEATURES_DISABLED=scanning#' "$ws/.vig-os"
     run _upgrade_aborting_in_window "$ws"
     assert_failure
 
     run _run_init both "$ws"
     assert_success
-    run grep -x 'DEVKIT_FEATURES_DISABLED=skills,worktree' "$ws/.vig-os"
+    run grep -x 'DEVKIT_FEATURES_DISABLED=scanning' "$ws/.vig-os"
     assert_success
-    run test -e "$ws/.claude/skills/tdd"
+    run test -e "$ws/.github/workflows/codeql.yml"
     assert_failure
 }
 

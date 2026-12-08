@@ -1553,8 +1553,7 @@ class TestGithooksPathWiring:
     so commit-time hooks (pre-commit / commit-msg via prek) were silently
     inactive until the consumer set it by hand. The base shellHook now mirrors
     the devcontainer, guarded so it only touches a scaffold-shaped repo and
-    never fights the worktree flow (since #1463 justfile.worktree keeps a
-    configured core.hooksPath and prek-installs only when none is set).
+    never fights a linked worktree's own hook setup.
     """
 
     def test_default_shellhook_sets_core_hookspath_to_githooks(
@@ -1572,11 +1571,11 @@ class TestGithooksPathWiring:
     def test_default_shellhook_guards_on_main_worktree(
         self, default_shellhook: str
     ) -> None:
-        """A linked worktree (owned by justfile.worktree) is left alone.
+        """A linked worktree is left alone.
 
         The guard compares the worktree git-dir with the common git-dir; they
         differ only in a linked worktree, so the wiring runs solely in the main
-        checkout and never re-fights the worktree's deliberate unset.
+        checkout and never re-fights the worktree's own hook setup.
         """
         assert "--git-common-dir" in default_shellhook
 

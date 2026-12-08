@@ -650,7 +650,7 @@ Validation errors exit 2 with the validator's file/key message and no values.
 Keep rule IDs suitable for public logs. Tracked pattern files and files inside
 the worktree outside `.site/` are errors, including through symlinks.
 
-Linked git worktrees (for example, `just worktree-start`) do not inherit the
+Linked git worktrees do not inherit the
 main clone's gitignored `.site/`. Each worktree runs without patterns unless the
 operator provisions its own `.site/leak-patterns.toml` or sets the absolute
 `DEVKIT_LEAK_PATTERNS` path in its environment.

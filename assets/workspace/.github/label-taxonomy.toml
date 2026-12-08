@@ -4,8 +4,6 @@
 # Canonical repository labels.
 # Single source of truth — referenced by:
 #   - uv run setup-labels                   (provision labels on a repo)
-#   - .claude/skills/issue_triage/SKILL.md  (triage label check)
-#   - .claude/skills/issue_create/SKILL.md  (agent label mapping)
 #   - .github/ISSUE_TEMPLATE/*.yml          (template label values)
 #
 # Label reconciliation:
