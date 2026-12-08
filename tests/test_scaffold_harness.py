@@ -26,7 +26,7 @@ import yaml
 from tests.test_scaffold_feature_groups import _run, _seeded, _tree_diff
 from tests.workflow_scaffold import scaffold
 
-MANAGED = ("justfile.harness",)
+MANAGED = ("justfile.harness", ".github/workflows/harness-context.yml")
 SEEDS = (
     "AGENTS.md",
     "docs/process/harness.yaml",

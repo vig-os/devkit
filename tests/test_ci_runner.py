@@ -120,6 +120,7 @@ RESOLVE_TOOLCHAIN_WORKFLOWS = (
     "promote-release.yml",
     "release.yml",
     "devkit-upgrade.yml",
+    "harness-context.yml",
 )
 
 
