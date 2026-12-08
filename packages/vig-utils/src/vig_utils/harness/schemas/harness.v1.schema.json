@@ -141,7 +141,7 @@
         "nested_max_lines": {"$ref": "#/$defs/count", "default": 120},
         "path_max_bytes": {"type": ["integer", "null"], "minimum": 1, "default": null},
         "volatile": {"$ref": "#/$defs/paths", "default": ["docs/NOW.md", "docs/tracking/briefs/**"]},
-        "prefix_files": {"$ref": "#/$defs/paths", "default": []},
+        "prefix_files": {"$comment": "§7: compared with git's paths, so each is a normalised repository path.", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/normal_path"}, "default": []},
         "approval_marker": {"type": "string", "minLength": 1, "default": "Owner-approved-context:"}
       }
     },
@@ -183,6 +183,7 @@
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"},
     "names": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
     "path": {"type": "string", "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$)).+$"},
+    "normal_path": {"type": "string", "pattern": "^(?!\\.{1,2}(/|$))(?!.*/\\.{1,2}(/|$))[^/]+(/[^/]+)*$"},
     "paths": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/path"}},
     "count": {"type": "integer", "minimum": 1},
     "share": {"type": "number", "minimum": 0, "maximum": 1},

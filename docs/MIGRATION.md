@@ -1036,7 +1036,10 @@ The default-off groups:
     `@AGENTS.md`, and `docs/NOW.md` (which `harness render` rewrites). Like
     `justfile.project` they are written once when absent and never
     overwritten (an existing root `CLAUDE.md` stays yours), and disabling the
-    group never prunes them.
+    group never prunes them. A consumer that enabled `harness` before the
+    release that added the context seeds gets `docs/NOW.md` on its next
+    upgrade, stamped with the upgrade date: run `just roadmap` (`harness
+    render`) once afterwards so it shows the current state.
 
   Two lines reach **every** consumer, enabled or not: the managed root
   `justfile` carries `import? 'justfile.harness'` (just loads fine without the

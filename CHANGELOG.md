@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **harness: context seeds and prcheck `context_marker`** ([#2124](https://github.com/vig-os/devkit/issues/2124))
   - Enabling `harness` now also seeds the root `AGENTS.md`, a root `CLAUDE.md` holding only `@AGENTS.md`, and `docs/NOW.md`; like the other seeds they are written once when absent, so an existing root `CLAUDE.md` is never overwritten, and disabling the group never prunes them
-  - `harness prcheck` runs `context_marker` when listed: a PR that changes the root `AGENTS.md` or `CLAUDE.md` or a `context.prefix_files` path needs a body line starting with `context.approval_marker` (default `Owner-approved-context:`), both read from the base
+  - `harness prcheck` runs `context_marker` when listed: a PR that changes the root `AGENTS.md` or `CLAUDE.md` or a `context.prefix_files` path needs a body line starting with `context.approval_marker` (default `Owner-approved-context:`), both read from the base; renames count by both paths, and `context.prefix_files` entries must be normalised paths (`./x` or `x/` is rejected)
   - R7 compares resolved import and embed paths against `context.volatile` case-insensitively, so `@docs/now.md` fails like `@docs/NOW.md`
   - The seeded `refcheck.rules` comment now says why R5, R7 and R8 are unlisted
 

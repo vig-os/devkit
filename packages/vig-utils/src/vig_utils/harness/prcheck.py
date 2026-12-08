@@ -76,7 +76,9 @@ missing, failing, or listing 1000 open PRs or more fails closed.
 or ``CLAUDE.md`` or a ``context.prefix_files`` path (both paths of a rename,
 deletions included), carries a prose line in its body starting with
 ``context.approval_marker`` (:func:`.prbody.carries_marker`). Both settings
-come from the base. The marker is evidence of the owner's approval, not a
+come from the base. Each ``context.prefix_files`` entry is a normalised path
+(the schema rejects ``./x``, ``a//b``, ``x/`` and the like), so it compares
+with git's paths as written. The marker is evidence of the owner's approval, not a
 lock; nested context files need none.
 
 **Telemetry.** Every run whose base and head resolve appends one
