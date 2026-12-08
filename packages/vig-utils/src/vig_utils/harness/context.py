@@ -35,8 +35,9 @@ config (at ``--base`` when given) and the files from the working tree:
    paths that leave the repository are outside it and ignored. Imports are
    followed through every imported file in the repository, each once, since
    an imported file is loaded too; a plain link is never followed and is
-   allowed. An import of a symlink, or through a symlinked directory, fails
-   and is not followed, so NOW cannot be loaded under another name;
+   allowed. An import or embed of a symlink, or through a symlinked
+   directory, fails and is not followed, so NOW cannot be loaded under another
+   name;
 5. **bytes:** when ``context.path_max_bytes`` is set, for each context
    directory, the bytes loaded by it and by every context directory that is
    its ancestor (the root included), their imports counted and every file
@@ -69,7 +70,7 @@ SHIM = f"@{AGENTS}"
 MARKER = re.compile(r"<!-- harness:([a-z][a-z0-9-]*):(begin|end) -->")
 GOVERNING = "governing-adrs"
 _FIRST = f"first line is {SHIM}"
-_ITSELF = "import the file itself"
+_ITSELF = {"imports": "import the file itself", "embeds": "embed the file itself"}
 _MIGRATION = (
     f"the first non-blank line must be {SHIM}; move the content into {AGENTS} "
     "and leave the shim, or add the import line"
@@ -140,19 +141,20 @@ class Layout:
         """The files loaded from ``start``, which come first, then every file its
         ``@`` imports reach, each once; and guard 4's failures on the way.
 
-        An import of a symlink, or through a symlinked directory, fails and is
-        not followed. Only files in the repository are followed.
+        An import or embed of a symlink, or through a symlinked directory,
+        fails and is not followed. Only imported files in the repository are
+        followed; an embed is checked, never followed.
         """
         globs = self.settings["volatile"]
         failures, loaded = [], list(start)
         for path in loaded:
-            for line, verb, target in _volatile_in(path, self.text(path), globs):
+            for line, verb, target in _references(path, self.text(path)):
                 where = f"{path}:{line}: {verb} {target}"
                 if match_any(target, globs):
                     failures.append(f"{where}, which is in context.volatile")
                 elif _linked(self.tree, target):
-                    failures.append(f"{where}, which is a symlink; {_ITSELF}")
-                elif target in self.tree.paths and target not in loaded:
+                    failures.append(f"{where}, which is a symlink; {_ITSELF[verb]}")
+                elif verb == "imports" and target in self.tree.paths - set(loaded):
                     loaded.append(target)
         return loaded, failures
 
@@ -259,14 +261,14 @@ def import_target(origin: str, written: str) -> str | None:
     return None if joined == ".." or joined.startswith("../") else joined
 
 
-def _volatile_in(path: str, text: str, volatile: list[str]) -> Iterator[tuple]:
-    """(line, verb, target) for each import or embed; imports are all yielded."""
+def _references(path: str, text: str) -> Iterator[tuple[int, str, str]]:
+    """(line, verb, target) for each import and embed of a repository path."""
     for link in markdown.imports(text):
         if (target := import_target(path, link.target)) is not None:
             yield link.line, "imports", target
     for link in markdown.links(text, ("image",)):
         found = markdown.resolve(path, link.target)
-        if found is not None and found.path and match_any(found.path, volatile):
+        if found is not None and found.path:
             yield link.line, "embeds", found.path
 
 

@@ -365,8 +365,8 @@ harness refcheck [--root PATH] [--base REF]
   within `context.root_max_lines` or `context.nested_max_lines`; generated
   blocks (`<!-- harness:<name>:begin -->` … `end -->`) appear only in nested
   files and pair up there; no auto-loaded file imports (`@path`, followed
-  through imported files) a `context.volatile` file or a symlink, or embeds
-  (`![..](path)`) a volatile file; and the loaded bytes along each
+  through imported files) or embeds (`![..](path)`) a `context.volatile` file
+  or a symlink; and the loaded bytes along each
   root-to-directory path stay within `context.path_max_bytes` when it is set. The details are in the docstring of `vig_utils/harness/context.py`.
 - Every run appends one `harness.refcheck` event to `.harness/events.jsonl`
   (see [Harness events](#harness-events-vig_utilsharnessevents)); a record that

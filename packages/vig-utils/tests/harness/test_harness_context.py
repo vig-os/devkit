@@ -346,6 +346,14 @@ def test_embedding_through_a_symlink_fails(tmp_path, capsys):
     ]
 
 
+def test_an_embedded_file_is_not_followed(tmp_path, capsys):
+    """Kills: an embed treated as an import, so an embedded file's own text
+    would be checked and budgeted as if it were loaded."""
+    files = {"AGENTS.md": "![d](docs/d.md)\n", "docs/d.md": "@NOW.md\n" + "x\n" * 99}
+    layout(tmp_path, **files)
+    assert failures(tmp_path, capsys) == []
+
+
 def test_the_volatile_globs_come_from_the_config(tmp_path, capsys):
     """Kills: a hard-coded volatile list ignoring context.volatile."""
     layout(
