@@ -62,6 +62,7 @@ packages = ["src/vig_utils"]
 [tool.mutmut]
 source_paths = ["src/"]
 only_mutate = [
+  "src/vig_utils/harness/context.py",
   "src/vig_utils/harness/prbody.py",
   "src/vig_utils/harness/prcheck.py",
   "src/vig_utils/harness/refcheck.py",
@@ -72,6 +73,7 @@ only_mutate = [
 # counts as killed, as mutmut counts its own timeouts.
 pytest_add_cli_args = ["--timeout=60"]
 pytest_add_cli_args_test_selection = [
+  "tests/harness/test_harness_context.py",
   "tests/harness/test_harness_prbody.py",
   "tests/harness/test_harness_prcheck_base.py",
   "tests/harness/test_harness_prcheck_filing.py",

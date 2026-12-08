@@ -376,16 +376,16 @@ jobs:
           echo "## Consumer matrix: all cells passed" >> "$GITHUB_STEP_SUMMARY"
 
   # Harness mutation testing (ADR-harness §8, #2121). mutmut mutates the guard
-  # modules (prbody, prcheck, refcheck, tracking; `[tool.mutmut]` in
-  # packages/vig-utils/pyproject.toml) and runs only the tests covering each
+  # modules (prbody, prcheck, refcheck, tracking, the R7 context guards;
+  # `[tool.mutmut]` in packages/vig-utils/pyproject.toml) and runs only the tests covering each
   # mutant; scripts/harness_mutation.py holds the kill rate to the committed
   # floor, which only moves up. Too slow for a per-commit hook, so it runs here,
   # and only when the PR changes the harness package, its tests or the jobs'
   # config (a dispatch always runs it); otherwise the shards and the floor are
   # skipped, which the summary tolerates.
   #
-  # Three jobs: the scope decision; the shards, because the whole run (2049
-  # mutants, many of them re-running most of the guard suite) exceeds one
+  # Three jobs: the scope decision; the shards, because the whole run (some
+  # 2000 mutants, many of them re-running most of the guard suite) exceeds one
   # runner's 40 min, so each of five runners takes the mutants whose number
   # ends in its two digits (`harness_mutation.py shard`); and the floor, which
   # sums the five tallies and fails if any is missing.
