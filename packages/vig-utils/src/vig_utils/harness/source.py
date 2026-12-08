@@ -16,7 +16,8 @@ Both sources read the same files the same way:
 
 :meth:`WorkTree.tree` lists what git tracks or would track in the checkout, for
 the rules that check content rather than config (refcheck). Unlike
-:meth:`WorkTree.walk`, it leaves out ``.gitignore``d files.
+:meth:`WorkTree.walk`, it leaves out ``.gitignore``d files. :meth:`GitRef.tree`
+lists a commit's paths and symlinks the same way (``harness context diff``).
 
 :meth:`GitRef.changes` is the diff from a commit to the working tree, for the
 rules that compare a change with its base (refcheck R10). :meth:`GitRef.numstat`
@@ -341,6 +342,13 @@ class GitRef:
         if result.returncode:
             raise ConfigError([f"{path}: cannot read blob at {self.sha}"])
         return _decode(path, result.stdout)
+
+    def tree(self) -> Tree:
+        """Every file, symlink and submodule at the commit, like :meth:`WorkTree.tree`."""
+        entries = self._tree(recursive=True)
+        paths = {path for _, kind, _, path in entries if kind in ("blob", "commit")}
+        links = {path for mode, _, _, path in entries if mode == _SYMLINK_MODE}
+        return Tree(frozenset(paths), frozenset(links))
 
     def list_files(self, directory: str) -> list[str]:
         """Return the files and symlinks directly inside ``directory``, sorted."""
