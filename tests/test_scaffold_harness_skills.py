@@ -1,0 +1,324 @@
+"""The harness role and pass skills (#2123, slice 1; ADR-harness §1, §6).
+
+The default-off ``harness`` group enumerates exactly the
+``.claude/skills/harness_*`` directories, and no other group does: the
+``skills`` group excludes them, so a consumer that disabled ``skills`` still
+gets them with ``harness`` enabled, and never gets them without it. A leftover
+skill directory of a disabled ``harness`` group is devkit's (pruned, reported)
+only when its ``SKILL.md`` carries the managed banner the sync stamps after the
+front matter; any other directory there is the consumer's.
+
+The content contract (§6): each skill opens by deferring to the consumer's
+operating model, cites numbers as ``harness.yaml: <key>`` without restating
+them, and names only commands, recipes, judgment types and events that exist.
+
+Refs: #2123
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import re
+from typing import TYPE_CHECKING
+
+import pytest
+import yaml
+
+from tests.test_scaffold_feature_groups import _run, _seeded
+from tests.workflow_scaffold import REPO_ROOT, WORKSPACE, scaffold
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+SKILLS = (
+    "harness_architect",
+    "harness_lead",
+    "harness_implementer",
+    "harness_triage",
+    "harness_consolidate",
+    "harness_demo-review",
+    "harness_premortem",
+    "harness_postmortem",
+    "harness_tuning",
+)
+PLAIN = "DEVKIT_VERSION=1.0.0\n"
+ENABLED = "DEVKIT_VERSION=1.0.0\nDEVKIT_FEATURES_ENABLED=harness\n"
+NO_LEGACY = "DEVKIT_FEATURES_DISABLED=skills,worktree\n"
+HARNESS_PKG = REPO_ROOT / "packages/vig-utils/src/vig_utils/harness"
+SEED_HARNESS = WORKSPACE / "docs/process/harness.yaml"
+SEED_OWNERSHIP = WORKSPACE / "docs/process/ownership.yaml"
+MANAGED_BANNER = "<!-- Managed by vigOS devkit"
+
+
+def _tree(tmp_path: Path, name: str, manifest: str) -> Path:
+    proc = _run(tmp_path, name, manifest)
+    assert proc.returncode == 0, proc.stderr
+    return tmp_path / name
+
+
+def _rescaffold(tmp_path: Path, seed: Path, name: str, *, preview: bool = False):
+    proc = scaffold(tmp_path, seed=seed, name=name, check=False, preview=preview)
+    assert proc.returncode == 0, proc.stderr
+    return proc
+
+
+def _skill_dirs(tree: Path) -> list[str]:
+    return sorted(p.name for p in (tree / ".claude/skills").glob("harness_*"))
+
+
+# --- what the group scaffolds ---------------------------------------------------
+
+
+def test_the_template_ships_exactly_the_adr_skill_set() -> None:
+    assert _skill_dirs(WORKSPACE) == sorted(SKILLS)
+    assert _skill_dirs(REPO_ROOT) == sorted(SKILLS)
+
+
+def test_disabled_ships_no_harness_skill(tmp_path: Path) -> None:
+    """``skills`` is active by default and must not pull the harness set in."""
+    tree = _tree(tmp_path, "plain", PLAIN)
+    assert (tree / ".claude/skills/tdd").is_dir()
+    assert _skill_dirs(tree) == []
+
+
+def test_enabled_ships_every_harness_skill(tmp_path: Path) -> None:
+    tree = _tree(tmp_path, "enabled", ENABLED)
+    assert _skill_dirs(tree) == sorted(SKILLS)
+    for name in SKILLS:
+        assert (tree / ".claude/skills" / name / "SKILL.md").is_file(), name
+
+
+def test_skills_disabled_keeps_the_harness_skills(tmp_path: Path) -> None:
+    """The slice-order guard (#2123): disabling ``skills`` (and ``worktree``)
+    leaves exactly the harness set, on a fresh scaffold and on an upgrade."""
+    tree = _tree(tmp_path, "only", ENABLED + NO_LEGACY)
+    names = sorted(p.name for p in (tree / ".claude/skills").iterdir())
+    assert names == sorted(SKILLS)
+    proc = _rescaffold(tmp_path, tree, "again")
+    assert _skill_dirs(tmp_path / "again") == sorted(SKILLS)
+    assert "harness_" not in proc.stdout
+
+
+def test_the_managed_list_names_the_skills_only_when_enabled(
+    tmp_path: Path,
+) -> None:
+    rel = ".claude/skills/harness_lead/SKILL.md"
+    enabled = (_tree(tmp_path, "on", ENABLED) / ".vig-os.managed").read_text()
+    plain = (_tree(tmp_path, "off", PLAIN) / ".vig-os.managed").read_text()
+    assert rel in enabled.splitlines()
+    assert "harness_" not in plain
+
+
+# --- disabling, and the provenance rule -------------------------------------------
+
+
+def test_disabling_prunes_the_managed_skills(tmp_path: Path) -> None:
+    first = _tree(tmp_path, "first", ENABLED)
+    (first / ".vig-os").write_text(PLAIN)
+    preview = _rescaffold(tmp_path, first, "preview", preview=True)
+    deletions = preview.stdout.split("DELETED", 1)[-1]
+    proc = _rescaffold(tmp_path, first, "second")
+    assert _skill_dirs(tmp_path / "second") == []
+    for name in SKILLS:
+        rel = f".claude/skills/{name}"
+        assert rel in deletions, rel
+        assert f"Pruning {rel} for feature 'harness' (not enabled)" in proc.stdout
+
+
+def _own_skill(seed: Path, name: str, text: str) -> Path:
+    skill = seed / ".claude/skills" / name / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(text)
+    return skill
+
+
+def test_a_consumer_skill_at_a_harness_path_is_left_alone(tmp_path: Path) -> None:
+    """A never-enabled consumer's own ``harness_lead`` skill has no banner."""
+    seed = _seeded(tmp_path, "own", PLAIN)
+    text = "---\nname: harness_lead\ndescription: mine\n---\n\n# Mine\n"
+    _own_skill(seed, "harness_lead", text)
+    preview = _rescaffold(tmp_path, seed, "own-preview", preview=True)
+    proc = _rescaffold(tmp_path, seed, "own-tree")
+    skill = tmp_path / "own-tree/.claude/skills/harness_lead/SKILL.md"
+    assert skill.read_text() == text
+    assert "harness_lead" not in preview.stdout
+    assert "harness_lead" not in proc.stdout
+
+
+def test_a_banner_outside_the_header_slot_is_not_provenance(tmp_path: Path) -> None:
+    """Only the line right after the front matter is the banner's slot."""
+    seed = _seeded(tmp_path, "quoted", PLAIN)
+    text = (
+        "---\nname: harness_triage\ndescription: mine\n---\n\n"
+        f"{MANAGED_BANNER} — quoted from devkit. -->\n"
+    )
+    _own_skill(seed, "harness_triage", text)
+    _rescaffold(tmp_path, seed, "quoted-tree")
+    assert (
+        tmp_path / "quoted-tree/.claude/skills/harness_triage/SKILL.md"
+    ).read_text() == text
+
+
+def test_a_symlinked_skill_is_left_alone(tmp_path: Path) -> None:
+    """A symlinked directory or SKILL.md is never devkit's, banner or not."""
+    first = _tree(tmp_path, "first", ENABLED)
+    skills = first / ".claude/skills"
+    (first / "elsewhere").mkdir()
+    (skills / "harness_tuning").rename(first / "elsewhere/harness_tuning")
+    (skills / "harness_tuning").symlink_to(first / "elsewhere/harness_tuning")
+    managed = skills / "harness_premortem/SKILL.md"
+    (first / "premortem.md").write_text(managed.read_text())
+    managed.unlink()
+    managed.symlink_to(first / "premortem.md")
+    (first / ".vig-os").write_text(PLAIN)
+    _rescaffold(tmp_path, first, "second")
+    second = tmp_path / "second/.claude/skills"
+    assert _skill_dirs(tmp_path / "second") == ["harness_premortem", "harness_tuning"]
+    assert (second / "harness_tuning").is_symlink()
+    assert (second / "harness_premortem/SKILL.md").is_symlink()
+
+
+# --- the content contract (ADR-harness §6) --------------------------------------
+
+
+def _skill_text(name: str) -> str:
+    return (WORKSPACE / ".claude/skills" / name / "SKILL.md").read_text()
+
+
+def _front_matter(text: str) -> tuple[dict, list[str]]:
+    lines = text.splitlines()
+    assert lines[0] == "---"
+    end = lines.index("---", 1)
+    return yaml.safe_load("\n".join(lines[1:end])), lines[end + 1 :]
+
+
+def _skill_files() -> list[Path]:
+    return sorted((WORKSPACE / ".claude/skills").glob("harness_*/*.md"))
+
+
+# Every Markdown file of the set, the shared judge reference included.
+EACH_FILE = pytest.mark.parametrize(
+    "path", _skill_files(), ids=lambda p: f"{p.parent.name}/{p.name}"
+)
+
+
+def _spans(path: Path) -> list[str]:
+    """Inline code spans, with a span that wraps a line read as one space."""
+    return re.findall(r"`([^`]+)`", re.sub(r"\s+", " ", path.read_text()))
+
+
+def _key_exists(doc: dict, dotted: str) -> bool:
+    node = doc
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return False
+        node = node[part]
+    return True
+
+
+@pytest.mark.parametrize("name", SKILLS)
+def test_each_skill_opens_by_deferring_to_the_operating_model(name: str) -> None:
+    meta, body = _front_matter(_skill_text(name))
+    assert meta["name"] == name
+    assert meta["description"].strip()
+    assert "disable-model-invocation" not in meta
+    assert body[0].startswith(MANAGED_BANNER), body[0]
+    prose = [line for line in body if line and not line.startswith(("<!--", "#"))]
+    assert "`docs/process/operating-model.md`" in " ".join(prose[:2]), name
+
+
+@EACH_FILE
+def test_every_cited_config_key_exists(path: Path) -> None:
+    seeds = {
+        "harness.yaml": yaml.safe_load(SEED_HARNESS.read_text()),
+        "ownership.yaml": yaml.safe_load(SEED_OWNERSHIP.read_text()),
+    }
+    for span in _spans(path):
+        match = re.fullmatch(r"(harness\.yaml|ownership\.yaml): ([a-z_.]+)", span)
+        if match:
+            assert _key_exists(seeds[match[1]], match[2]), span
+
+
+def _numbers(node: object) -> set[str]:
+    if isinstance(node, dict):
+        return set().union(*(_numbers(v) for v in node.values()))
+    if isinstance(node, list):
+        return set().union(set(), *(_numbers(v) for v in node))
+    if isinstance(node, float) or (isinstance(node, int) and node >= 10):
+        return {f"{node:g}", str(node)}
+    return set()
+
+
+@EACH_FILE
+def test_no_skill_restates_a_tunable_number(path: Path) -> None:
+    """A number lives in harness.yaml; a skill names its key instead."""
+    numbers = _numbers(yaml.safe_load(SEED_HARNESS.read_text()))
+    words = set(re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", path.read_text()))
+    assert not words & numbers, sorted(words & numbers)
+
+
+def _cli_exists(words: list[str]) -> bool:
+    from vig_utils.harness.cli import main
+
+    with (
+        contextlib.redirect_stdout(io.StringIO()),
+        contextlib.redirect_stderr(io.StringIO()),
+    ):
+        try:
+            main([*words, "--help"])
+        except SystemExit as stop:
+            return stop.code == 0
+    return False
+
+
+def _event_names(node: object = None) -> list[str]:
+    """The closed ``eventName`` enum of the event schema."""
+    if node is None:
+        path = HARNESS_PKG / "schemas/events.v1.schema.json"
+        node = json.loads(path.read_text())
+    if isinstance(node, dict):
+        if "eventName" in node and "enum" in node["eventName"]:
+            return node["eventName"]["enum"]
+        return [name for value in node.values() for name in _event_names(value)]
+    if isinstance(node, list):
+        return [name for value in node for name in _event_names(value)]
+    return []
+
+
+@EACH_FILE
+def test_every_command_recipe_type_and_event_exists(path: Path) -> None:
+    recipes = set(
+        re.findall(
+            r"^([a-z][a-z-]*)\b[^\n]*:$",
+            (WORKSPACE / "justfile.harness").read_text(),
+            re.M,
+        )
+    )
+    types = {p.stem for p in (HARNESS_PKG / "judgments").glob("*.json")}
+    events = set(_event_names())
+    for span in _spans(path):
+        words = span.split()
+        if words[0] == "harness" and len(words) > 1:
+            command = [w for w in words[1:3] if re.fullmatch(r"[a-z][a-z-]*", w)]
+            assert _cli_exists(command), span
+        elif words[0] == "just":
+            assert words[1] in recipes, span
+        elif re.fullmatch(r"(harness|context)\.[a-z_.]+", span) and span not in (
+            "harness.yaml",
+        ):
+            assert span in events or span in {
+                "harness.version",
+                "harness.files_hash",
+            }, span
+        elif re.fullmatch(r"[a-z_]+\.[a-z_]+", span) and not span.endswith(
+            (".yaml", ".md", ".json", ".jsonl")
+        ):
+            assert span in types, span
+
+
+def test_no_root_context_file_imports_a_skill() -> None:
+    """On demand only (§6): auto-loaded context is paid in cache per agent."""
+    for rel in ("AGENTS.md", "CLAUDE.md"):
+        assert "harness_" not in (WORKSPACE / rel).read_text(), rel
