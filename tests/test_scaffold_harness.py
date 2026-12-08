@@ -358,6 +358,7 @@ def test_a_scaffolded_harness_consumer_passes_refcheck(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "note: no .vig-os.managed" not in proc.stdout
     (tree / MANAGED_LIST).unlink()
+    _git(tree, "commit", "-q", "-am", "drop the list")
     without = _harness(tree, "refcheck", "--base", "HEAD")
     assert without.returncode == 1
     assert "note: no .vig-os.managed" in without.stdout
@@ -425,3 +426,25 @@ def test_trunk_lists_no_gitflow_only_workflow(tmp_path: Path) -> None:
         ".github/workflows/prepare-hotfix.yml",
     ):
         assert rel not in listed, rel
+
+
+@pytest.mark.parametrize(
+    ("mode", "pruned"),
+    [
+        ("bare", (".devcontainer", "flake.nix", ".envrc")),
+        ("devcontainer", ("flake.nix", ".envrc")),
+    ],
+)
+def test_a_mode_pruned_file_is_not_listed(
+    tmp_path: Path, mode: str, pruned: tuple[str, ...]
+) -> None:
+    """A template path absent from the tree after the run is never listed."""
+    proc = scaffold(tmp_path, seed=_seeded(tmp_path, mode, PLAIN), name=mode, mode=mode)
+    assert proc.returncode == 0, proc.stderr
+    tree = tmp_path / mode
+    listed = _listed(tree)
+    for rel in pruned:
+        assert not (tree / rel).exists(), rel
+        assert not [p for p in listed if p == rel or p.startswith(f"{rel}/")], rel
+    for rel in listed:
+        assert (tree / rel).is_file() and not (tree / rel).is_symlink(), rel
