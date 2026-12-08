@@ -108,13 +108,14 @@ def test_disabled_ships_no_harness_path_but_the_two_unconditional_lines(
 def test_enabling_adds_exactly_the_group_paths(tmp_path: Path) -> None:
     """Enabled minus disabled is the group's paths plus the manifest line.
 
-    So a disabled consumer sees no harness change beyond the two unconditional
-    lines, which both trees carry.
+    The managed-path list differs too: it names the group's managed file. So a
+    disabled consumer sees no harness change beyond the two unconditional lines,
+    which both trees carry.
     """
     _tree(tmp_path, "plain", PLAIN)
     enabled = _tree(tmp_path, "enabled", ENABLED)
     assert _tree_diff(tmp_path / "plain", enabled) == sorted(
-        [".vig-os", "docs/process", "docs/tracking", *MANAGED]
+        [".vig-os", ".vig-os.managed", "docs/process", "docs/tracking", *MANAGED]
     )
     for rel in (*MANAGED, *SEEDS):
         assert (enabled / rel).is_file(), rel
@@ -308,3 +309,142 @@ def test_the_recipes_run_the_real_cli(tmp_path: Path) -> None:
         prcheck = _just(repo / "justfile", "prcheck", **env)
         assert prcheck.returncode != 0, env
         assert "prcheck: no base or PR number" in prcheck.stderr, env
+
+
+# --- the managed-path list (#2164) ---------------------------------------------
+
+MANAGED_LIST = ".vig-os.managed"
+
+
+def _listed(tree: Path) -> list[str]:
+    lines = (tree / MANAGED_LIST).read_text().splitlines()
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def _committed(tree: Path) -> Path:
+    """The tree after the MIGRATION.md adoption steps, committed as the base."""
+    (tree / "docs/adr").mkdir()
+    (tree / "docs/adr/README.md").write_text("# ADR index\n")
+    (tree / "AGENTS.md").write_text("# Agents\n")
+    _git(tree, "init", "-q")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-q", "-m", "scaffold")
+    return tree
+
+
+def test_the_list_holds_exactly_the_sorted_managed_files(tmp_path: Path) -> None:
+    """Every listed path is a file the scaffold manages; no seed is listed."""
+    tree = _tree(tmp_path, "enabled", ENABLED)
+    listed = _listed(tree)
+    assert listed == sorted(listed, key=lambda path: path.encode())
+    assert len(listed) == len(set(listed))
+    for rel in listed:
+        assert (tree / rel).is_file() and not (tree / rel).is_symlink(), rel
+    for rel in (
+        "justfile.harness",
+        ".claude/skills/git_commit/SKILL.md",
+        ".claude/skills/inception_explore/README.md",
+        "SECURITY.md",
+    ):
+        assert rel in listed, rel
+    for rel in (*SEEDS, "README.md", "CHANGELOG.md", ".vig-os", MANAGED_LIST):
+        assert rel not in listed, rel
+
+
+def test_a_scaffolded_harness_consumer_passes_refcheck(tmp_path: Path) -> None:
+    """The ADR §2 default config fails without the list, on managed files only."""
+    tree = _committed(_tree(tmp_path, "enabled", ENABLED))
+    proc = _harness(tree, "refcheck", "--base", "HEAD")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "note: no .vig-os.managed" not in proc.stdout
+    (tree / MANAGED_LIST).unlink()
+    _git(tree, "commit", "-q", "-am", "drop the list")
+    without = _harness(tree, "refcheck", "--base", "HEAD")
+    assert without.returncode == 1
+    assert "note: no .vig-os.managed" in without.stdout
+    failed = [line for line in without.stderr.splitlines() if ": R" in line]
+    assert failed, without.stderr
+    managed = _listed(_tree(tmp_path, "again", ENABLED))
+    for line in failed:
+        path = line.split(": ", 2)[2].split(":", 1)[0]
+        assert path in managed, line
+
+
+def test_a_preserved_seed_is_still_checked(tmp_path: Path) -> None:
+    tree = _tree(tmp_path, "enabled", ENABLED)
+    seed = tree / "docs/process/operating-model.md"
+    seed.write_text(seed.read_text() + "\n[gone](missing.md)\n")
+    proc = _harness(_committed(tree), "refcheck", "--base", "HEAD")
+    assert proc.returncode == 1
+    assert "docs/process/operating-model.md" in proc.stderr
+    assert "docs/process/missing.md does not exist" in proc.stderr
+
+
+def test_an_upgrade_that_removes_a_managed_file_drops_it(tmp_path: Path) -> None:
+    first = _tree(tmp_path, "first", ENABLED)
+    assert "justfile.harness" in _listed(first)
+    (first / ".vig-os").write_text(PLAIN)
+    _rescaffold(tmp_path, first, "second")
+    second = tmp_path / "second"
+    assert not (second / "justfile.harness").exists()
+    assert "justfile.harness" not in _listed(second)
+    assert _listed(second) == _listed(_tree(tmp_path, "plain", PLAIN))
+
+
+def test_a_consumer_file_at_a_group_path_is_not_listed(tmp_path: Path) -> None:
+    """A never-enabled group's path holding the consumer's own file is theirs."""
+    seed = _seeded(tmp_path, "own", PLAIN)
+    (seed / "justfile.harness").write_text("# my own harness recipes\n")
+    _rescaffold(tmp_path, seed, "own-tree")
+    assert "justfile.harness" not in _listed(tmp_path / "own-tree")
+
+
+def test_a_preview_writes_no_list(tmp_path: Path) -> None:
+    proc = _run(tmp_path, "preview", ENABLED, preview=True)
+    assert proc.returncode == 0, proc.stderr
+    assert not (tmp_path / "preview" / MANAGED_LIST).exists()
+
+
+def test_a_re_run_writes_the_same_list(tmp_path: Path) -> None:
+    """Scaffold Drift re-scaffolds and diffs: an idempotent run must not drift."""
+    first = _tree(tmp_path, "first", ENABLED)
+    _rescaffold(tmp_path, first, "second")
+    assert (tmp_path / "second" / MANAGED_LIST).read_bytes() == (
+        first / MANAGED_LIST
+    ).read_bytes()
+
+
+def test_trunk_lists_no_gitflow_only_workflow(tmp_path: Path) -> None:
+    """Copy-excluded paths are not managed, and an upgrade to trunk drops them."""
+    gitflow = _tree(tmp_path, "gitflow", PLAIN)
+    assert ".github/workflows/sync-main-to-dev.yml" in _listed(gitflow)
+    proc = scaffold(tmp_path, seed=gitflow, name="trunk", workflow="trunk", check=False)
+    assert proc.returncode == 0, proc.stderr
+    listed = _listed(tmp_path / "trunk")
+    for rel in (
+        ".github/workflows/sync-main-to-dev.yml",
+        ".github/workflows/prepare-hotfix.yml",
+    ):
+        assert rel not in listed, rel
+
+
+@pytest.mark.parametrize(
+    ("mode", "pruned"),
+    [
+        ("bare", (".devcontainer", "flake.nix", ".envrc")),
+        ("devcontainer", ("flake.nix", ".envrc")),
+    ],
+)
+def test_a_mode_pruned_file_is_not_listed(
+    tmp_path: Path, mode: str, pruned: tuple[str, ...]
+) -> None:
+    """A template path absent from the tree after the run is never listed."""
+    proc = scaffold(tmp_path, seed=_seeded(tmp_path, mode, PLAIN), name=mode, mode=mode)
+    assert proc.returncode == 0, proc.stderr
+    tree = tmp_path / mode
+    listed = _listed(tree)
+    for rel in pruned:
+        assert not (tree / rel).exists(), rel
+        assert not [p for p in listed if p == rel or p.startswith(f"{rel}/")], rel
+    for rel in listed:
+        assert (tree / rel).is_file() and not (tree / rel).is_symlink(), rel

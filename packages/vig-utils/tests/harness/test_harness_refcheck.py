@@ -85,7 +85,98 @@ def test_listed_rules_report_ok_and_unlisted_ones_disabled(tmp_path, capsys):
     lines = out.splitlines()
     assert lines[:3] == ["R1: ok", "R2: disabled", "R3: ok"]
     assert lines[3:10] == [f"R{n}: disabled" for n in range(4, 11)]
-    assert lines[10].startswith("harness refcheck: OK (2 rules, ")
+    assert lines[-1].startswith("harness refcheck: OK (2 rules, ")
+
+
+# --- devkit-managed files (#2164) -----------------------------------------------
+
+MANAGED_LIST = ".vig-os.managed"
+NO_LIST = (
+    "harness refcheck: note: no .vig-os.managed, so every Markdown file is"
+    " checked, devkit-managed ones included"
+)
+BROKEN = "[[beta]] [x](gone.md)\n"
+
+
+def test_the_managed_paths_are_not_checked(tmp_path, capsys):
+    """Kills: refcheck failing a consumer on files devkit manages there."""
+    listed = "# Managed by vigOS devkit\n.claude/skills/x/README.md\ndocs/managed.md\n"
+    make(
+        tmp_path,
+        "R1, R2",
+        **{
+            MANAGED_LIST: listed,
+            "docs/managed.md": BROKEN,
+            ".claude/skills/x/README.md": BROKEN,
+            "docs/own.md": BROKEN,
+        },
+    )
+    assert failures(tmp_path, capsys) == [
+        "R1: docs/own.md:1: [[beta]] resolves to no key or alias",
+        "R2: docs/own.md:1: link target docs/gone.md does not exist",
+    ]
+    _, out, _ = run(tmp_path, capsys)
+    assert NO_LIST not in out
+
+
+def test_only_exactly_the_listed_paths_are_skipped(tmp_path, capsys):
+    """Kills: a listed directory, prefix or comment line hiding other files."""
+    listed = "docs\ndocs/own\n# docs/own.md\n"
+    make(tmp_path, "R1", **{MANAGED_LIST: listed, "docs/own.md": BROKEN})
+    assert failures(tmp_path, capsys) == [
+        "R1: docs/own.md:1: [[beta]] resolves to no key or alias",
+    ]
+
+
+def test_without_the_list_every_file_is_checked_and_it_says_so_once(tmp_path, capsys):
+    """Kills: a missing list skipping files, or the fallback going unannounced."""
+    make(tmp_path, "R1", **{"docs/managed.md": BROKEN, "docs/own.md": BROKEN})
+    code, out, _ = run(tmp_path, capsys)
+    assert code == 1
+    assert out.splitlines().count(NO_LIST) == 1
+    assert failures(tmp_path, capsys) == [
+        "R1: docs/managed.md:1: [[beta]] resolves to no key or alias",
+        "R1: docs/own.md:1: [[beta]] resolves to no key or alias",
+    ]
+
+
+def test_with_a_base_the_list_comes_from_the_base(tmp_path, capsys):
+    """Kills: a PR listing its own broken file as managed to skip the check."""
+    make(
+        tmp_path,
+        "R1",
+        **{MANAGED_LIST: "docs/managed.md\n", "docs/managed.md": "[[alpha]]\n"},
+    )
+    commit(tmp_path)
+    (tmp_path / "docs/managed.md").write_text(BROKEN)
+    (tmp_path / "docs/mine.md").write_text(BROKEN)
+    (tmp_path / MANAGED_LIST).write_text("docs/managed.md\ndocs/mine.md\n")
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        "R1: docs/mine.md:1: [[beta]] resolves to no key or alias",
+    ]
+
+
+def test_a_list_the_base_lacks_skips_nothing(tmp_path, capsys):
+    """Kills: a PR creating the list in a repo without one, as in devkit."""
+    make(tmp_path, "R1", **{"docs/mine.md": "[[alpha]]\n"})
+    commit(tmp_path)
+    (tmp_path / "docs/mine.md").write_text(BROKEN)
+    (tmp_path / MANAGED_LIST).write_text("docs/mine.md\n")
+    code, out, _ = run(tmp_path, capsys, "--base", "HEAD")
+    assert code == 1
+    assert out.splitlines().count(NO_LIST) == 1
+    assert failures(tmp_path, capsys, "--base", "HEAD") == [
+        "R1: docs/mine.md:1: [[beta]] resolves to no key or alias",
+    ]
+
+
+def test_a_symlinked_managed_list_fails_closed(tmp_path, capsys):
+    """Kills: a list read through a symlink from outside the checkout."""
+    make(tmp_path, "R1", **{"docs/own.md": "[[alpha]]\n", "elsewhere": "docs/own.md\n"})
+    (tmp_path / MANAGED_LIST).symlink_to("elsewhere")
+    code, _, err = run(tmp_path, capsys)
+    assert code == 1
+    assert ".vig-os.managed" in err
 
 
 def test_a_listed_rule_this_devkit_lacks_fails_closed(tmp_path, capsys):

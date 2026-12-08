@@ -266,6 +266,7 @@ def scaffold(
     check: bool = True,
     preview: bool = False,
     smoke_test: bool = False,
+    mode: str = "both",
 ) -> subprocess.CompletedProcess[str]:
     """Scaffold a workspace by executing the real init-workspace.sh.
 
@@ -275,8 +276,8 @@ def scaffold(
     run reports the add/overwrite/preserve/delete plan and exits without
     touching the tree (#886); ``smoke_test`` appends ``--smoke-test``, which
     overlays ``assets/smoke-test/`` (e.g. ``repository-dispatch.yml``) on top
-    of the rendered workspace. Returns the CompletedProcess so callers can
-    assert on exit code / stderr.
+    of the rendered workspace; ``mode`` is the ``--mode`` delivery mode.
+    Returns the CompletedProcess so callers can assert on exit code / stderr.
     """
     dest = tmp_path / name
     if seed is not None:
@@ -298,7 +299,7 @@ def scaffold(
         "SHORT_NAME": "testproj",
         "GITHUB_REPOSITORY": "test/repo",
     }
-    args = ["bash", str(INIT_WORKSPACE), "--force", "--no-prompts", "--mode", "both"]
+    args = ["bash", str(INIT_WORKSPACE), "--force", "--no-prompts", "--mode", mode]
     if workflow is not None:
         args += ["--workflow", workflow]
     if preview:

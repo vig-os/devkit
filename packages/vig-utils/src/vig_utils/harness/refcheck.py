@@ -76,21 +76,28 @@ record that cannot be stamped or written is a warning and never changes the
 exit code.
 
 The checked Markdown files are those matching ``refcheck.markdown.include`` and
-no ``exclude`` glob (:mod:`.globs`); :mod:`.markdown` says what counts as a
+no ``exclude`` glob (:mod:`.globs`), less the files devkit manages: the paths
+listed in ``.vig-os.managed``, which the scaffold rewrites on every run (one
+path per line, ``#`` lines are comments; ADR-harness §5). The files a consumer
+does not own are checked in devkit, where they are source. Without that list, as
+in devkit's own repo or a consumer not yet re-scaffolded, every Markdown file is
+checked and the run says so once. Like the config, the list is read at
+``--base`` when one is given (else from the working tree), so a change never
+exempts its own files: a path it adds to the list is still checked. A symlinked
+or unreadable list fails closed. :mod:`.markdown` says what counts as a
 reference or a link. A code fence or HTML block that is never closed fails R1
-and R2 for its file, because everything after it would otherwise go
-unchecked. A symlinked Markdown file is not read; its target is checked under
-its own path.
+and R2 for its file, because everything after it would otherwise go unchecked. A
+symlinked Markdown file is not read; its target is checked under its own path.
 
 **Base-ref invariant.** With ``--base <ref>``, the config (which rules run and
 their inputs) is read at that ref, never from the change under test; the files
-checked, the items included, are the working tree's, judged by those rules. So
-a change that adds a vocabulary name and uses it fails until the config change
-has landed. Without ``--base`` the config is the working tree's, and R6 and
-R10, which compare with the base, fail. A diff git cannot produce fails R10
-closed. The file set is what git tracks or would track (``.gitignore`` applies), so file names with
-spaces or Unicode and renamed files are seen as they are in the checkout. Any
-config, item or file that cannot be read fails closed.
+checked, the items included, are the working tree's, judged by those rules. So a
+change that adds a vocabulary name and uses it fails until the config change has
+landed. Without ``--base`` the config is the working tree's, and R6 and R10,
+which compare with the base, fail. A diff git cannot produce fails R10 closed.
+The file set is what git tracks or would track (``.gitignore`` applies), so file
+names with spaces or Unicode and renamed files are seen as they are in the
+checkout. Any config, item or file that cannot be read fails closed.
 """
 
 from __future__ import annotations
@@ -144,6 +151,11 @@ _BARE_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 _DEFAULT = re.compile(r" \(default\b")
 _MISSING = object()
 EVENT = "harness.refcheck"
+MANAGED_LIST = ".vig-os.managed"
+_NO_MANAGED_LIST = (
+    f"note: no {MANAGED_LIST}, so every Markdown file is checked,"
+    " devkit-managed ones included"
+)
 # After the ADR reference, a note may carry one link, bare or in parentheses.
 _NOTE_LINK = r"(?:\s+\(?\[[^\]]*\]\([^)\s]+\)\)?)?"
 
@@ -157,6 +169,7 @@ class Context:
     tree: Tree
     tracking: Tracking
     base: GitRef | None = None
+    managed: frozenset[str] | None = None
     _texts: dict[str, str | None] = field(default_factory=dict)
 
     @property
@@ -164,11 +177,11 @@ class Context:
         return self.config.harness["refcheck"]
 
     def markdown_files(self) -> list[str]:
-        """The checked Markdown files, sorted; symlinks are not read."""
+        """The checked Markdown files, sorted; symlinks and managed files are not read."""
         globs = self.refcheck["markdown"]
         return sorted(
             path
-            for path in self.tree.paths - self.tree.links
+            for path in self.tree.paths - self.tree.links - (self.managed or set())
             if match_any(path, globs["include"])
             and not match_any(path, globs["exclude"])
         )
@@ -715,7 +728,18 @@ def load_context(root: Path, ref: GitRef | None) -> Context:
     config = load_config(ref or head)
     for warning in config.warnings:
         _warn(warning)
-    return Context(config, head, head.tree(), load_tracking(head, config), ref)
+    tracking = load_tracking(head, config)
+    managed = managed_paths(ref or head)
+    return Context(config, head, head.tree(), tracking, ref, managed)
+
+
+def managed_paths(source: Source) -> frozenset[str] | None:
+    """The paths in :data:`MANAGED_LIST` at ``source``, or None without a list."""
+    text = source.read(MANAGED_LIST)
+    if text is None:
+        return None
+    lines = re.split(r"\r\n?|\n", text)
+    return frozenset(line for line in lines if line and not line.startswith("#"))
 
 
 def _warn(message: str) -> None:
@@ -770,6 +794,8 @@ def run_refcheck(root: Path, base: str | None) -> int:
         failures += [f"{rule}: {message}" for message in found]
         if found:
             counts[rule] = len(found)
+    if ctx.managed is None:
+        print(f"{PROG}: {_NO_MANAGED_LIST}")
     outcome = "error" if errored else "fail" if failures else "pass"
     attributes = {
         "outcome": outcome,

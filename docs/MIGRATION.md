@@ -869,6 +869,26 @@ unknown keys:
 | `DEVKIT_LICENSE` | License the scaffold ships: `apache-2.0` (default/empty) \| `proprietary` \| `none`. `proprietary` renders an all-rights-reserved notice over an untouched Apache scaffold copy; `none` manages no `LICENSE` at all, so a delete sticks. Neither ever deletes an existing file (see [A private consumer: license and changelog](#a-private-consumer-license-and-changelog), [#1651](https://github.com/vig-os/devkit/issues/1651)) |
 | `DEVKIT_LANGUAGES` | Comma-separated (whitespace-tolerant) subset of `python,node,rust,nix` the repo DECLARES. A declaration, not a detection cache: the scaffold seeds it from detection, ADDS a newly detected language, and never removes one (see [Declared project languages](#declared-project-languages), [#1478](https://github.com/vig-os/devkit/issues/1478)) |
 
+### The managed-path list
+
+Every scaffold or upgrade run rewrites `.vig-os.managed` next to `.vig-os`
+([#2164](https://github.com/vig-os/devkit/issues/2164)). It lists the files
+devkit manages in the repo, one workspace-relative path per line after a `#`
+banner, byte-sorted: every template file the run wrote as a regular file,
+less the preserved class (the seeds and other files the repo owns after the
+first write, such as `README.md`, `justfile.project` or
+`docs/process/harness.yaml`) and the paths this run's mode, features or
+workflow model exclude, plus `justfile.devkit-docs` when the `docs` module
+wrote it. An upgrade that stops managing a file drops it from the list.
+Commit it like every managed file; Scaffold Drift regenerates it and fails
+on a hand edit. `harness refcheck` skips exactly these paths, because their
+links point at devkit paths the repo does not have and devkit's own CI
+checks them as source. Without the list, as in devkit itself or a repo not
+yet re-scaffolded, refcheck checks every file and says so once. With
+`--base`, refcheck reads the list at the base, like its config, so a change
+never exempts its own files: an upgrade PR that brings new managed Markdown
+has it checked until it merges.
+
 ### Declared project languages
 
 `DEVKIT_LANGUAGES` records which language projects a repo is *expected* to
@@ -1018,11 +1038,13 @@ The default-off groups:
   - pass the base that R6 and R10 compare with, e.g.
     `just harness-check origin/dev`; without one they fail and say so.
 
-  Known limit: the default `refcheck.markdown` globs (`**/*.md`, excluding
-  only the root `CHANGELOG.md`) also cover devkit's managed Markdown
-  (`.claude/skills/`, `.devcontainer/CHANGELOG.md`), whose relative links do
-  not all resolve in a consumer tree, so R1/R2 fail there. Until that is fixed,
-  add `.claude/**` and `.devcontainer/**` to `refcheck.markdown.exclude`.
+  `harness refcheck` skips the files devkit manages in the repo (for example
+  `.claude/skills/` and `.devcontainer/CHANGELOG.md`), whose relative links
+  point at devkit paths the repo does not have. It reads them from
+  `.vig-os.managed` (see [the managed-path list](#the-managed-path-list)), so
+  the default `refcheck.markdown` globs need no extra excludes. A repo
+  scaffolded before that list existed has none: refcheck then checks every
+  file and says so, and the next upgrade writes the list.
 
 The two keys and the registry defaults together are the repo's effective
 feature set. An upgrade reads both keys from `.vig-os` before it rewrites the
