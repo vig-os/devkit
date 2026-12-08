@@ -79,24 +79,25 @@ The checked Markdown files are those matching ``refcheck.markdown.include`` and
 no ``exclude`` glob (:mod:`.globs`), less the files devkit manages: the paths
 listed in ``.vig-os.managed``, which the scaffold rewrites on every run (one
 path per line, ``#`` lines are comments; ADR-harness §5). The files a consumer
-does not own are checked in devkit, where they are source. Without that list,
-as in devkit's own repo or a consumer not yet re-scaffolded, every Markdown
-file is checked and the run says so once. The list is read from the working
-tree like the files it names; a symlinked or unreadable list fails closed.
-:mod:`.markdown` says what counts as a reference or a link. A code fence or
-HTML block that is never closed fails R1 and R2 for its file, because
-everything after it would otherwise go unchecked. A symlinked Markdown file is not read; its target is checked under
-its own path.
+does not own are checked in devkit, where they are source. Without that list, as
+in devkit's own repo or a consumer not yet re-scaffolded, every Markdown file is
+checked and the run says so once. Like the config, the list is read at
+``--base`` when one is given (else from the working tree), so a change never
+exempts its own files: a path it adds to the list is still checked. A symlinked
+or unreadable list fails closed. :mod:`.markdown` says what counts as a
+reference or a link. A code fence or HTML block that is never closed fails R1
+and R2 for its file, because everything after it would otherwise go unchecked. A
+symlinked Markdown file is not read; its target is checked under its own path.
 
 **Base-ref invariant.** With ``--base <ref>``, the config (which rules run and
 their inputs) is read at that ref, never from the change under test; the files
-checked, the items included, are the working tree's, judged by those rules. So
-a change that adds a vocabulary name and uses it fails until the config change
-has landed. Without ``--base`` the config is the working tree's, and R6 and
-R10, which compare with the base, fail. A diff git cannot produce fails R10
-closed. The file set is what git tracks or would track (``.gitignore`` applies), so file names with
-spaces or Unicode and renamed files are seen as they are in the checkout. Any
-config, item or file that cannot be read fails closed.
+checked, the items included, are the working tree's, judged by those rules. So a
+change that adds a vocabulary name and uses it fails until the config change has
+landed. Without ``--base`` the config is the working tree's, and R6 and R10,
+which compare with the base, fail. A diff git cannot produce fails R10 closed.
+The file set is what git tracks or would track (``.gitignore`` applies), so file
+names with spaces or Unicode and renamed files are seen as they are in the
+checkout. Any config, item or file that cannot be read fails closed.
 """
 
 from __future__ import annotations
@@ -728,12 +729,13 @@ def load_context(root: Path, ref: GitRef | None) -> Context:
     for warning in config.warnings:
         _warn(warning)
     tracking = load_tracking(head, config)
-    return Context(config, head, head.tree(), tracking, ref, managed_paths(head))
+    managed = managed_paths(ref or head)
+    return Context(config, head, head.tree(), tracking, ref, managed)
 
 
-def managed_paths(head: WorkTree) -> frozenset[str] | None:
-    """The paths in :data:`MANAGED_LIST`, or None when the tree has no list."""
-    text = head.read(MANAGED_LIST)
+def managed_paths(source: Source) -> frozenset[str] | None:
+    """The paths in :data:`MANAGED_LIST` at ``source``, or None without a list."""
+    text = source.read(MANAGED_LIST)
     if text is None:
         return None
     lines = re.split(r"\r\n?|\n", text)
