@@ -448,3 +448,179 @@ def test_an_error_event_keeps_the_base_lanes(tmp_path, capsys, monkeypatch):
     capsys.readouterr()
     assert last_event(tmp_path)["outcome"] == {"stringValue": "error"}
     assert last_resource(tmp_path)["lane"] == "lane-a"
+
+
+# --- mutation-found cases (#2121 slice 5c) --------------------------------------
+
+BEGIN, END = "<!-- harness:roadmap:begin -->", "<!-- harness:roadmap:end -->"
+
+
+def counted(root: Path) -> int:
+    return int(last_event(root)["counted_lines"]["intValue"])
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "lines"),
+    [
+        pytest.param(
+            f"# R\n{END}\nm\n{BEGIN}\n",
+            f"# R\n{END}\nM\n{BEGIN}\n",
+            2,
+            id="reversed-markers",
+        ),
+        pytest.param(
+            f"# R\n{BEGIN}\nx\n{END}\na\n",
+            f"# R\n{BEGIN}\nx\n{END}\nA\n",
+            2,
+            id="line-after-end",
+        ),
+        pytest.param(None, "# R\na\nb\n", 3, id="added"),
+        pytest.param(
+            f"# R\n{BEGIN}  \nx\n{END}  \n",
+            f"# R\n{BEGIN}  \ny\n{END}  \n",
+            0,
+            id="spaced-markers",
+        ),
+        pytest.param(f"# R\n{BEGIN}\nx\n", f"# R\n{BEGIN}\ny\n", 2, id="begin-only"),
+    ],
+)
+def test_the_roadmap_block_is_spliced_out_exactly(
+    tmp_path, capsys, before, after, lines
+):
+    """Kills: hand text hidden after or around a malformed generated block, the
+    line after the end marker dropped, an added roadmap over-counted, or markers
+    with trailing spaces not recognised."""
+    make(tmp_path, "size_cap", **{ROADMAP: before})
+    change(tmp_path, **{ROADMAP: after})
+    failures(tmp_path, capsys, "Implements: [[alpha]]")
+    assert counted(tmp_path) == lines
+
+
+def test_a_long_roadmap_counts_exactly_the_changed_line(tmp_path, capsys):
+    """Kills: difflib's autojunk heuristic (200+ lines) inflating a one-line edit."""
+    text = "".join("x\n" if n % 2 else f"line {n}\n" for n in range(210))
+    make(tmp_path, "size_cap", **{ROADMAP: text})
+    change(tmp_path, **{ROADMAP: text.replace("line 208\n", "CHANGED\n")})
+    failures(tmp_path, capsys, "Implements: [[alpha]]")
+    assert counted(tmp_path) == 2
+
+
+def test_roadmap_lines_add_to_the_other_files(tmp_path, capsys):
+    """Kills: the roadmap's count replacing, not adding to, the files before it."""
+    make(tmp_path, "size_cap")
+    change(tmp_path, **{"a.txt": "a\n" * 15, ROADMAP: "# Roadmap\n" + "r\n" * 9})
+    assert failures(tmp_path, capsys, "Implements: [[alpha]]") == [
+        "size_cap: 24 counted changed lines, above batch.pr_max_changed_lines 20"
+    ]
+
+
+def test_a_rename_between_two_generated_views_counts_nothing(tmp_path, capsys):
+    """Kills: the view exemption needing a proper subset, so a rename between
+    the only two generated views (a config prcheck loads: one milestone,
+    matrix and now on one path) is counted."""
+    views = "tracking: {views: {matrix: docs/V.md, now: docs/V.md}}\n"
+    text = "".join(f"{n}\n" for n in range(30))
+    milestones = {"docs/tracking/milestones.yaml": "- {id: m1, title: First}\n"}
+    make(tmp_path, "size_cap", views, **milestones, **{"docs/V.md": text})
+    brief = tmp_path / "docs/tracking/briefs/m1.md"
+    brief.parent.mkdir(parents=True)
+    (tmp_path / "docs/V.md").rename(brief)
+    brief.write_text(text.replace("29\n", "x\n"))
+    change(tmp_path)
+    failures(tmp_path, capsys, "Implements: [[alpha]]")
+    assert counted(tmp_path) == 0
+
+
+def test_an_unreadable_view_fails_size_cap_and_leaves_counted_lines_out(
+    tmp_path, capsys
+):
+    """Kills: a view that cannot be read crashing the run instead of erroring the
+    rule and leaving counted_lines out of the event."""
+    make(tmp_path, "size_cap")
+    (tmp_path / ROADMAP).write_bytes(b"# R\n\xff\n")
+    change(tmp_path)
+    (found,) = failures(tmp_path, capsys, "Implements: [[alpha]]")
+    assert found.startswith(f"size_cap: {ROADMAP}: not UTF-8: ")
+    event = last_event(tmp_path)
+    assert event["outcome"] == {"stringValue": "error"}
+    assert "counted_lines" not in event
+
+
+def test_every_edge_item_is_reported_and_named(tmp_path, capsys):
+    """Kills: a later valid edge item clearing an earlier one's failures, and the
+    surface message listing only part of the implemented edge items."""
+    two = bug("bug-two")
+    make(
+        tmp_path,
+        "edge_items",
+        **{ITEMS: items(two), two["repro"]: MARKED.format(key="bug-two")},
+    )
+    bad = bug("bad")
+    del bad["found_in"]
+    change(
+        tmp_path,
+        **{
+            ITEMS: items(bad, two),
+            bad["repro"]: MARKED.format(key="bad"),
+            "src/core/api.py": "API = 2\n",
+        },
+    )
+    assert failures(tmp_path, capsys, "Implements: [[bug-old]] [[bug-two]]") == [
+        f"edge_items: {ITEMS}: bad: missing found_in",
+        "edge_items: src/core/api.py is in ownership.yaml surface, and this PR "
+        "implements edge item [[bug-old]], [[bug-two]]",
+    ]
+
+
+def test_an_unmarked_repro_lists_every_configured_marker(tmp_path, capsys):
+    """Kills: the repro-marker message naming the markers wrongly, so the fix is
+    unclear when several markers are configured."""
+    make(tmp_path, "edge_items")
+    harness = (tmp_path / "docs/process/harness.yaml").read_text()
+    two = harness.replace(
+        "owners: [boss]}", "owners: [boss], repro_markers: [xfail, skip]}"
+    )
+    advance_base(tmp_path, **{"docs/process/harness.yaml": two})
+    change(tmp_path, **{BUG_TEST: "def test_it():\n    pass\n"})
+    assert failures(tmp_path, capsys, "Implements: [[alpha]]") == [
+        f"edge_items: {ITEMS}: bug-old: repro {BUG_TEST} has no line with a "
+        "prcheck.repro_markers marker (xfail, skip) citing [[bug-old]]"
+    ]
+
+
+def test_the_pr_must_be_open_and_gh_is_asked_for_the_fields(tmp_path, capsys, gh):
+    """Kills: a PR number missing from the open PRs passing unexplained, or gh
+    asked for other fields than number, author and body."""
+    repo = cap_repo(tmp_path, gh)
+    assert failures(repo, capsys, "Implements: [[alpha]]", "--pr", "99") == [
+        "open_pr_cap: PR #99 is not among the open PRs"
+    ]
+    assert "--limit 1000 --json number,author,body" in gh["log"].read_text()
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        (
+            "printf 'boom\\n  \\377 more\\n' >&2\nexit 4\n",
+            "open_pr_cap: gh pr list failed (exit 4): boom � more",
+        ),
+        (
+            "echo 'not json'\n",
+            "open_pr_cap: gh pr list returned malformed JSON: Expecting value: "
+            "line 1 column 1 (char 0)",
+        ),
+    ],
+)
+def test_a_failing_gh_is_reported_with_its_error(
+    tmp_path, capsys, gh, monkeypatch, script, expected
+):
+    """Kills: gh's failure reported without its stderr (or crashing on a byte
+    that is not UTF-8), or malformed JSON reported without saying so."""
+    repo = cap_repo(tmp_path, gh)
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "gh").write_text("#!/bin/sh\n" + script)
+    (bad / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bad}{os.pathsep}{os.environ['PATH']}")
+    assert failures(repo, capsys, "Implements: [[alpha]]", "--pr", "9") == [expected]

@@ -325,3 +325,33 @@ def test_a_link_definition_hiding_a_key_fails_closed(tmp_path, capsys):
         f"scope: body line 3: Implements: {MARKUP}",
         OUT.format("src/core/x.py"),
     ]
+
+
+# --- mutation-found cases (#2121 slice 5c) --------------------------------------
+
+
+def test_every_escape_counts_whatever_its_neighbours(tmp_path, capsys):
+    """Kills: a later escape (valid or not) discarding an earlier escape's
+    unlocked globs or its error, so an invalid escape passes or a valid one
+    stops unlocking."""
+    make(tmp_path)
+    change(tmp_path, **{"src/tools/x.py": "x\n"})
+    body = (
+        "Implements: [[alpha]]\n\nCross-scope: [[nope]] why\n\n"
+        "Cross-scope: [[gamma]] a tool\n\nCross-scope: [[ghost]] why\n"
+    )
+    assert failures(tmp_path, capsys, body) == [
+        "scope: Cross-scope [[nope]] is not an item on the base",
+        "scope: Cross-scope [[ghost]] is not an item on the base",
+    ]
+
+
+def test_an_adr_escape_with_a_non_numeric_number_is_no_adr(tmp_path, capsys):
+    """Kills: 'ADR-abc' compared numerically with the base ADRs (a crash, so the
+    scope rule never reports the bad escape)."""
+    make(tmp_path)
+    change(tmp_path, **{"src/core/x.py": "x\n"})
+    body = "Implements: [[alpha]]\n\nCross-scope: ADR-abc why\n"
+    assert failures(tmp_path, capsys, body) == [
+        "scope: Cross-scope ADR-abc is not an ADR on the base"
+    ]
