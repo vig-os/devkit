@@ -1184,6 +1184,10 @@ followed), plus `context.prefix_files`: every file whose change costs cache,
 whether or not its name is `AGENTS.md` or `CLAUDE.md`. An imported file is
 loaded into the cached prefix like the file that imports it, as the budgets
 already count it (ruling on [#2185](https://github.com/vig-os/devkit/issues/2185)).
+A file imported under a `context.volatile` name is refused by R7 and is not
+added to the measured set. Imports inside `context.prefix_files` entries are
+not followed: those files are measured as listed (rulings on
+[#2124](https://github.com/vig-os/devkit/issues/2124)).
 `context.prefix_changed` reports changes to any member of it.
 
 **Guards** extend R7, which owns agent docs, so no new rule number is needed.
