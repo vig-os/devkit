@@ -128,6 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - refcheck's surviving mutants are killed by new R4, R5, R8, R9, R10 and runner cases (54 of 72; the other 18 are equivalent), and the floor rises to 95.17%
   - prcheck's surviving mutants are killed by new scope, size_cap, edge_items, open_pr_cap and runner cases (37 of 45; the other 8 are equivalent), and the floor rises to 96.76%
   - the R7 context guards', tracking's and prbody's surviving mutants are killed by new cases (46 of 49; the other 3 are equivalent), and the floor rises to 98.75%; every remaining mutant is a documented equivalent
+  - `prcheck.load_pr` loses its unused `root` parameter, whose mutant was an equivalent survivor, and the floor rises to 98.80%
 
 ### Changed
 
@@ -158,6 +159,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **harness: prcheck rejects colliding `tracking.views` paths** ([#2179](https://github.com/vig-os/devkit/issues/2179))
   - `harness prcheck` now applies the view-path rule of `harness check` and `harness render` to the base config and fails closed (exit 1, an `error` event) when the paths collide
   - Before, a matrix view on the roadmap's path made the roadmap count as wholly generated, so its hand-written lines escaped `size_cap`
+- **harness: `adr.amendment_heading` must be one unindented ATX heading** ([#2177](https://github.com/vig-os/devkit/issues/2177))
+  - The config contract rejects an amendment heading that is not 1 to 6 `#`, one space and text on one line (plain text, an indented heading, `#Amendment` or any line break, including the ones `str.splitlines()` splits on), so the error names `harness.yaml` instead of every amendment failing R10
+  - This tightens contract 1 without a new contract major: contract 1 is first consumable in 2.0.0 (1.20.0 shipped its schema files but no loader), so no released consumer config can newly fail (ADR-harness §2)
 
 ### Security
 

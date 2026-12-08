@@ -483,25 +483,25 @@ def test_r10_a_long_body_reports_exactly_the_changed_line(tmp_path, capsys):
     ]
 
 
-def test_r10_a_plain_text_amendment_heading_fails_instead_of_crashing(tmp_path, capsys):
-    """Kills: an amendment heading without '#' (the schema allows it) crashing R10."""
+def test_r10_a_non_atx_amendment_heading_is_a_config_error(tmp_path, capsys):
+    """Kills: an amendment heading no line can match (plain text, or an indented
+    heading) loading, so every amendment fails R10 without naming the config."""
     make(tmp_path, "R10")
     harness = tmp_path / "docs/process/harness.yaml"
     harness.write_text(harness.read_text() + "adr: {amendment_heading: Amendment}\n")
     commit(tmp_path)
-    edit(tmp_path, ADR1, HEAD + BODY + "\nAmendment\n\nx\n")
-    assert failures(tmp_path, capsys, "--base", "HEAD") == [
-        f"R10: {ADR1}:14: appended text must start with a 'Amendment' heading"
-    ]
+    (found,) = failures(tmp_path, capsys, "--base", "HEAD")
+    assert found.startswith(
+        "docs/process/harness.yaml: $.adr.amendment_heading: 'Amendment' does not match"
+    )
 
 
-def test_r10_an_indented_atx_amendment_heading_is_accepted(tmp_path, capsys):
-    """Kills: an amendment under an indented depth-6 heading (a heading CommonMark
-    reads at depth 6, which the configured text does not start with '#' for)
-    rejected as not under the amendment heading."""
+def test_r10_a_depth_6_amendment_heading_is_accepted(tmp_path, capsys):
+    """Kills: the amendment heading's level read as anything but its '#' count,
+    so an amendment under a depth-6 heading is rejected."""
     make(tmp_path, "R10")
     harness = tmp_path / "docs/process/harness.yaml"
-    heading = " ###### Amendment"
+    heading = "###### Amendment"
     harness.write_text(
         harness.read_text() + f"adr: {{amendment_heading: '{heading}'}}\n"
     )

@@ -529,9 +529,7 @@ def _read_body(body_file: str) -> str:
         raise ConfigError([f"{body_file}: not UTF-8: {error}"]) from error
 
 
-def load_pr(
-    root: Path, refs: tuple[GitRef, GitRef], body: str, number: int | None
-) -> Pr:
+def load_pr(refs: tuple[GitRef, GitRef], body: str, number: int | None) -> Pr:
     """Read everything prcheck judges; any unreadable input is a ConfigError."""
     base, head = refs
     config = load_config(base)
@@ -602,7 +600,7 @@ def run_prcheck(
         _warn(f"{EVENT} not recorded: the base or head cannot be resolved")
         return fail(error.errors, PROG)
     try:
-        pr = load_pr(root, refs, _read_body(body_file), number)
+        pr = load_pr(refs, _read_body(body_file), number)
     except ConfigError as error:
         finish(refs, {"outcome": "error"})
         return fail(error.errors, PROG)
