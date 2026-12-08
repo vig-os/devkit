@@ -19,6 +19,195 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [2.0.0] - TBD
+
+### Added
+
+- **harness: the role and pass skills** ([#2123](https://github.com/vig-os/devkit/issues/2123))
+  - Enabling `harness` scaffolds `.claude/skills/harness_*`: the roles `harness_architect`, `harness_lead` and `harness_implementer`, and the passes `harness_triage`, `harness_consolidate`, `harness_demo-review`, `harness_premortem`, `harness_postmortem` and `harness_tuning`, plus a shared reference on calling the fast judge
+  - Each skill defers to the repo's `docs/process/operating-model.md`, cites numbers as `harness.yaml: <key>`, and holds only the mechanics: the recipe, the judgment type and the event to expect
+  - The `skills` group no longer enumerates `harness_*`, so disabling `skills` keeps the harness skills; clearing `harness` from `DEVKIT_FEATURES_ENABLED` prunes a skill directory only when its `SKILL.md` carries the managed banner right after its front matter
+
+- **harness: context measurement, the governing-ADRs block and the context guide** ([#2124](https://github.com/vig-os/devkit/issues/2124))
+  - New `harness context diff <before> <after>` compares the measured set (the auto-loaded `AGENTS.md`/`CLAUDE.md` files plus `context.prefix_files`, from each side's config) and records one `context.prefix_changed` event when any of its files changed, with the PR and whether its body carries the approval marker
+  - Enabling `harness` now also scaffolds the managed `.github/workflows/harness-context.yml`: on every push to the trunk of `DEVKIT_WORKFLOW` it runs the diff for the merged PR and uploads the events as the `harness-events` artifact
+  - `harness render` keeps the governing-ADRs block (`<!-- harness:governing-adrs:begin -->` … `end -->`) of each per-folder `AGENTS.md` current from the ADR `Scope` lines, and `render --check` reports a stale one
+  - New `docs/HARNESS_CONTEXT.md`: stability ordering, approving and batching context edits, forks versus fresh agents, compaction, converting a root `CLAUDE.md`, and when to list R7
+
+- **harness: context seeds and prcheck `context_marker`** ([#2124](https://github.com/vig-os/devkit/issues/2124))
+  - Enabling `harness` now also seeds the root `AGENTS.md`, a root `CLAUDE.md` holding only `@AGENTS.md`, and `docs/NOW.md`; like the other seeds they are written once when absent, so an existing root `CLAUDE.md` is never overwritten, and disabling the group never prunes them
+  - `harness prcheck` runs `context_marker` when listed: a PR that changes the root `AGENTS.md` or `CLAUDE.md` or a `context.prefix_files` path needs a body line starting with `context.approval_marker` (default `Owner-approved-context:`), both read from the base; renames count by both paths, and `context.prefix_files` entries must be normalised paths (`./x` or `x/` is rejected)
+  - R7 compares resolved import and embed paths against `context.volatile` case-insensitively, so `@docs/now.md` fails like `@docs/NOW.md`
+  - The seeded `refcheck.rules` comment now says why R5, R7 and R8 are unlisted
+
+- **harness: refcheck R7, the context layout guards** ([#2124](https://github.com/vig-os/devkit/issues/2124))
+  - `harness refcheck` now runs R7 when it is listed in `refcheck.rules`: the root and every context directory (where a live ADR `Scope` glob, an `ownership.yaml` `area_paths` glob or `context.extra_dirs` roots) must hold an `AGENTS.md` and a `CLAUDE.md` whose first non-blank line is `@AGENTS.md`
+  - The pair, with the files it imports, stays within `context.root_max_lines` at the root and `context.nested_max_lines` elsewhere; generated blocks (`<!-- harness:<name>:begin -->` … `end -->`) appear only in nested files and pair up there; no auto-loaded file imports (`@path`, followed through imported files) or embeds (`![..](path)`) a `context.volatile` file or a symlink; and with `context.path_max_bytes` set, the loaded bytes along each root-to-directory path, imports included, stay within it
+  - New `harness context template <dir>` prints an `AGENTS.md` template for a context directory, the command R7 names when one is missing
+- **Default-off scaffold feature groups and `DEVKIT_FEATURES_ENABLED`** ([#2122](https://github.com/vig-os/devkit/issues/2122))
+  - The scaffold feature groups now form one registry with a default per group: the nine existing groups are default-on (opt out with `DEVKIT_FEATURES_DISABLED`, unchanged), and the new `.vig-os` key `DEVKIT_FEATURES_ENABLED` opts in to default-off groups
+  - `harness` is registered as the first default-off group; what enabling it scaffolds is described in the harness seeds entry below
+  - A default-on group in `DEVKIT_FEATURES_ENABLED`, a default-off group in `DEVKIT_FEATURES_DISABLED`, a group in both keys, or an unknown name aborts the scaffold with a message naming the right key
+  - `DEVKIT_FEATURES_ENABLED` round-trips on `--force` and `--preview` names the enabled set; with neither key set the scaffold is unchanged
+- **harness: seeds, `justfile.harness` and the `.harness/` ignore line** ([#2122](https://github.com/vig-os/devkit/issues/2122))
+  - Enabling `harness` (`DEVKIT_FEATURES_ENABLED=harness`) scaffolds the managed `justfile.harness` with `just harness-check [base]` (config, tracking validate, `render --check`, refcheck) and `just roadmap` (render)
+  - It also seeds `docs/process/harness.yaml` (the ADR-harness §2 defaults), `docs/process/ownership.yaml`, `docs/process/operating-model.md`, `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its `updated` date stamped with the scaffold date); they are written once, never overwritten and never pruned, and the seeds pass `harness check`
+  - Every consumer, enabled or not, gets two unconditional lines: `import? 'justfile.harness'` in the managed root `justfile` and `.harness/` in the managed `.gitignore`
+  - Disabling `harness` prunes only `justfile.harness`; a file at a harness path that devkit never wrote (no devkit banner) is neither pruned nor reported
+- **harness: `land`** ([#2122](https://github.com/vig-os/devkit/issues/2122))
+  - `harness land <pr>` (`just land <pr>`) merges a topic PR (`land.head_types`, default `feature`, `bugfix`, `chore`) into the trunk of `DEVKIT_WORKFLOW` (`dev` under gitflow, `main` under trunk) with `gh pr merge --match-head-commit <sha>` and `gate.merge_method`, once every `gate.contexts` context passed at that exact head; a listed `gate.local_context` runs `ci-local` first, then it runs `harness deliver <merge sha>`
+  - It refuses (exit 2) any other base, any other head type, release-train PRs (`release/*`, `chore/sync-main-to-dev-*`) and fork PRs; a red or incomplete gate, a moved head and a failed merge exit 1, and a gate still pending is reported as still running (re-run `land` when it settles) rather than red; a red delivery exits 1 and never undoes the merge
+  - Each run records a `harness.land` event; event schema 1 gains the `error` outcome (a failed merge) and the `fork` refusal
+- **harness: `deliver`, and the `ci-local` trust boundary** ([#2122](https://github.com/vig-os/devkit/issues/2122))
+  - `harness deliver <sha>` (`just deliver <sha>`) runs `deliver.command <sha>`, read at that commit, in a clean checkout of that commit, with `HARNESS_DELIVER_REPORT`, `HARNESS_PR` (with `--pr`) and `deliver.settings` as JSON on standard input; exit 0 is green, 1 red, anything else an error, and a missing hook is a visible `skipped`
+  - The hook's numeric report fields (at most 32, int64 or finite numbers, 64 KiB) go into the `harness.deliver` event; an invalid report is dropped with a warning, the outcome stands and the event is still recorded
+  - `ci-local` now refuses a fork PR (exit 2), rejects a `gh pr view` answer that is not the expected JSON, and fails before posting any status when `DEVKIT_REPO` is unset at the base
+  - `ci-local` documents its trust boundary: it runs the PR head's code with your credentials, so run it only on PRs you would run anyway
+- **harness: `ci-local`, the local gate** ([#2122](https://github.com/vig-os/devkit/issues/2122))
+  - `harness ci-local <pr>` (`just ci-local <pr>`) resolves the PR's head SHA, reads the gate at the PR's base, posts `gate.local_context` as a pending commit status, runs each `gate.steps` step as `just <step>` in the dev shell of a clean detached worktree at that SHA, then posts success or failure and removes the worktree
+  - Steps run in order and the gate stops at the first that does not pass: exit 1 is `fail`, any other non-zero exit or a dev shell that cannot start is `error`; the command exits 0 on pass, 1 on fail or error, and 2 when it refuses (`DEVKIT_MODE` `devcontainer` or `bare`, which have no flake)
+  - Every step gets `HARNESS_PR`, `HARNESS_BASE` (`origin/<base>`) and `HARNESS_HEAD_SHA`; `just harness-check` now defaults its base to `HARNESS_BASE`, and the new `just prcheck [base] [pr]` runs `harness prcheck` on the PR's body and fails closed without a base or PR number
+  - A run over `batch.gate_target_minutes` prints a notice and never fails; each run records a `harness.ci_local` event with the per-step outcomes and durations
+- **harness: config loader and `harness check`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - New `harness` command in `vig-utils`; `harness check [--root PATH] [--ref REF]` reads the harness config from the working tree or a git ref, validates it against config contract 1 and fails closed (exit 1) on any error
+  - Runs the conformance invariants "every ADR area is in the vocabulary" and "ownership never repeats an ADR scope"
+- **harness: event schemas** ([#2119](https://github.com/vig-os/devkit/issues/2119))
+  - `vig_utils.harness` ships event schema 1 (`events.v1.schema.json`): one OTLP/JSON Lines log record per line, with a closed, typed attribute set for each of the nine event types (`harness.prcheck`, `harness.refcheck`, `harness.ci_local`, `harness.land`, `harness.deliver`, `harness.triage`, `harness.judge`, `harness.judge.verdict`, `context.prefix_changed`)
+  - `vig_utils.harness.events.validate` decodes a line and rejects unknown attributes, `null`, repeated keys and any string without an enum or a bounded pattern; a schema walk test fails on any free string
+- **harness: tracking items and `harness validate`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `harness validate [--root PATH] [--ref REF]` loads the tracking items of `tracking.dir` and checks them against config contract 1: unique keys and aliases, vocabulary names, milestones, areas, source roots, `depends_on` cycles, edge-only fields and the now source's references
+  - `harness check` adds the invariant "every filed edge item passes triage": an edge item names a concern and is not filed below its `triage.floor`
+  - Severities order by urgency, with `derived` between `backlog` and `next`; `triage.urgency` must keep the reserved urgencies in order
+  - Config files read YAML 1.2 booleans, so the now source's `waiting: [{key: x, on: owner}]` reads `on` as a string
+- **harness: generated tracking views and `harness render`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `harness render [--root PATH] [--check]` writes the roadmap tables (spliced between generated-block markers), the verification matrix, one brief per open milestone and the NOW page; `--check` writes nothing and fails on drift
+  - Render never overwrites a matrix without its generated line, plans everything before writing, and reports unreadable views and write failures as errors
+  - `harness check` adds the rule that the `tracking.views` paths are distinct and never a harness config file or under `docs/process/`
+- **harness: OTLP/JSON Lines event emitter** ([#2119](https://github.com/vig-os/devkit/issues/2119))
+  - `vig_utils.harness.emit.emit` appends one validated OTLP/JSON `LogsData` line per event to `.harness/events.jsonl` at the repository root, for a Collector's `otlpjsonfile` receiver to ship; there is no network export and the file never rotates
+  - Concurrent harness processes append under an exclusive `flock` on `.harness/`, with short writes retried and a failed or interrupted write truncated back, so concurrent records never interleave (local filesystems only); a fragment left by a killed process gets its own line, so the next record is never glued to it
+  - `role` and `lane` are read from `OTEL_RESOURCE_ATTRIBUTES` (parsed per the OTel spec; a malformed value is discarded) and checked against their closed sets; anything unset or unlisted is recorded as `unknown` with a warning naming the key, and the harness-computed resource values always win
+  - A record that cannot be written only warns, including when `.harness/` or `events.jsonl` is a symlink, which is refused: telemetry never changes a guard's verdict
+  - Event schema 1 now rejects a float `severityNumber`, bounds the version prerelease and build segments, and gives `round`/`samples` their own `positive` definition
+- **harness: computed resource stamp and the Collector round trip** ([#2119](https://github.com/vig-os/devkit/issues/2119))
+  - `Stamp.from_config(source)` computes the resource values from the working tree or a git ref: `repo` and `devkit.version` from `.vig-os` (`DEVKIT_REPO`, `DEVKIT_VERSION`), the harness version and contract from `harness.yaml`, and `harness.files_hash` as a sha256 over the files `harness_files` matches; a missing or malformed value, or a glob that matches no file, fails closed
+  - devkit's own dev shell ships `otelcol-contrib` (OpenTelemetry Collector contrib 0.151.0, pinned through `flake.lock`); consumer shells and the image do not
+  - A `collector`-marked conformance test runs every event type through the Collector's `otlpjsonfile` receiver and checks that every record comes out unchanged, including past garbage and torn lines; CI runs it with `HARNESS_COLLECTOR_REQUIRED=1`, so it never skips there
+  - The emitter opens `events.jsonl` relative to the locked `.harness/` directory, and a failed rollback no longer replaces the original exception
+- **harness: judgment types and `harness judge prepare`** ([#2120](https://github.com/vig-os/devkit/issues/2120))
+  - `vig_utils.harness` ships the six fast-judge judgment types of contract 1 as data (`judgments/<type>.json`), each validated by the meta-schema `judgment.v1.schema.json`; `triage.concern_urgency` derives its labels and high-stakes labels from the `triage` config
+  - `harness judge prepare <type> --input NAME=VALUE|NAME=@FILE` checks the inputs against the type (an `@FILE` is a regular file, sized before it is read; `@@text` passes a literal `@text`), prints a UUIDv4 `call_id`, the rendered prompt and the labels, and stores the call's type (never its inputs) under `.harness/judge/`
+  - A `judge.types` override that names no judgment type is a config error
+- **harness: `harness refcheck` with rules R1–R5** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `harness refcheck [--root PATH] [--base REF]` runs each rule listed in `refcheck.rules`, prints `Rn: disabled` for the others and fails (exit 1) on a listed rule this devkit does not implement yet
+  - R1 `[[key]]` references resolve to an item key or alias; R2 relative links and their heading anchors resolve; R3 item sources and `test` verify refs exist; R4 ADR file names, unique numbers, status values and one index row per ADR; R5 the probe index lists exactly the files matching the probe glob
+  - With `--base`, the rules and their inputs are read at that ref and the working tree's files are judged by them; a bad base or an unreadable file fails closed. The checked files are those git tracks or would track, so file names with spaces or Unicode and renames are seen as they are
+  - Markdown is parsed as CommonMark (new `vig-utils` dependency `markdown-it-py`): references and links are read from rendered prose only, never from code or raw HTML, and a code fence or HTML block (`<!--`, `<pre>`, `<script>`, …) that is never closed fails R1 and R2 instead of hiding the rest of the file
+  - The `tracking.views` path rule also refuses a `*.yaml` view under `tracking.dir`, a view file matching `harness_files`, and a briefs directory inside a file view
+- **harness: `harness judge record` and `verdict`** ([#2120](https://github.com/vig-os/devkit/issues/2120))
+  - `harness judge record` validates the provider's answer against the prepared call's type, computes the confidence (s1's probability, or the haiku majority share over `judge.haiku_samples` samples; none for `self`), applies the owner-only, high-stakes and low-confidence escalation and emits `harness.judge`; a caller can never pass a confidence
+  - Model names are lowercased before they are recorded (`Clef` becomes `clef`); a call is recorded once, only after `prepare`, and a provider other than a pinned `judge.provider` is refused
+  - `harness judge verdict <call_id> right|wrong|unsure` emits `harness.judge.verdict` for a recorded call
+  - A torn, unparsable, wrongly shaped or non-regular call-state file under `.harness/judge/` fails `record` and `verdict` closed (exit 1)
+  - `harness judge prepare` reads an `@FILE` input through one open handle, for at most 4 bytes per allowed character plus one, so a file that grows after it was opened is still refused unread; the call state is written whole before it is fsynced
+- **harness: refcheck rules R6, R9 and R10** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - R6: no item key or alias on the `--base` ref disappears; R9: every ADR has a `Scope` line (`—` or backticked globs) and an `Areas` line
+  - R10: an ADR accepted on the base may change only in its header lines, by one `> Superseded by ADR-NNNN` note under its title (with `Status: superseded by NNNN`) and by sections appended under `adr.amendment_heading`; any other changed line fails with its line number, and so do deleting, renaming or un-accepting it
+  - R6 and R10 need `--base`, and fail closed without it or when git cannot produce the diff; the diff is read NUL-separated, so renames and names with spaces or Unicode are reported as they are
+  - R10: `Status: superseded by N` needs the note naming N added in the same change and ADR N at the head, and N is never the ADR's own number; only the `Status`, `Scope` and `Areas` header lines may change; an amendment heading must be `adr.amendment_heading` exactly or followed by `:` or whitespace
+- **harness: `harness judge run` and the Haiku API path** ([#2120](https://github.com/vig-os/devkit/issues/2120))
+  - `harness judge run <type> --input …` prepares the call, asks the Anthropic Messages API `judge.haiku_samples` independent times and records the samples as a `haiku` call, so the confidence and escalation are `record`'s; it prints the decision with its `call_id`
+  - `auto` resolves to `haiku` when `ANTHROPIC_API_KEY` and `judge.model` are set, else to `self`, which prints the request and exits 3 for the calling agent to judge; a `haiku` pin without them, an `s1` pin, or a `judge.model` the event cannot carry is a config error
+  - A timeout, network error, non-2xx status or a reply that is not a label stops the sampling with no retry: under `auto` the request is handed back (exit 3), under a `haiku` pin it is an error; nothing is decided or emitted. The key is read from the environment only, sent only over verified TLS, and never printed or stored; a key with whitespace, control or non-ASCII characters is a config error that never quotes it
+- **harness: refcheck rule R8 and the `harness.refcheck` event** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - R8: every inline code span `<refcheck.settings.ref_prefix><dotted.key>` resolves to a key of the TOML settings file, and a shown default ``(default `VALUE`)`` right after it (a line break before it reads as one space) equals the file's value, type included; an unparsable or malformed default, or other text starting `(default`, fails. The bodies of accepted ADRs are skipped, their header lines are not
+  - `refcheck.settings.file` must be a `.toml` file
+  - Every `harness refcheck` run appends one `harness.refcheck` event (outcome, failures per rule, enabled rules, files checked, duration) to `.harness/events.jsonl`, stamped from the same source as the config; `outcome` is `error` when the config or a rule's inputs cannot be read. A failed record is a warning and never changes the verdict
+- **harness: the `harness prcheck` PR body parser** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `vig_utils.harness.prbody` parses a PR body as CommonMark (the parser refcheck uses) and reads declarations only from plain prose lines: paragraphs at top level or in `-`/`*` bullet items, outside blockquotes, holding only text. Nothing in a comment or other raw HTML, a code span, a fenced or indented code block, a heading, an ordered or `+` list, or a blockquote (lazy continuation lines included) is ever a declaration
+  - `Implements:` lines hold only `[[key]]` references separated by commas or whitespace (any other text or no key is an error; lines merge and a key counts once); `Cross-scope: [[key]] <reason>` and `Cross-scope: <adr.ref_prefix>NNNN <reason>` are escapes
+  - Implements-like text anywhere in the raw body (`implements\W{0,4}:`, any case, after NFKC, removal of Unicode format characters and mapping of Cyrillic and Greek look-alike letters) is reported separately, so hidden and look-alike forms revoke the planning-PR exemption
+  - `vig_utils.harness.markdown.prose_lines` exposes those prose lines with their source line numbers
+- **harness: `harness prcheck` with the `scope` rule** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `harness prcheck --base REF --body-file FILE [--head REF] [--pr N]` judges the diff from the merge base of base and head to head by the config, ownership, ADRs and items read at the base; listed rules not shipped yet (`edge_items`, `size_cap`, `open_pr_cap`, `context_marker`) fail with `listed but not implemented yet`
+  - `scope`: `Implements:` keys must be open items on the base; every changed path (both paths of a rename) must be owned by an implemented item's areas (live ADR `Scope` globs, whole-module paired tests, `area_paths`), `always_allowed`, `shared`, a valid `Cross-scope:` escape (`[[key]]`, or `ADR-NNNN` spelled as its file name, with a reason) or a repro test the PR files. A PR changing only `always_allowed` paths with no Implements-like text is a planning PR
+  - Implements-like text confers no scope on its own, and an `Implements:` line that carries markup (a link from a `[key]: url` definition, code, HTML, emphasis) is an error; the loose detector now decodes HTML entities first (`Impl&#101;ments:`)
+  - Every run appends one `harness.prcheck` event, stamped from the base; a bad ref, an unreadable diff, body or item file fails closed
+- **harness: prcheck rules `edge_items`, `size_cap` and `open_pr_cap`** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - `edge_items`: every edge item names a concern, `found_in` and a repro test matching `prcheck.repro_globs` that, while the item is open, carries a `prcheck.repro_markers` marker citing `[[key]]` on one line; the triage floor holds; at most `batch.edge_items_max_per_pr` new edge items, counted by item (aliases and renames never count, reclassifying an item as an edge kind does); a PR implementing an edge item touches no `surface` path
+  - `size_cap` counts added and deleted lines outside `batch.uncounted`, the generated views and the roadmap's generated block, at most `batch.pr_max_changed_lines`; a file git calls binary is counted from its text diff, never as zero lines; the `harness.prcheck` event records `counted_lines`
+  - A repro test the PR files is a new file: a new edge item cannot name an existing test of another area as its repro to edit it
+  - `open_pr_cap` counts open implementation PRs through `gh` against `batch.open_prs_max` and fails closed without it; planning PRs and owner PRs (`prcheck.owners`, read at the base, never written to an event) are not held, and another PR's hidden Implements-like text counts it
+  - A `harness prcheck` or `harness refcheck` run that errors still records the base config's `events.lanes`, never lane `unknown` by default; malformed `git diff --numstat` output fails closed
+
+- **harness: mutation testing of the guard modules** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - New CI jobs `Harness Mutation` and `Harness Mutation Floor`: mutmut 3.10 mutates `prbody`, `prcheck`, `refcheck`, `tracking` and the R7 guards in `context` and runs the guard tests covering each mutant, split over five parallel shards, on pull requests that change the harness package, its tests or the jobs' config (ADR-harness §8)
+  - `scripts/harness_mutation.py` holds the kill rate to the floor in `packages/vig-utils/tests/harness/mutation-floor.json`, recorded at the 92.84% baseline; the floor only moves up, and a surviving mutant is killed with a test, never by lowering it
+  - `harness prcheck`: `gh pr list` times out after 60 s and fails closed, and a file renamed onto a generated view now counts its changed lines in `size_cap`
+  - refcheck's surviving mutants are killed by new R4, R5, R8, R9, R10 and runner cases (54 of 72; the other 18 are equivalent), and the floor rises to 95.17%
+  - prcheck's surviving mutants are killed by new scope, size_cap, edge_items, open_pr_cap and runner cases (37 of 45; the other 8 are equivalent), and the floor rises to 96.76%
+  - the R7 context guards', tracking's and prbody's surviving mutants are killed by new cases (46 of 49; the other 3 are equivalent), and the floor rises to 98.75%; every remaining mutant is a documented equivalent
+  - `prcheck.load_pr` loses its unused `root` parameter, whose mutant was an equivalent survivor, and the floor rises to 98.80%
+
+### Changed
+
+- **MIGRATION: adopting the harness and upgrading to 2.0.0** ([#2123](https://github.com/vig-os/devkit/issues/2123))
+  - "Adopting the harness" gives the adoption order: enable the group, config contract 1, the first green check, the context layout with R7 listed last, the gate and land recipes with their trust boundary, and how to migrate from your own copy of the harness
+  - "Upgrading to 2.0.0" says what 2.0.0 removes, that the prune keeps your files and why `DEVKIT_FEATURES_DISABLED=skills,worktree` stays until the adoption merges, how to cross the major, where `DEVKIT_AUTO_UPGRADE=false` goes, and that the release flow cannot publish a 1.x release once 2.0.0 exists
+- **2.x releases are published without the GitHub "Latest" mark** ([#2135](https://github.com/vig-os/devkit/issues/2135))
+  - `promote-release.yml` marks a release "Latest" only when its major is at or below the latest-major ceiling, currently 1. `releases/latest` stays on the newest 1.x, so `devkit-upgrade.yml` copies older than the major guard of 1.20.0 never propose 2.0.0 as a scheduled adoption PR.
+  - Crossing to 2.x stays explicit: dispatch `devkit-upgrade.yml` with `version`, or run `install.sh --version`. See [MIGRATION.md](https://github.com/vig-os/devkit/blob/main/docs/MIGRATION.md#scheduled-upgrades-stay-within-your-major).
+  - The ceiling is raised once the pre-guard copies are gone; the exit criterion is in [RELEASE_CYCLE.md](https://github.com/vig-os/devkit/blob/main/docs/RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling).
+
+### Removed
+
+- **`resolve-branch` and `derive-branch-summary` retired with the worktree pipeline** ([#2191](https://github.com/vig-os/devkit/issues/2191))
+  - The two `vig-utils` helper CLIs served only `just worktree-start`, and `derive-branch-summary` read the retired branch-naming skill and `.claude/agent-models.toml` by default; they are no longer installed in the image or the dev shell. **Breaking.**
+  - No replacement CLI; `gh issue develop --list <issue> | head -1 | cut -f1` prints what `resolve-branch` printed
+- **BREAKING: issue-workflow agent skills and the worktree pipeline retired** ([#2123](https://github.com/vig-os/devkit/issues/2123))
+  - The 33 `.claude/skills` (`issue_*`, `pr_*`, `worktree_*`, `inception_*`, `code_*`, `ci_*`, `design_*`, `git_commit`, `solve-and-pr`, `branch-naming`, `tdd`, `subagent-delegation`), `just worktree-start` with `.devcontainer/justfile.worktree`, `.claude/agent-models.toml` and `.claude/worktrees.json` are no longer scaffolded, and an upgrade from a 1.x pin prunes them wherever devkit shipped them. Files in a group you had disabled (`skills`, `worktree`) are yours and are kept; in an active group only the files devkit shipped go, and a file you added in a retired skill dir stays with its dir; `.devcontainer/justfile.worktree` is pruned in the container modes only. **Breaking**, hence 2.0.0
+  - `DEVKIT_FEATURES_DISABLED=skills,worktree` stays valid and prints a notice: keep it until the 2.0.0 adoption merges (it protects your same-named files), and from a 2.x pin it is a no-op you may drop
+  - Enable `harness` for the role and pass skills, or pin the last 1.x devkit to keep the old set
+  - devkit's own copies, its `justfile.worktree`, `docs/SKILL_PIPELINE.md` and its generator are removed; the branch-naming and TDD rules are inline in `CLAUDE.md`, and the seeded `docs/process/operating-model.md` carries them as defaults
+
+### Fixed
+
+- **The retired-group notice without a readable devkit pin** ([#2123](https://github.com/vig-os/devkit/issues/2123))
+  - It no longer says `DEVKIT_FEATURES_DISABLED=skills,worktree` protects your files: without a readable pin nothing is pruned, so the key may be dropped
+- **harness: config sources read the working tree and a git ref alike** ([#2121](https://github.com/vig-os/devkit/issues/2121))
+  - An unreadable config file is a config error instead of a traceback
+  - Git reads paths literally (`--literal-pathspecs`), so pathspec magic such as `:/x` is never interpreted at a ref
+  - A symlink, as the file or a directory on its path, is refused on disk and at a git ref alike
+  - An ADR header line with an empty value (`- Scope:`) no longer ends the header
+- **harness: refcheck skips devkit-managed files and reads fence closers as CommonMark does** ([#2164](https://github.com/vig-os/devkit/issues/2164))
+  - Every scaffold or upgrade writes `.vig-os.managed`, the sorted list of the files devkit manages in the repo (preserved seeds excluded); refcheck skips exactly those, so a scaffolded harness consumer passes with the default config
+  - With `--base` the list is read at the base, like the config, so a change never exempts its own files
+  - Without the list, as in devkit itself, refcheck checks every file and says so once
+  - A fence closer indented 4 or more spaces no longer closes a fence, so an unclosed fence can no longer hide the rest of a file
+- **`.vig-os.managed` no longer lists the smoke-test overlay, so a smoke deploy passes Scaffold Drift** ([#2197](https://github.com/vig-os/devkit/issues/2197))
+  - The list comes from the template, mode, feature groups, workflow model and preserve/exclude rules only, so a fresh scaffold and an upgrade write the same list and Scaffold Drift's re-run reproduces it
+  - A `--smoke-test` run listed the overlay's workflows (`direnv-smoke.yml`, `repository-dispatch.yml`), which the drift re-run (without `--smoke-test`) does not, so every smoke deploy failed Scaffold Drift
+  - A repo's own file under a managed directory, such as its own workflow in `.github/workflows/`, is never listed
+- **harness tests no longer fail when git repacks a fixture repo** ([#2181](https://github.com/vig-os/devkit/issues/2181))
+  - From git 2.54 the default "geometric" auto-maintenance repacks once 2 loose objects land in `.git/objects/17/`, which a tiny repo can hit by chance; the tests that delete an object to make it unreadable then found no loose file and failed
+  - The prcheck and refcheck fixture repos now turn off `maintenance.auto` and `gc.auto`, and the deletion helper fails with a clear message if the object is not loose
+- **harness: prcheck rejects colliding `tracking.views` paths** ([#2179](https://github.com/vig-os/devkit/issues/2179))
+  - `harness prcheck` now applies the view-path rule of `harness check` and `harness render` to the base config and fails closed (exit 1, an `error` event) when the paths collide
+  - Before, a matrix view on the roadmap's path made the roadmap count as wholly generated, so its hand-written lines escaped `size_cap`
+- **harness: `adr.amendment_heading` must be one unindented ATX heading** ([#2177](https://github.com/vig-os/devkit/issues/2177))
+  - The config contract rejects an amendment heading that is not 1 to 6 `#`, one space and text on one line (plain text, an indented heading, `#Amendment` or any line break, including the ones `str.splitlines()` splits on), so the error names `harness.yaml` instead of every amendment failing R10
+  - This tightens contract 1 without a new contract major: contract 1 is first consumable in 2.0.0 (1.20.0 shipped its schema files but no loader), so no released consumer config can newly fail (ADR-harness §2)
+- **harness: `harness context diff` measures imported context files** ([#2185](https://github.com/vig-os/devkit/issues/2185))
+  - The measured set now includes every file the auto-loaded `AGENTS.md`/`CLAUDE.md` files reach by `@` imports, transitively, with R7's symlink and out-of-repository rules, so an edit to an imported file records `context.prefix_changed` like an edit to the importing file
+  - Files are compared by content, not byte size, which ADR-harness §7 now states as the ruling
+  - The managed `harness-context.yml` runs `gh` with the job's own `github.token`, now pinned by a test
+  - The `.vig-os` comment on `DEVKIT_FEATURES_ENABLED` lists what `harness` scaffolds instead of saying it scaffolds nothing
+- **`install.sh` container modes honour the `.vig-os` version pin** ([#2139](https://github.com/vig-os/devkit/issues/2139))
+  - Without `--version`, `install.sh` now re-applies the `DEVKIT_VERSION` pin in `devcontainer` and `both` modes too, as direnv mode already did, so re-running `install.sh --force` never silently moves a 1.x consumer to the GHCR `:latest` image of a newer major; an explicit `--version` still wins, and a repo without a pin still gets `:latest`
+  - MIGRATION.md says so, and that the devcontainer's update notice (`version-check.sh`, which reads `releases/latest`) does not announce 2.x while the latest-major ceiling is 1
+  - An explicit `--version` (even `latest`) wins over the pin, and one that crosses the pinned major says so; the pin is held to the release-tag charset in every mode, and the preflight guard's suggested `chore/devkit-upgrade-<version>` branch names the pinned release
+  - Upgrade commands that relied on no-version-means-latest now pass `--version`: the devcontainer's manual upgrade notice prints `--version <latest>`, and the README upgrade example uses `--version X.Y.Z`
+
 ## [1.20.0](https://github.com/vig-os/devkit/releases/tag/1.20.0) - 2026-12-07
 
 ### Added

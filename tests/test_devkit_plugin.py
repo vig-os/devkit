@@ -55,13 +55,11 @@ JUSTFILES = (
     "justfile",
     "justfile.gh",
     "justfile.podman",
-    "justfile.worktree",
     "assets/workspace/justfile",
     "assets/workspace/justfile.local",
     "assets/workspace/justfile.project",
     "assets/workspace/.devcontainer/justfile.gh",
     "assets/workspace/.devcontainer/justfile.devc",
-    "assets/workspace/.devcontainer/justfile.worktree",
 )
 
 # Workflow directories a `<name>.yml` token may resolve against, same rationale.

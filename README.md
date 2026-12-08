@@ -51,8 +51,9 @@ while `trunk` merges topic branches straight to `main` (releases still fork
 # Use specific version
 curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --version 0.2.1 ~/my-project
 
-# Upgrade existing project (overwrites template files)
-curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --force ~/my-project
+# Upgrade an existing project to X.Y.Z (overwrites template files); without
+# --version, --force re-applies the release pinned in .vig-os (DEVKIT_VERSION)
+curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --force --version X.Y.Z ~/my-project
 
 # Override project name
 curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --name my_custom_name ~/my-project
@@ -63,7 +64,7 @@ curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bas
 # Choose the delivery mode: devcontainer | direnv | both (default: both)
 # direnv runs without Docker/Podman: it needs nix, jq and rsync, and scaffolds from the
 # devkit flake source at the .vig-os pin (upgrade) or the newest release (fresh install);
-# a direnv --force without --version keeps the .vig-os pin (container mode moves to latest)
+# in every mode, a --force without --version keeps the .vig-os pin
 curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --mode direnv ~/my-project
 
 # Print an offline plan without network or runtime probes
@@ -149,74 +150,67 @@ After installation, open the project in VS Code. It will detect `.devcontainer/d
 ```text
 Available recipes:
     [build]
-    build no_cache=""                          # Build local development image
-    clean version="dev"                        # Remove image (default: dev)
-    clean-test-containers                      # Clean up lingering test containers
+    build no_cache=""                       # Build local development image
+    clean version="dev"                     # Remove image (default: dev)
+    clean-test-containers                   # Clean up lingering test containers
 
     [docs]
-    glossary-candidates                        # List unregistered terminology for agent or reviewer triage (advisory).
+    glossary-candidates                     # List unregistered terminology for agent or reviewer triage (advisory).
 
     [git]
-    gh-branch                                  # Show current branch + list recent branches
-    gh-log                                     # Pretty one-line git log (last 20 commits)
+    gh-branch                               # Show current branch + list recent branches
+    gh-log                                  # Pretty one-line git log (last 20 commits)
 
     [github]
-    gh-issues                                  # List open issues and PRs grouped by milestone [alias: gh-i]
+    gh-issues                               # List open issues and PRs grouped by milestone [alias: gh-i]
 
     [info]
-    default                                    # Show available commands (default)
-    docs                                       # Generate documentation from templates
-    doctor                                     # Diagnose host prerequisites: git identity, signing, hooks path, ssh-agent, gh auth
-    help                                       # Show available commands
-    info                                       # Show image information
-    init *args                                 # Gate Nix prerequisites and bootstrap the project (venv, git hooks, pre-commit)
-    login                                      # Test login to GHCR
-    sync-workspace                             # Sync workspace templates from repo root to assets/workspace/
+    default                                 # Show available commands (default)
+    docs                                    # Generate documentation from templates
+    doctor                                  # Diagnose host prerequisites: git identity, signing, hooks path, ssh-agent, gh auth
+    help                                    # Show available commands
+    info                                    # Show image information
+    init *args                              # Gate Nix prerequisites and bootstrap the project (venv, git hooks, pre-commit)
+    login                                   # Test login to GHCR
+    sync-workspace                          # Sync workspace templates from repo root to assets/workspace/
 
     [podman]
-    podman-kill name                           # Stop and remove a container by name or ID [alias: pdm-kill]
-    podman-kill-all                            # Stop and remove all containers (with confirmation) [alias: pdm-kill-all]
-    podman-kill-project                        # Stop and remove project-related containers [alias: pdm-kill-project]
-    podman-prune                               # Prune unused containers, images, networks, and volumes [alias: pdm-prune]
-    podman-prune-all                           # Full cleanup: prune including volumes [alias: pdm-prune-all]
-    podman-ps *args                            # List containers/images (--all for all podman resources) [alias: pdm-ps]
-    podman-rmi image                           # Remove an image by name, tag, or ID [alias: pdm-rmi]
-    podman-rmi-all                             # Remove all images (with confirmation) [alias: pdm-rmi-all]
-    podman-rmi-dangling                        # Remove dangling images (untagged) [alias: pdm-rmi-dangling]
-    podman-rmi-project                         # Remove project-related images [alias: pdm-rmi-project]
+    podman-kill name                        # Stop and remove a container by name or ID [alias: pdm-kill]
+    podman-kill-all                         # Stop and remove all containers (with confirmation) [alias: pdm-kill-all]
+    podman-kill-project                     # Stop and remove project-related containers [alias: pdm-kill-project]
+    podman-prune                            # Prune unused containers, images, networks, and volumes [alias: pdm-prune]
+    podman-prune-all                        # Full cleanup: prune including volumes [alias: pdm-prune-all]
+    podman-ps *args                         # List containers/images (--all for all podman resources) [alias: pdm-ps]
+    podman-rmi image                        # Remove an image by name, tag, or ID [alias: pdm-rmi]
+    podman-rmi-all                          # Remove all images (with confirmation) [alias: pdm-rmi-all]
+    podman-rmi-dangling                     # Remove dangling images (untagged) [alias: pdm-rmi-dangling]
+    podman-rmi-project                      # Remove project-related images [alias: pdm-rmi-project]
 
     [quality]
-    format                                     # Format code
-    lint                                       # Run all linters
-    precommit                                  # Run pre-commit hooks on all files
+    format                                  # Format code
+    lint                                    # Run all linters
+    precommit                               # Run pre-commit hooks on all files
 
     [release]
-    abandon-release version ref="" *flags      # Abandon a finalized-but-unpublished release: delete draft Release + tag, close PR, delete branch (draft-only, enforced server-side)
-    changelog-preview                          # Preview the bot changelog entries the next release would synthesize (#1423)
-    finalize-release version ref="" *flags     # Finalize and publish release via GitHub Actions workflow (step 3, after testing)
-    prepare-hotfix version ref="" *flags       # Prepare a hotfix release branch cut from main (patch of the latest tag on main; #1621)
-    prepare-release version ref="" *flags      # Prepare release branch for testing (step 1)
-    promote-release version ref="" *flags      # Promote final release: GHCR :latest, publish draft GitHub Release, merge release PR (after downstream smoke-test final release)
-    publish-candidate version ref="" *flags    # Publish release candidate via GitHub Actions workflow
-    pull version="latest"                      # Pull image from registry (default: latest)
-    reset-changelog                            # Reset CHANGELOG Unreleased section (after merging release to dev)
+    abandon-release version ref="" *flags   # Abandon a finalized-but-unpublished release: delete draft Release + tag, close PR, delete branch (draft-only, enforced server-side)
+    changelog-preview                       # Preview the bot changelog entries the next release would synthesize (#1423)
+    finalize-release version ref="" *flags  # Finalize and publish release via GitHub Actions workflow (step 3, after testing)
+    prepare-hotfix version ref="" *flags    # Prepare a hotfix release branch cut from main (patch of the latest tag on main; #1621)
+    prepare-release version ref="" *flags   # Prepare release branch for testing (step 1)
+    promote-release version ref="" *flags   # Promote final release: GHCR :latest, publish draft GitHub Release, merge release PR (after downstream smoke-test final release)
+    publish-candidate version ref="" *flags # Publish release candidate via GitHub Actions workflow
+    pull version="latest"                   # Pull image from registry (default: latest)
+    reset-changelog                         # Reset CHANGELOG Unreleased section (after merging release to dev)
 
     [test]
-    test version="dev"                         # Run all test suites
-    test-bats                                  # Run BATS shell script tests
-    test-image version="dev"                   # Run image tests only
-    test-install                               # Run install script tests only
-    test-integration version="dev"             # Run integration tests only
-    test-renovate                              # Validate tracked Renovate configs with renovate-config-validator --strict
-    test-utils                                 # Run utils tests only
-    test-vig-utils                             # Run the vig-utils package test suite
-
-    [worktree]
-    worktree-attach issue                      # before attaching. See tests/bats/worktree.bats for integration tests. [alias: wt-attach]
-    worktree-clean mode=""                     # Default (no args): clean only stopped worktrees. Use 'all' to clean everything. [alias: wt-clean]
-    worktree-list                              # List active worktrees and their tmux sessions [alias: wt-list]
-    worktree-start issue prompt="" reviewer="" # Create a worktree for an issue, open tmux session, launch the claude CLI [alias: wt-start]
-    worktree-stop issue                        # Stop a worktree's tmux session and remove the worktree [alias: wt-stop]
+    test version="dev"                      # Run all test suites
+    test-bats                               # Run BATS shell script tests
+    test-image version="dev"                # Run image tests only
+    test-install                            # Run install script tests only
+    test-integration version="dev"          # Run integration tests only
+    test-renovate                           # Validate tracked Renovate configs with renovate-config-validator --strict
+    test-utils                              # Run utils tests only
+    test-vig-utils                          # Run the vig-utils package test suite
 
 ```
 

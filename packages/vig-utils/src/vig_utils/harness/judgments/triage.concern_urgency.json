@@ -1,0 +1,11 @@
+{
+  "type": "triage.concern_urgency",
+  "use_case": "triage-concern-urgency",
+  "kind": "choice",
+  "inputs": {
+    "finding": 4000
+  },
+  "derive": "triage",
+  "prompt": "Classify this review finding by what it is about (its concern) and how soon it must be fixed (its urgency).\n\nFinding:\n${finding}\n\nAnswer with exactly one label from this list, and nothing else:\n${labels}\n",
+  "owner_only": "never"
+}

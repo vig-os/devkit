@@ -232,8 +232,8 @@ the delivery mode above. Empty/absent resolves to the `gitflow` default:
   and tagged.
 
 The model is realized entirely at scaffold time — an anchored `dev -> main` render
-of the scaffolded workflows (`prepare-release`, `ci`, `codeql`, `sync-issues`),
-the branch-naming skill, and the pre-commit branch guard, plus a copy-exclude of
+of the scaffolded workflows (`prepare-release`, `ci`, `codeql`, `sync-issues`)
+and the pre-commit branch guard, plus a copy-exclude of
 the gitflow-only workflows (`sync-main-to-dev.yml`, `prepare-hotfix.yml` — with
 the `just prepare-hotfix` recipe dropped from `.devcontainer/justfile.gh`) —
 mirroring how `DEVKIT_MODE` is applied and
@@ -858,15 +858,41 @@ unknown keys:
 | `DEVKIT_SYNC_SCHEDULE` | Cron override (5-field) for the sync-issues schedule trigger; empty (default) => the daily `0 2 * * *` ([#1228](https://github.com/vig-os/devkit/issues/1228)) |
 | `DEVKIT_COMMIT_APP_ENVIRONMENT` | GitHub deployment environment the jobs that MINT the commit App token are bound to, so `COMMIT_APP_CLIENT_ID`/`COMMIT_APP_PRIVATE_KEY` can live as environment secrets behind a deployment branch policy instead of as org/repo secrets any branch can read; empty (default) => no binding, rendered exactly as today. Create the environment BEFORE upgrading — a bound job auto-creates an unprotected one (see [Bind the commit-App token-minting jobs to a deployment environment](#bind-the-commit-app-token-minting-jobs-to-a-deployment-environment), [#1710](https://github.com/vig-os/devkit/issues/1710)) |
 | `DEVKIT_FEATURES_DISABLED` | Comma-separated scaffold feature groups this repo opts OUT of; empty (default) => every group is scaffolded. A disabled group is never shipped and a prior scaffold's copy is pruned on upgrade (see [Scaffold feature opt-outs](#scaffold-feature-opt-outs), [#1284](https://github.com/vig-os/devkit/issues/1284)) |
+| `DEVKIT_FEATURES_ENABLED` | Comma-separated default-off scaffold feature groups this repo opts IN to (today: `harness`); empty (default) => no default-off group is scaffolded. Same parsing, round-trip and `--preview` rules as `DEVKIT_FEATURES_DISABLED`; a default-on group named here, a default-off group named in `DEVKIT_FEATURES_DISABLED`, or an unknown name aborts the scaffold (see [Scaffold feature opt-ins](#scaffold-feature-opt-ins), [#2122](https://github.com/vig-os/devkit/issues/2122)). `harness` enables the agent-delivery harness: see [Adopting the harness](#adopting-the-harness) ([#2123](https://github.com/vig-os/devkit/issues/2123)) |
 | `DEVKIT_REFS_POLICY` | Refs-line enforcement policy driving the `validate-commit-msg` hook — scaffolded **and** flake-generated ([#1434](https://github.com/vig-os/devkit/issues/1434)) — and CI's `validate-commit-range`: `chore-optional` (default/empty — only `chore` may omit `Refs:`) \| `optional` (never required) \| `required` (every type needs `Refs:`) ([#1282](https://github.com/vig-os/devkit/issues/1282)). Also renders the managed commit standard’s Refs wording and exemptions at scaffold time. Sugar over `DEVKIT_REFS_OPTIONAL_TYPES`, which wins when both are set ([#1633](https://github.com/vig-os/devkit/issues/1633)) |
 | `DEVKIT_COMMIT_TYPES` | Comma-separated FULL REPLACEMENT of the approved commit types, driving the `validate-commit-msg` hook's `--types` — scaffolded **and** flake-generated ([#1434](https://github.com/vig-os/devkit/issues/1434)) — and CI's `validate-commit-range`; empty (default) => the stock 11 types. Lowercase alphanumerics only; keep `chore`/`build` unless deliberate (bot commits — the scaffold prints a notice). `DEVKIT_REFS_POLICY=optional` mirrors this list ([#1431](https://github.com/vig-os/devkit/issues/1431)) |
 | `DEVKIT_REFS_OPTIONAL_TYPES` | Comma-separated FULL REPLACEMENT list of the commit types whose `Refs:` line is OPTIONAL, driving the `validate-commit-msg` hook — scaffolded **and** flake-generated — and CI's `validate-commit-range`; empty (default) => whatever `DEVKIT_REFS_POLICY` resolves to (`chore`). Entries must be lowercase alphanumerics AND a subset of the resolved `DEVKIT_COMMIT_TYPES`. **Wins over `DEVKIT_REFS_POLICY`** when both are set — the narrower key decides (the scaffold prints a notice); use `DEVKIT_REFS_POLICY=required` to exempt nothing ([#1633](https://github.com/vig-os/devkit/issues/1633)). The resolved list also renders the managed commit standard’s Refs wording and exemptions at scaffold time. Each exempt type also gets the issue-less `<type>/<summary>` branch form in the local guard, the flake-generated guard and CI's branch-name gate; `chore/<summary>` stays allowed under every policy, so the default is unchanged ([#1767](https://github.com/vig-os/devkit/issues/1767)) |
 | `DEVKIT_BRANCH_TYPES` | Comma-separated FULL REPLACEMENT of the issue-numbered `<type>/<issue>-<summary>` branch-type set, driving the local `validate-branch-name` guard, the flake-generated consumer surface, and CI's branch-name gate — one vig-utils validator behind all three ([#1760](https://github.com/vig-os/devkit/issues/1760)); empty (default) => the stock set (`feature,bugfix,hotfix,release,docs,test,refactor`). The `renovate/`, `worktree/`, `release/X.Y.Z` shapes are never knob-driven; the issue-less `chore/` form extends to every `DEVKIT_REFS_OPTIONAL_TYPES` type ([#1767](https://github.com/vig-os/devkit/issues/1767)). Pre-#1432 direnv consumers hand-port the flake reader (see [Commit and branch policy on the flake surface](#commit-and-branch-policy-on-the-flake-surface-direnv-consumers), [#1432](https://github.com/vig-os/devkit/issues/1432)) |
-| `DEVKIT_AUTO_UPGRADE` | Opt-out for the scaffolded `devkit-upgrade.yml` weekly schedule; empty (default) or any value but `false` keeps the auto-adoption poll on. `false` disables only the schedule — manual `workflow_dispatch` always runs ([#1296](https://github.com/vig-os/devkit/issues/1296)). The schedule never crosses a major; see [Scheduled upgrades stay within your major](#scheduled-upgrades-stay-within-your-major) ([#2131](https://github.com/vig-os/devkit/issues/2131)) |
+| `DEVKIT_AUTO_UPGRADE` | Opt-out for the scaffolded `devkit-upgrade.yml` weekly schedule; empty (default) or any value but `false` keeps the auto-adoption poll on. `false` disables only the schedule — manual `workflow_dispatch` always runs ([#1296](https://github.com/vig-os/devkit/issues/1296)). The job reads it from `.vig-os` on the branch it checks out (`dev` under gitflow, `main` under trunk). The schedule never crosses a major; see [Scheduled upgrades stay within your major](#scheduled-upgrades-stay-within-your-major) ([#2131](https://github.com/vig-os/devkit/issues/2131)) |
 | `DEVKIT_UPGRADE_EXCLUDE` | Comma-separated (whitespace-tolerant) paths the `devkit-upgrade` workflow resets before the adoption commit, so generated-doc churn never rides along in the upgrade diff; empty (default) => no exclusions ([#1296](https://github.com/vig-os/devkit/issues/1296)) |
 | `DEVKIT_FLAKE_PIN_ADVANCE` | `true` \| `false`; empty (default) or `false` => a pinned devkit flake input is never touched. `true` => an `install.sh --force` upgrade (direnv/`both`) advances a RELEASE pin (`?ref=X` or `/X`, form preserved) to the new `DEVKIT_VERSION`, atomically with `nix flake update <input>`; written back only for a non-empty value (see [`DEVKIT_VERSION` and the pinned flake `ref` move in lockstep](#devkit_version-and-the-pinned-flake-ref-move-in-lockstep), [#1752](https://github.com/vig-os/devkit/issues/1752)) |
 | `DEVKIT_LICENSE` | License the scaffold ships: `apache-2.0` (default/empty) \| `proprietary` \| `none`. `proprietary` renders an all-rights-reserved notice over an untouched Apache scaffold copy; `none` manages no `LICENSE` at all, so a delete sticks. Neither ever deletes an existing file (see [A private consumer: license and changelog](#a-private-consumer-license-and-changelog), [#1651](https://github.com/vig-os/devkit/issues/1651)) |
 | `DEVKIT_LANGUAGES` | Comma-separated (whitespace-tolerant) subset of `python,node,rust,nix` the repo DECLARES. A declaration, not a detection cache: the scaffold seeds it from detection, ADDS a newly detected language, and never removes one (see [Declared project languages](#declared-project-languages), [#1478](https://github.com/vig-os/devkit/issues/1478)) |
+
+### The managed-path list
+
+Every scaffold or upgrade run rewrites `.vig-os.managed` next to `.vig-os`
+([#2164](https://github.com/vig-os/devkit/issues/2164)). It lists the files
+devkit manages in the repo, one workspace-relative path per line after a `#`
+banner, byte-sorted: every template file the run wrote as a regular file,
+less the preserved class (the seeds and other files the repo owns after the
+first write, such as `README.md`, `justfile.project` or
+`docs/process/harness.yaml`) and the paths this run's mode, features or
+workflow model exclude, plus `justfile.devkit-docs` when the `docs` module
+wrote it. The list is read from the template, never from the working tree,
+so the repo's own files under a managed directory (its own workflows in
+`.github/workflows/`, say) are never listed, and a fresh scaffold and an
+upgrade write the same list
+([#2197](https://github.com/vig-os/devkit/issues/2197)). The `--smoke-test`
+overlay is not listed either. An upgrade that stops managing a file drops it
+from the list. Commit it like every managed file; Scaffold Drift regenerates
+it and fails on a hand edit. `harness refcheck` skips exactly these paths, because their
+links point at devkit paths the repo does not have and devkit's own CI
+checks them as source. Without the list, as in devkit itself or a repo not
+yet re-scaffolded, refcheck checks every file and says so once. With
+`--base`, refcheck reads the list at the base, like its config, so a change
+never exempts its own files: an upgrade PR that brings new managed Markdown
+has it checked until it merges.
 
 ### Declared project languages
 
@@ -941,9 +967,16 @@ The nine groups:
   config). Disabling it also removes CodeQL/Scorecard claims and accepted
   findings from managed `SECURITY.md` at scaffold time.
 - `gh-templates` — `.github/ISSUE_TEMPLATE/` and `pull_request_template.md`.
-- `skills` — every `.claude/skills/` directory except `worktree_*`.
-- `worktree` — the `.claude/skills/worktree_*` directories and
-  `.devcontainer/justfile.worktree`.
+- `skills` — every `.claude/skills/` directory except `harness_*` (the
+  `harness_*` skills belong to the default-off `harness` group below, so
+  disabling `skills` never removes them). Since 2.0.0 the template ships no
+  such directory: the 33 issue-workflow skills retired
+  ([ADR-harness §6](rfcs/ADR-harness.md#6-skills-and-retirement-2123),
+  [#2123](https://github.com/vig-os/devkit/issues/2123)). The name stays valid
+  as a tombstone; listing it prints a notice and changes nothing.
+- `worktree` — retired in 2.0.0 with the worktree pipeline (`just
+  worktree-start`, `.devcontainer/justfile.worktree` and the `worktree_*`
+  skills). Like `skills`, a valid tombstone name that ships nothing.
 - `devkit-upgrade` — the `devkit-upgrade.yml` self-polling upgrade workflow
   ([#1296](https://github.com/vig-os/devkit/issues/1296)). Disabling it (rather
   than the runtime `DEVKIT_AUTO_UPGRADE=false` knob) stops the file from shipping
@@ -959,6 +992,135 @@ The nine groups:
 
 `ci.yml` is intentionally out of scope (v1): it stays a single atomic,
 mode-aware workflow.
+
+### Scaffold feature opt-ins
+
+Every feature group has a default
+([ADR-harness §1](rfcs/ADR-harness.md#1-opt-in-mechanism),
+[#2122](https://github.com/vig-os/devkit/issues/2122)). The nine groups above
+are **default-on**: active unless listed in `DEVKIT_FEATURES_DISABLED`. A
+**default-off** group is active only when listed in `DEVKIT_FEATURES_ENABLED`,
+a comma-separated (whitespace-tolerant) key with the same rules as the opt-out
+key: an enabled group is scaffolded and stays across `--force` upgrades (the
+value round-trips in `.vig-os`, written back only when non-empty), clearing the
+key prunes the group's managed paths on the next `--force`, and `--preview`
+names the enabled set. With neither key set the scaffold is unchanged.
+
+Each group name has exactly one key that can change it, so a name in the wrong
+key aborts the scaffold instead of silently doing nothing:
+
+- a default-on group in `DEVKIT_FEATURES_ENABLED` aborts (it is already on);
+- a default-off group in `DEVKIT_FEATURES_DISABLED` aborts (it is already off);
+- a group in both keys therefore always aborts;
+- an unknown name in either key aborts.
+
+The default-off groups:
+
+- `harness` — the opt-in agent-delivery harness
+  ([ADR-harness §1](rfcs/ADR-harness.md#1-opt-in-mechanism)). Enabling it
+  scaffolds:
+  - the managed role and pass skills under `.claude/skills/harness_*`
+    ([ADR-harness §6](rfcs/ADR-harness.md#6-skills-and-retirement-2123),
+    [#2123](https://github.com/vig-os/devkit/issues/2123)): the roles
+    `harness_architect`, `harness_lead` and `harness_implementer`, and the
+    passes `harness_triage`, `harness_consolidate`, `harness_demo-review`,
+    `harness_premortem`, `harness_postmortem` and `harness_tuning`. They are
+    loaded on demand (nothing imports them into `AGENTS.md` or `CLAUDE.md`),
+    open by deferring to your `docs/process/operating-model.md`, cite numbers
+    as `harness.yaml: <key>`, and hold only the mechanics: the recipe to run,
+    the judgment type to call and the event to expect. They ship whether or
+    not `skills` is disabled;
+  - the managed `justfile.harness`: `just harness-check [base]` runs
+    `harness check`, `harness validate`, `harness render --check` and
+    `harness refcheck`, `just roadmap` runs `harness render`,
+    `just prcheck <base> <pr>` runs `harness prcheck` on the PR's body, and
+    `just ci-local <pr>` runs `harness ci-local`, the local gate of
+    [ADR-harness §5](rfcs/ADR-harness.md#5-mechanism-boundary-2121-2122). It
+    exports `HARNESS_BASE`, `HARNESS_PR` and `HARNESS_HEAD_SHA` into every
+    `gate.steps` step, and `harness-check` and `prcheck` default to them. It
+    needs a flake: in the `devcontainer` and `bare` modes it refuses (exit 2).
+    `just land <pr>` runs `harness land`: it merges a topic PR into the trunk
+    (`dev` under gitflow, `main` under trunk) only when every `gate.contexts`
+    context passed at the PR's exact head, with `--match-head-commit` and
+    `gate.merge_method`, never a release-train PR, then runs
+    `just deliver <merge sha>`. `just deliver <sha>` runs `harness deliver`,
+    the `deliver.command` hook, from a checkout of that trunk commit and with
+    your full environment, so deliver only trunk commits;
+  - **the trust boundary:** `ci-local` and `land` run the recipes, hooks and
+    flake of the PR's head with your full environment, credentials included.
+    The gate read at the base fixes only the list of steps, not what the
+    head's recipes do. Run them only on PRs whose code you would run anyway,
+    never on an untrusted fork PR; both refuse a PR whose head is in a fork;
+  - the managed `.github/workflows/harness-context.yml`: on every push to the
+    trunk it runs `harness context diff` and uploads `.harness/events.jsonl`
+    as the `harness-events` artifact, so each change to the cached context
+    prefix is recorded once, whoever merged it
+    ([ADR-harness §7](rfcs/ADR-harness.md#7-context-layout-2124)). How to lay
+    out and change the context files is in
+    [HARNESS_CONTEXT.md](HARNESS_CONTEXT.md);
+  - the seeds `docs/process/harness.yaml` (the contract-1 defaults of ADR §2),
+    `docs/process/ownership.yaml`, `docs/process/operating-model.md`,
+    `docs/tracking/milestones.yaml` and `docs/tracking/now.yaml` (its
+    `updated` date is stamped with the scaffold date), and the context seeds
+    of ADR §7: the root `AGENTS.md`, a root `CLAUDE.md` holding only
+    `@AGENTS.md`, and `docs/NOW.md` (which `harness render` rewrites). Like
+    `justfile.project` they are written once when absent and never
+    overwritten (an existing root `CLAUDE.md` stays yours), and disabling the
+    group never prunes them. A consumer that enabled `harness` before the
+    release that added the context seeds gets `docs/NOW.md` on its next
+    upgrade, stamped with the upgrade date: run `just roadmap` (`harness
+    render`) once afterwards so it shows the current state.
+
+  Two lines reach **every** consumer, enabled or not: the managed root
+  `justfile` carries `import? 'justfile.harness'` (just loads fine without the
+  file), and the managed `.gitignore` carries `.harness/`, where the `harness`
+  CLI (shipped in every install) writes its events. Disabling the group prunes
+  only the `harness_*` skill directories, `justfile.harness` and
+  `harness-context.yml`. A file at one of the group's paths that devkit did
+  not write (its first line is not a devkit banner) is the repo's own: it is
+  neither pruned nor reported. A skill directory is devkit's only when its
+  `SKILL.md` is a regular file whose line right after the YAML front matter is
+  the managed banner; a symlinked or banner-less one is the repo's own. Edits
+  inside a managed skill directory are lost on upgrade, like any managed file.
+
+  After enabling, before `just harness-check` is green:
+  - run `just roadmap` once to write the generated views;
+  - add the ADR index (`adr.index`, default `docs/adr/README.md`);
+  - pass the base that R6 and R10 compare with, e.g.
+    `just harness-check origin/dev`; without one they fail and say so.
+
+  `harness refcheck` skips the files devkit manages in the repo (for example
+  `.claude/skills/` and `.devcontainer/CHANGELOG.md`), whose relative links
+  point at devkit paths the repo does not have. It reads them from
+  `.vig-os.managed` (see [the managed-path list](#the-managed-path-list)), so
+  the default `refcheck.markdown` globs need no extra excludes. A repo
+  scaffolded before that list existed has none: refcheck then checks every
+  file and says so, and the next upgrade writes the list.
+
+The two keys and the registry defaults together are the repo's effective
+feature set. An upgrade reads both keys from `.vig-os` before it rewrites the
+file, which is how it knows which groups were active at the previous pin. The
+defaults it combines them with are **today's** registry defaults, not those of
+the pinned release: that is exact as long as no group's default flips, which
+holds for `skills` and `worktree` (default-on throughout 1.x).
+
+**Retired group paths.** Upgrading from a 1.x pin prunes the files devkit
+shipped in the retired skill directories (each `SKILL.md`, and
+`inception_explore/README.md`) and `.devcontainer/justfile.worktree`, only
+where their group was active at that pin; if you had `skills` or `worktree`
+disabled, files of yours at those paths are kept. Like every retired path, the
+prune goes by the pin, not the content: an edited copy in an active group is
+pruned too. Any other file in a retired skill directory is yours: it stays, the
+directory with it, and the upgrade names it; a directory left empty is removed,
+and nothing is followed through a symlinked directory.
+`.devcontainer/justfile.worktree` is also pruned in the container modes only.
+`.claude/agent-models.toml` and `.claude/worktrees.json` belonged to no group
+and are pruned for every 1.x pin. `--preview` lists the same deletions.
+
+While your pin is below 2.0.0, keep `skills` and `worktree` in
+`DEVKIT_FEATURES_DISABLED` until the 2.0.0 adoption is merged: from a 1.x pin
+the key is what keeps your same-named files out of the prune. From a 2.x pin it
+is a no-op you may drop; the upgrade's notice says which applies.
 
 **Preserved-class caveat.** The consumer-owned extension seams
 `release-extension.yml`, `prepare-release-extension.yml` and
@@ -1041,6 +1203,89 @@ Note that the flake-generated config only *carries* the commit-message hooks
 from devkit 1.8.0 on ([#1434](https://github.com/vig-os/devkit/issues/1434)) —
 before that a direnv consumer had no local `commit-msg` stage at all, so
 `DEVKIT_COMMIT_TYPES` / `DEVKIT_REFS_POLICY` were realized through CI only.
+
+## Adopting the harness
+
+The `harness` feature group is devkit's opt-in agent-delivery harness: the
+`harness` CLI's guards, gates and events, the role and pass skills, and the
+context layout ([ADR-harness](rfcs/ADR-harness.md),
+[#2118](https://github.com/vig-os/devkit/issues/2118)). It is default-off and
+first ships in 2.0.0. What each part does is listed under
+[Scaffold feature opt-ins](#scaffold-feature-opt-ins); this section is the
+order to adopt it in.
+
+1. **Enable the group.** Add `DEVKIT_FEATURES_ENABLED=harness` to `.vig-os`,
+   check the plan with `install.sh --preview`, then run
+   `install.sh --version <X.Y.Z> --force` on a branch (or merge the
+   `devkit-upgrade` adoption PR that carries the key). The scaffold writes the
+   managed recipes, skills and workflow, and the seeds under `docs/process/`
+   and `docs/tracking/`, plus the context seeds. A seed is written only when
+   absent and is yours from then on.
+2. **Config contract 1.** `docs/process/harness.yaml` starts with
+   `contract: 1`, the version of the config contract it is written against
+   ([ADR-harness §2](rfcs/ADR-harness.md#2-consumer-config-contract)), and
+   `version:`, your own harness version. Contract 1 is first consumable in
+   2.0.0. A change to any file in `harness_files` is a change to your harness:
+   bump `version:` and add a `changelog` line, by the rule in the seed's
+   comment. Your procedure (roles, passes, gates, branch and commit
+   conventions) lives in `docs/process/operating-model.md`; the CLI never
+   reads it.
+3. **The first green check.** Run `just roadmap` once to write the views, add
+   the ADR index (`adr.index`), then `just harness-check <base>`, e.g.
+   `just harness-check origin/dev`.
+4. **The context layout.** Follow [HARNESS_CONTEXT.md](HARNESS_CONTEXT.md):
+   [convert a root `CLAUDE.md`](HARNESS_CONTEXT.md#converting-a-non-shim-root-claudemd)
+   that is not the `@AGENTS.md` shim, and give every context directory its
+   pair (`harness context template <dir>` prints the `AGENTS.md`).
+5. **List R7 last.** Once the root files are converted and every context
+   directory has its pair, add `R7` to `refcheck.rules`, so
+   `just harness-check` keeps the layout in shape
+   ([Listing R7](HARNESS_CONTEXT.md#listing-r7)). The seeded rules omit it so
+   that enabling the group never fails a gate at once.
+6. **Gate and land.** `just prcheck <base> <pr> <head-sha>` checks a PR's body
+   and diff. `just ci-local <pr>` runs `gate.steps` at the PR's head and posts
+   `gate.local_context`; it needs the head's flake, so it refuses unless
+   `DEVKIT_MODE` is `direnv` or `both`, and a `devcontainer` or `bare`
+   consumer gates on hosted contexts only. `just land <pr>` merges a topic PR
+   into the trunk only when every `gate.contexts` context passed at its exact
+   head (running `ci-local` first when `gate.local_context` is one of them),
+   then delivers the merge commit through the `deliver.command` hook. Run
+   `just deliver <sha>` by hand only for a trunk commit. **Trust boundary:**
+   `ci-local`, `land` and `deliver` run the PR's or the trunk's recipes, hooks
+   and flake with your full environment, credentials included. Run them only
+   on PRs whose code you would run anyway, never on an untrusted fork PR;
+   `ci-local` and `land` refuse a PR whose head is in a fork.
+
+### Migrating from your own copy of the harness
+
+A repository that already runs its own copy of these guards switches in **one
+adoption PR** ([ADR-harness §8](rfcs/ADR-harness.md#8-rollout-migration-and-acceptance)):
+
+1. **Map the config** into `docs/process/harness.yaml` and
+   `docs/tracking/`:
+   - a hard-coded milestone table goes to `milestones.yaml` (under
+     `tracking.dir`);
+   - a hard-coded repository slug is deleted: the CLI reads `DEVKIT_REPO`;
+   - compare your vocabularies with the defaults, and add each extra name
+     under `tracking.vocabulary.<axis>.add` (`kinds`, `statuses`,
+     `severities`, `methods`);
+   - the agent-directory list, the doc caps, the ADR paths, the view paths and
+     the settings file R8 checks go to `context`, `adr`, `tracking.views` and
+     `refcheck.settings`;
+   - a per-PR edge-item cap kept in the ownership file moves to
+     `batch.edge_items_max_per_pr`;
+   - the delivery settings go to `deliver.settings`, and the delivery script
+     itself to `deliver.command`;
+   - set `contract: 1` and bump your harness `version:`.
+2. **Prove equivalence before deleting anything.** Replay your guards and
+   devkit's over your last 50 merged PRs (or all of them, if there are fewer)
+   plus your corpus of known bypasses. The verdicts must match; every
+   difference is either a devkit bug, fixed before you adopt, or a documented
+   contract difference.
+3. **Switch, in the same PR:** enable `harness`, delete your local tracking
+   and refcheck scripts and your `ci-local`/`land` recipes, point
+   `harness_files` at your config, and point your remaining repo-local tests
+   at `vig_utils.harness`. Your suite stays green throughout.
 
 ## What a consumer needs to know
 
@@ -1548,9 +1793,10 @@ The contract:
 A devkit release reaches a consumer through **two coupled channels** that must
 move together ([#1263](https://github.com/vig-os/devkit/issues/1263)):
 
-- **Scaffold + image** — `install.sh --force` rewrites the managed files and
-  advances `DEVKIT_VERSION` in `.vig-os` (your `flake.nix`/`.envrc`/
-  `pyproject.toml` and a populated `.devcontainer/` are preserved).
+- **Scaffold + image** — `install.sh --force --version X.Y.Z` rewrites the
+  managed files and advances `DEVKIT_VERSION` in `.vig-os` to `X.Y.Z` (your
+  `flake.nix`/`.envrc`/`pyproject.toml` and a populated `.devcontainer/` are
+  preserved). Without `--version` it re-applies the current pin.
 - **Dev-shell toolchain** (`vig-utils`, hook sets, `mkProjectShell`) — governed
   by the `vigos` input in `flake.lock`, advanced by `nix flake update vigos`.
 
@@ -1570,6 +1816,55 @@ are committed with the upgrade; a pin left behind `DEVKIT_VERSION` fails CI (see
   (Renovate's `nix` manager opens the PR); `flake.lock` is the controlling
   version document.
 
+### Upgrading to 2.0.0
+
+**What 2.0.0 removes** ([ADR-harness §6](rfcs/ADR-harness.md#6-skills-and-retirement-2123)):
+
+- the 33 issue-workflow skills under `.claude/skills/` (`issue_*`, `pr_*`,
+  `worktree_*`, `inception_*`, `code_*`, `ci_*`, `design_*`, `git_commit`,
+  `solve-and-pr`, `branch-naming`, `tdd` and `subagent-delegation`,
+  [#2123](https://github.com/vig-os/devkit/issues/2123));
+- the worktree pipeline: `just worktree-start` and the other recipes of
+  `.devcontainer/justfile.worktree`, `.claude/agent-models.toml` and
+  `.claude/worktrees.json`. Scripts that called `just worktree-start` have no
+  replacement recipe; the harness roles run as agent sessions that use
+  `just land`;
+- the `vig-utils` CLIs `resolve-branch` and `derive-branch-summary`, which
+  served only that pipeline
+  ([#2191](https://github.com/vig-os/devkit/issues/2191)).
+
+If you used them, either [adopt the harness](#adopting-the-harness) or stay on
+1.x (below).
+
+**Your upgrade prunes them only where devkit shipped them.** A skill path or
+`.devcontainer/justfile.worktree` goes only when its group (`skills` or
+`worktree`) was active at your 1.x pin. A `SKILL.md` you edited in such a group
+is still pruned: devkit shipped it. Only files you added in a retired skill
+directory, and files in a group you had disabled, are kept. The rules are
+under **Retired group paths** in
+[Scaffold feature opt-ins](#scaffold-feature-opt-ins). **If you listed `skills` or
+`worktree` in `DEVKIT_FEATURES_DISABLED`, keep them there until the 2.0.0
+adoption has merged:** while your pin is 1.x, that key is what keeps your own
+same-named files out of the prune. After that they are harmless no-ops; the
+upgrade's notice says which applies.
+
+**Crossing the major is explicit:** how, and why a scheduled run or GitHub's
+"Latest" mark never offers you 2.0.0
+([#2138](https://github.com/vig-os/devkit/issues/2138)), is in
+[Scheduled upgrades stay within your major](#scheduled-upgrades-stay-within-your-major).
+
+**To keep the schedule off meanwhile**, set `DEVKIT_AUTO_UPGRADE=false` in
+`.vig-os` **on the branch the upgrade job checks out**: `dev` under gitflow,
+`main` under trunk. The job reads the key there, which under gitflow is not
+your default branch.
+
+**1.x after 2.0.0.** Once 2.0.0 is published, devkit's release flow cannot
+publish a 1.x release: promote refuses a version below the highest published
+final release ([known limit](RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling)).
+A 1.x pin keeps working at the release it names. The 1.x maintenance policy is
+an open decision, tracked in
+[#2140](https://github.com/vig-os/devkit/issues/2140).
+
 ### Scheduled upgrades stay within your major
 
 The scaffolded `devkit-upgrade.yml` adopts devkit releases on its weekly
@@ -1578,8 +1873,7 @@ schedule only **within the major of your `DEVKIT_VERSION` pin**
 releases and picks the newest final (non-draft, non-prerelease) `X.Y.Z` with
 your major; when your pin is already at or ahead of it, the run is a no-op and
 its log names any newer major. A new devkit major therefore never arrives as a
-scheduled adoption PR: a 1.x pin keeps receiving 1.x releases after 2.0.0
-ships.
+scheduled adoption PR.
 
 **Crossing a major is an explicit step.** Run the workflow by hand
 (**Actions → Devkit Upgrade → Run workflow**, or
@@ -1589,6 +1883,24 @@ pin, the run logs a notice and the adoption PR body opens with a **Major version
 crossing** line. Read that release's notes and its section of this guide before
 merging.
 
+Outside the workflow, cross with an explicit
+`install.sh --version 2.0.0 --force` on an upgrade branch. Without
+`--version`, `install.sh --force` re-applies the `DEVKIT_VERSION` pin in your
+`.vig-os`, in every delivery mode, so it never moves you to another release,
+let alone another major
+([#2139](https://github.com/vig-os/devkit/issues/2139)). Only a repo without a
+pin (a fresh install) gets the GHCR `:latest` image, which follows the newest
+release of any major. To upgrade, always pass the version you want.
+
+**The devcontainer's update notice stays on your major's line.** The
+`version-check.sh` notice in the container ("devkit X.Y.Z is available") reads
+GitHub's `releases/latest`. While the [latest-major
+ceiling](RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling) is 1,
+2.x releases are not marked "Latest", so a 1.x devcontainer is never told about
+2.x. That is intended: a new major is adopted deliberately, by dispatching
+`devkit-upgrade.yml` with the version or by `install.sh --version <X.Y.Z>
+--force` as above, never because a notice suggested it.
+
 **When the guard takes effect.** Scheduled runs always use your **default
 branch's** copy of `devkit-upgrade.yml`, so the guard applies from the first
 scheduled run whose default-branch workflow contains it. Under trunk that is
@@ -1597,9 +1909,11 @@ gitflow the adoption PR lands on `dev`, and `main` keeps the old copy, which
 still resolves the newest release of any major, until your own next release
 from `dev` to `main`. To stay on the current major until then, set
 `DEVKIT_AUTO_UPGRADE=false`, and remove it only once `main` carries the guarded
-workflow. As a backstop for copies without the guard, devkit plans to publish
-2.x releases without marking them "latest" for a transition period
-([#2135](https://github.com/vig-os/devkit/issues/2135)).
+workflow. As a backstop for copies without the guard, devkit publishes 2.x
+releases without the GitHub "Latest" mark, so `releases/latest` stays on the
+newest 1.x until those copies are gone
+([#2135](https://github.com/vig-os/devkit/issues/2135); the exit criterion is in
+[RELEASE_CYCLE.md](RELEASE_CYCLE.md#github-latest-and-the-latest-major-ceiling)).
 
 ### Upgrade preflight guard and preview
 
@@ -2244,7 +2558,7 @@ development environment. S6 uses S4's shared validator; see the S4 pattern-file
 clarification in the [ADR Amendments](rfcs/ADR-site-agnostic-projects.md#decisions).
 Repository `.gitleaksignore` and `.gitleaks.toml` cannot suppress this hook.
 
-Linked git worktrees, including those made by `just worktree-start`, have no
+Linked git worktrees have no
 `.site/` at their root unless provisioned separately. Set `DEVKIT_LEAK_PATTERNS`
 to an absolute private file path or provide `.site/leak-patterns.toml` in each
 worktree to enable the check there.

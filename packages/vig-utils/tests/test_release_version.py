@@ -565,3 +565,109 @@ def test_console_script_is_installed() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert "--format" in proc.stdout
+
+
+# ── GitHub "Latest" mark: the latest-major ceiling (#2135) ───────────────────
+#
+# Consumer devkit-upgrade copies older than the #2131 major guard resolve
+# ``releases/latest``. A final release above the ceiling is published without
+# the "Latest" mark, so those copies keep proposing the newest release within
+# the ceiling instead of a new major.
+
+
+@pytest.mark.parametrize(
+    ("version", "ceiling", "expected"),
+    [
+        ("1.20.1", "1", True),  # within the ceiling
+        ("1.0.0", "1", True),
+        ("0.9.0", "1", True),  # below the ceiling
+        ("2.0.0", "1", False),  # a new major stays off "Latest"
+        ("2.3.4", "1", False),
+        ("2.0.0", "2", True),  # the ceiling raised
+        ("10.0.0", "9", False),  # numeric, not lexical
+    ],
+)
+def test_make_latest_honours_the_major_ceiling(
+    version: str, ceiling: str, expected: bool
+) -> None:
+    assert rv.make_latest(version, ceiling) is expected
+
+
+@pytest.mark.parametrize("version", ["1.20.0-rc1", "2.0.0-rc3", "1.2.3-alpha.1"])
+def test_make_latest_never_marks_a_prerelease(version: str) -> None:
+    assert rv.make_latest(version, "99") is False
+
+
+@pytest.mark.parametrize(
+    "version",
+    ["", "garbage", "v1.2.3", "1.2", "1.2.3.4", "01.2.3", "1.2.3 ", "１.2.3"],
+)
+def test_make_latest_fails_closed_on_a_malformed_version(version: str) -> None:
+    with pytest.raises(rv.ReleaseVersionError):
+        rv.make_latest(version, "1")
+
+
+@pytest.mark.parametrize("ceiling", ["", "one", "-1", "1.5", "01", " 1", "１"])
+def test_make_latest_fails_closed_on_a_malformed_ceiling(ceiling: str) -> None:
+    with pytest.raises(rv.ReleaseVersionError):
+        rv.make_latest("1.2.3", ceiling)
+
+
+@pytest.mark.parametrize(
+    ("version", "ceiling", "line"),
+    [
+        ("1.20.1", "1", "make_latest=true"),
+        ("2.0.0", "1", "make_latest=false"),
+        ("2.0.0", "2", "make_latest=true"),
+    ],
+)
+def test_main_make_latest_prints_the_output_without_reading_stdin(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    version: str,
+    ceiling: str,
+    line: str,
+) -> None:
+    class _ExplodingStdin:
+        def __iter__(self) -> _ExplodingStdin:
+            raise AssertionError("--make-latest must not read stdin")
+
+    monkeypatch.setattr(sys, "stdin", _ExplodingStdin())
+    rc = rv.main(
+        ["--make-latest", "--version", version, "--latest-major-ceiling", ceiling]
+    )
+    assert rc == 0
+    assert capsys.readouterr().out.splitlines() == [line]
+
+
+def test_main_make_latest_explains_a_withheld_mark(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = rv.main(["--make-latest", "--version", "2.0.0", "--latest-major-ceiling", "1"])
+    assert rc == 0
+    err = capsys.readouterr().err
+    assert err.startswith("::notice::")
+    assert "ceiling 1" in err
+
+
+@pytest.mark.parametrize(
+    ("version", "ceiling"), [("garbage", "1"), ("2.0.0", "two"), ("2.0.0", "")]
+)
+def test_main_make_latest_fails_closed(
+    capsys: pytest.CaptureFixture[str], version: str, ceiling: str
+) -> None:
+    rc = rv.main(
+        ["--make-latest", "--version", version, "--latest-major-ceiling", ceiling]
+    )
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "ERROR" in captured.err
+
+
+def test_main_make_latest_requires_a_ceiling(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = rv.main(["--make-latest", "--version", "2.0.0"])
+    assert rc == 1
+    assert "--latest-major-ceiling" in capsys.readouterr().err

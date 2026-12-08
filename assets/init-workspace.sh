@@ -200,6 +200,22 @@ PRESERVE_FILES=(
     # justfile.project): preserved here, and its contents are appended to the
     # regenerated .gitignore by render_gitignore below so they survive upgrades.
     ".gitignore.project"
+    # The harness config and procedure seeds (#2122, ADR-harness §1): written
+    # once when the default-off `harness` group is enabled, then the consumer's
+    # own. Never overwritten, and never pruned when the group is disabled — the
+    # same rule as the release-extension.yml seams.
+    "docs/process/harness.yaml"
+    "docs/process/ownership.yaml"
+    "docs/process/operating-model.md"
+    "docs/tracking/milestones.yaml"
+    "docs/tracking/now.yaml"
+    # The context seeds (#2124, ADR-harness §7): the root AGENTS.md, the root
+    # CLAUDE.md shim (only `@AGENTS.md`, so it carries no banner) and the NOW
+    # page, which `harness render` rewrites whatever it holds (no banner
+    # either). A consumer's own root CLAUDE.md is never overwritten.
+    "AGENTS.md"
+    "CLAUDE.md"
+    "docs/NOW.md"
 )
 
 # Base recipes the shipped .github/workflows/ci.yml depends on (sync, precommit,
@@ -427,6 +443,7 @@ MANIFEST_SYNC_TARGET="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_SYNC_TARGE
 MANIFEST_SYNC_SCHEDULE="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_SYNC_SCHEDULE || true)"
 MANIFEST_COMMIT_APP_ENVIRONMENT="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_COMMIT_APP_ENVIRONMENT || true)"
 MANIFEST_FEATURES_DISABLED="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_FEATURES_DISABLED || true)"
+MANIFEST_FEATURES_ENABLED="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_FEATURES_ENABLED || true)"
 MANIFEST_LICENSE="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_LICENSE || true)"
 
 MANIFEST_REFS_POLICY="$(read_manifest_value "$VIG_OS_MANIFEST" DEVKIT_REFS_POLICY || true)"
@@ -586,42 +603,120 @@ if [[ -n "$MANIFEST_COMMIT_APP_ENVIRONMENT" ]]; then
     fi
 fi
 
-# Scaffold feature opt-outs (#1284): DEVKIT_FEATURES_DISABLED is a
-# comma-separated (whitespace-tolerant, like DEVKIT_FLOATING_TAGS/CI_RUNNER)
-# subset of the eight scaffold feature groups. Parse + validate it loudly here —
-# an unknown name must abort, never silently disable nothing — into
-# DISABLED_FEATURES[], with a feature_disabled helper the copy/prune/notice
-# mechanisms below all consult. Pure `.vig-os` key (no CLI flag), so only a
-# format guard: no contradiction guard as for --mode / --workflow.
-VALID_FEATURES=(release renovate sync-issues scanning gh-templates skills worktree devkit-upgrade actionlint)
-DISABLED_FEATURES=()
-if [[ -n "$MANIFEST_FEATURES_DISABLED" ]]; then
-    IFS=',' read -ra _raw_features <<< "$MANIFEST_FEATURES_DISABLED"
-    for _feat in "${_raw_features[@]}"; do
-        # Trim surrounding whitespace (leading + trailing).
-        _feat="${_feat#"${_feat%%[![:space:]]*}"}"
-        _feat="${_feat%"${_feat##*[![:space:]]}"}"
-        [[ -z "$_feat" ]] && continue
-        _valid_feat=false
-        for _v in "${VALID_FEATURES[@]}"; do
-            [[ "$_feat" == "$_v" ]] && { _valid_feat=true; break; }
-        done
-        if [[ "$_valid_feat" != "true" ]]; then
-            echo "Error: Invalid DEVKIT_FEATURES_DISABLED in $VIG_OS_MANIFEST: $_feat (expected a comma-separated subset of: release, renovate, sync-issues, scanning, gh-templates, skills, worktree, devkit-upgrade, actionlint)" >&2
-            exit 1
-        fi
-        DISABLED_FEATURES+=("$_feat")
-    done
-fi
+# Scaffold feature-group registry (#1284, #2122; ADR-harness §1): every group
+# with its default. A default-on group is active unless listed in
+# DEVKIT_FEATURES_DISABLED; a default-off group is active only when listed in
+# DEVKIT_FEATURES_ENABLED. Both keys are comma-separated and whitespace-tolerant
+# (like DEVKIT_FLOATING_TAGS/CI_RUNNER), parsed and validated loudly here into
+# DISABLED_FEATURES[] / ENABLED_FEATURES[]: an unknown name aborts, and so does a
+# name in the key that cannot change it (a default-on group in ENABLED, a
+# default-off group in DISABLED, so also any group in both). Each name has
+# exactly one meaningful key, and a typo can never silently do nothing. Pure
+# `.vig-os` keys (no CLI flag), so only a format guard: no contradiction guard
+# as for --mode / --workflow. One `name:default` word per group; the consumer
+# matrix (scripts/consumer-matrix/render-cell.sh) reads this line verbatim.
+FEATURE_GROUPS=(release:on renovate:on sync-issues:on scanning:on gh-templates:on skills:on worktree:on devkit-upgrade:on actionlint:on harness:off)
 
-# True when scaffold feature group $1 is in DISABLED_FEATURES (#1284).
-feature_disabled() {
-    local name="$1" f
-    for f in "${DISABLED_FEATURES[@]}"; do
+# Print, one per line, the registered groups whose default is $1 (on | off), in
+# registry order.
+feature_groups_by_default() {
+    local want="$1" entry
+    for entry in "${FEATURE_GROUPS[@]}"; do
+        [[ "${entry##*:}" == "$want" ]] && printf '%s\n' "${entry%%:*}"
+    done
+    return 0
+}
+
+# Print the default (on | off) of registered group $1; fail for an unknown name.
+feature_default() {
+    local name="$1" entry
+    for entry in "${FEATURE_GROUPS[@]}"; do
+        [[ "${entry%%:*}" == "$name" ]] && { printf '%s\n' "${entry##*:}"; return 0; }
+    done
+    return 1
+}
+
+# Validate manifest key $1 (raw value $2), which may name only groups whose
+# default is $3, and print its group names one per line. Fails (after an error
+# on stderr) on an unknown name or a group whose default makes this key
+# meaningless for it; the caller aborts the scaffold.
+parse_feature_list() {
+    local key="$1" raw="$2" want="$3" feat default expected
+    local -a raw_features
+    [[ -n "$raw" ]] || return 0
+    expected="$(feature_groups_by_default "$want" | paste -sd, - | sed 's/,/, /g')"
+    IFS=',' read -ra raw_features <<< "$raw"
+    for feat in "${raw_features[@]}"; do
+        # Trim surrounding whitespace (leading + trailing).
+        feat="${feat#"${feat%%[![:space:]]*}"}"
+        feat="${feat%"${feat##*[![:space:]]}"}"
+        [[ -z "$feat" ]] && continue
+        if ! default="$(feature_default "$feat")"; then
+            echo "Error: Invalid $key in $VIG_OS_MANIFEST: $feat (expected a comma-separated subset of: $expected)" >&2
+            return 1
+        fi
+        if [[ "$default" != "$want" ]]; then
+            if [[ "$default" == "on" ]]; then
+                echo "Error: Invalid $key in $VIG_OS_MANIFEST: '$feat' in $key is a default-on feature group, active unless listed in DEVKIT_FEATURES_DISABLED; naming it here would do nothing (#2122)." >&2
+            else
+                echo "Error: Invalid $key in $VIG_OS_MANIFEST: '$feat' in $key is a default-off feature group, active only when listed in DEVKIT_FEATURES_ENABLED; naming it here would do nothing (#2122)." >&2
+            fi
+            return 1
+        fi
+        printf '%s\n' "$feat"
+    done
+}
+
+DISABLED_FEATURES=()
+ENABLED_FEATURES=()
+_features="$(parse_feature_list DEVKIT_FEATURES_DISABLED "$MANIFEST_FEATURES_DISABLED" on)" || exit 1
+while IFS= read -r _feat; do
+    [[ -n "$_feat" ]] && DISABLED_FEATURES+=("$_feat")
+done <<< "$_features"
+_features="$(parse_feature_list DEVKIT_FEATURES_ENABLED "$MANIFEST_FEATURES_ENABLED" off)" || exit 1
+while IFS= read -r _feat; do
+    [[ -n "$_feat" ]] && ENABLED_FEATURES+=("$_feat")
+done <<< "$_features"
+
+# True when scaffold feature group $1 is active (#2122): a default-on group not
+# in DISABLED_FEATURES, or a default-off group in ENABLED_FEATURES. Both lists
+# come from the tree's `.vig-os` as read BEFORE the template overwrite (and
+# written back unchanged), so during an upgrade this is also the answer to
+# "was group $1 active at the previous pin" that the group-guarded retirement
+# prune needs (retired_group_paths, ADR-harness §6). That answer is the
+# manifest keys plus TODAY's registry defaults, not the defaults of the pinned
+# release: correct as long as no group's default ever flips (`skills` and
+# `worktree` were default-on throughout 1.x). A group whose default flips must
+# have its effective set recorded in the manifest first. An unregistered name
+# is never active.
+feature_active() {
+    local name="$1" default f
+    default="$(feature_default "$name")" || return 1
+    if [[ "$default" == "on" ]]; then
+        for f in "${DISABLED_FEATURES[@]}"; do
+            [[ "$f" == "$name" ]] && return 1
+        done
+        return 0
+    fi
+    for f in "${ENABLED_FEATURES[@]}"; do
         [[ "$f" == "$name" ]] && return 0
     done
     return 1
 }
+
+# Groups that 2.0.0 retired (#2123, ADR-harness §6): tombstones that stay valid
+# names, because an unknown name aborts the scaffold and manifests still list
+# them. They ship nothing; their 1.x paths are pruned by retired_group_paths,
+# and notice_retired_feature_groups (below version_lt) says so.
+RETIRED_FEATURE_GROUPS=(skills worktree)
+
+# Every registered group that is NOT active, in registry order: the set whose
+# paths the copy-exclude, the --preview DELETIONS report and the post-copy prune
+# withhold. With neither key set this is exactly the default-off groups.
+INACTIVE_FEATURES=()
+while IFS= read -r _feat; do
+    feature_active "$_feat" || INACTIVE_FEATURES+=("$_feat")
+done < <(for _entry in "${FEATURE_GROUPS[@]}"; do printf '%s\n' "${_entry%%:*}"; done)
 
 # Workflows that exist only under the gitflow workflow model (#1205): the
 # long-lived dev branch's sync bridge, and the hotfix lane that cuts a release
@@ -648,7 +743,7 @@ trunk_excluded() {
 # sync-issues.yml, so DEVKIT_SYNC_TARGET / DEVKIT_SYNC_SCHEDULE have nothing to
 # steer. Warn (never abort — the keys are inert, not invalid) so the combination
 # is not silently confusing.
-if feature_disabled sync-issues && [[ -n "$MANIFEST_SYNC_TARGET" || -n "$MANIFEST_SYNC_SCHEDULE" ]]; then
+if ! feature_active sync-issues && [[ -n "$MANIFEST_SYNC_TARGET" || -n "$MANIFEST_SYNC_SCHEDULE" ]]; then
     echo "Notice: sync-issues feature disabled (DEVKIT_FEATURES_DISABLED); DEVKIT_SYNC_TARGET/DEVKIT_SYNC_SCHEDULE will have no effect (#1284)." >&2
 fi
 
@@ -656,7 +751,7 @@ fi
 # (#1424), rendered into release-core.yml — which a disabled release group
 # prunes. The mirror then never reaches the trunk and the trunk's archive
 # freezes at the switch. A legitimate interim choice, so warn, never abort.
-if feature_disabled release && ! feature_disabled sync-issues && [[ -n "$MANIFEST_SYNC_TARGET" ]]; then
+if ! feature_active release && feature_active sync-issues && [[ -n "$MANIFEST_SYNC_TARGET" ]]; then
     echo "Notice: DEVKIT_SYNC_TARGET mirror has no fold-back — the release feature is disabled (DEVKIT_FEATURES_DISABLED), so the mirror is never merged back and the trunk's issue/PR archive stops updating (#1758)." >&2
 fi
 
@@ -1944,12 +2039,16 @@ render_license() {
     echo "Rendered the proprietary LICENSE (DEVKIT_LICENSE=proprietary, #1651)."
 }
 
-# Feature opt-outs (#1284): expand a disabled feature group into its
-# transfer-root rel-paths — the SSoT feature->path map. The skills/worktree
+# Feature groups (#1284, #2122): expand a feature group into its
+# transfer-root rel-paths — the SSoT feature->path map. The skill-carrying
 # groups are enumerated from the template tree at runtime (the filesystem is the
-# SSoT; skills = every .claude/skills/* dir EXCEPT worktree_*, worktree = the
-# worktree_* dirs plus the optional justfile.worktree import), so the ~24 skill
-# names are never hardcoded. A directory entry (an ISSUE_TEMPLATE or skill dir)
+# SSoT; skills = every .claude/skills/* dir EXCEPT harness_*, harness = the
+# harness_* dirs), so the skill names are never hardcoded. Each skill dir
+# belongs to exactly one group: `skills` excludes harness_* explicitly (#2123,
+# ADR-harness §6), so a repo with `skills` disabled keeps the harness skills,
+# and a repo with `harness` not enabled never gets them. Since 2.0.0 the
+# template ships no `skills` dir and nothing of `worktree` (tombstones, see
+# RETIRED_FEATURE_GROUPS). A directory entry (an ISSUE_TEMPLATE or skill dir)
 # covers its whole subtree for the copy-exclude + preview classifier below.
 feature_paths() {
     local feature="$1" d name
@@ -1995,16 +2094,12 @@ feature_paths() {
             for d in "$TEMPLATE_DIR"/.claude/skills/*/; do
                 [[ -d "$d" ]] || continue
                 name="$(basename "$d")"
-                [[ "$name" == worktree_* ]] && continue
+                [[ "$name" == harness_* ]] && continue
                 printf '%s\n' ".claude/skills/$name"
             done
             ;;
         worktree)
-            for d in "$TEMPLATE_DIR"/.claude/skills/worktree_*/; do
-                [[ -d "$d" ]] || continue
-                printf '%s\n' ".claude/skills/$(basename "$d")"
-            done
-            printf '%s\n' ".devcontainer/justfile.worktree"
+            # Retired in 2.0.0 (#2123): ships nothing.
             ;;
         devkit-upgrade)
             printf '%s\n' \
@@ -2018,7 +2113,73 @@ feature_paths() {
             printf '%s\n' \
                 ".github/actionlint.yaml"
             ;;
+        harness)
+            # Default-off (#2122, ADR-harness §1): the role and pass skills
+            # (#2123, §6), the managed recipes, which the root justfile imports
+            # unconditionally with `import?`, the context-measurement workflow
+            # (#2124, §7), and the preserved-class seeds (PRESERVE_FILES). The
+            # `.harness/` ignore line is unconditional, in the managed
+            # .gitignore template.
+            for d in "$TEMPLATE_DIR"/.claude/skills/harness_*/; do
+                [[ -d "$d" ]] || continue
+                printf '%s\n' ".claude/skills/$(basename "$d")"
+            done
+            printf '%s\n' \
+                "justfile.harness" \
+                ".github/workflows/harness-context.yml" \
+                "docs/process/harness.yaml" \
+                "docs/process/ownership.yaml" \
+                "docs/process/operating-model.md" \
+                "docs/tracking/milestones.yaml" \
+                "docs/tracking/now.yaml" \
+                "AGENTS.md" \
+                "CLAUDE.md" \
+                "docs/NOW.md"
+            ;;
     esac
+}
+
+# True when the leftover rel-path $2 of INACTIVE feature group $1 is devkit's to
+# prune or report (#2122). A default-on group shipped its paths to every
+# consumer that had not disabled it, so a leftover is devkit's. A default-off
+# group shipped them only to a consumer that once enabled it, and its names
+# (justfile.harness, docs/process/harness.yaml) are names a repo that never
+# enabled it may already use for files of its own. So for a default-off group a
+# leftover is devkit's only when it is a regular file whose first line is the
+# provenance banner every file the scaffold writes there opens with ("Managed
+# by" / "Seeded by vigOS devkit", hash or HTML comment). Anything else — a
+# banner-less file, a symlink, a directory — is the consumer's: neither pruned
+# nor reported. The --preview DELETIONS report and the post-copy prune both
+# consult this, so they never disagree.
+#
+# A skill directory (.claude/skills/harness_*, #2123) has no first line of its
+# own: it is devkit's only when it is a real directory whose SKILL.md is a
+# regular file carrying the managed banner in the slot the sync stamps it into,
+# the line right after the YAML front matter (scripts/transforms.py). The whole
+# directory is then pruned, as a disabled default-on group's skill dir is.
+inactive_feature_owns() {
+    local path="$WORKSPACE_DIR/$2"
+    [[ "$(feature_default "$1")" == "on" ]] && return 0
+    if [[ "$2" == .claude/skills/* ]]; then
+        managed_skill_dir "$path"
+        return
+    fi
+    [[ -f "$path" && ! -L "$path" ]] || return 1
+    head -n 1 "$path" | grep -qE '^(# |<!-- )(Managed|Seeded) by vigOS devkit'
+}
+
+# True when $1 is a real directory whose SKILL.md (a regular file, not a
+# symlink) opens with YAML front matter directly followed by the managed banner
+# line. A banner anywhere else is quoted text, not provenance. CRLF line ends
+# are read as LF, as the first-line banner match of a plain file tolerates them.
+managed_skill_dir() {
+    local skill="$1/SKILL.md"
+    [[ -d "$1" && ! -L "$1" && -f "$skill" && ! -L "$skill" ]] || return 1
+    awk '{ sub(/\r$/, "") }
+         NR == 1 { if ($0 != "---") exit; next }
+         !closed { if ($0 == "---") closed = 1; next }
+         { found = ($0 ~ /^<!-- Managed by vigOS devkit/); exit }
+         END { exit !found }' "$skill"
 }
 
 # ── retired scaffold paths (#1348) ────────────────────────────────────────────
@@ -2056,6 +2217,41 @@ retired_paths() {
     # Per-PR changelog pipeline replaced by release-time synthesis (#1423).
     printf '%s\n' '1.8.0 .github/workflows/renovate-changelog-build.yml'
     printf '%s\n' '1.8.0 .github/workflows/renovate-changelog-commit.yml'
+    # The worktree pipeline's config, shipped to every consumer whatever its
+    # feature set (#2123, ADR-harness §6).
+    printf '%s\n' '2.0.0 .claude/agent-models.toml'
+    printf '%s\n' '2.0.0 .claude/worktrees.json'
+}
+
+# Retired paths that belonged to a feature group, one `<version> <group> <path>`
+# row each (#2123, ADR-harness §6). Not plain retired_paths() entries: a
+# consumer that had the group disabled was never shipped them, so a same-named
+# path there is its own. retired_prune_paths prunes a row only when the group
+# was active at the previous pin (feature_active). Like justfile.base, a
+# `.devcontainer/` row is also mode-guarded: a direnv or bare consumer's own
+# `.devcontainer/` is never touched (#738).
+#
+# A skill row names a FILE, never the directory: the prune removes only what
+# devkit shipped, so a file the consumer added inside a retired skill dir is
+# kept, and with it the dir (retired_skill_dir_outcomes). Every 1.x release
+# shipped exactly `SKILL.md` in each of these dirs, plus `README.md` in
+# `inception_explore`.
+retired_group_paths() {
+    local name
+    # The issue-workflow skills (owner decision 2026-12-06).
+    for name in branch-naming ci_check ci_fix code_debug code_execute \
+        code_review code_tdd code_verify design_brainstorm design_plan \
+        git_commit inception_architect inception_explore inception_plan \
+        inception_scope issue_claim issue_create issue_triage pr_create \
+        pr_post-merge pr_solve solve-and-pr subagent-delegation tdd; do
+        printf '2.0.0 skills .claude/skills/%s/SKILL.md\n' "$name"
+    done
+    printf '%s\n' '2.0.0 skills .claude/skills/inception_explore/README.md'
+    # The worktree pipeline (owner decision 2026-12-07).
+    for name in ask brainstorm ci-check ci-fix execute plan pr solve-and-pr verify; do
+        printf '2.0.0 worktree .claude/skills/worktree_%s/SKILL.md\n' "$name"
+    done
+    printf '%s\n' '2.0.0 worktree .devcontainer/justfile.worktree'
 }
 
 # True (0) when semver $1 is STRICTLY lower than $2. Prerelease-aware in the one
@@ -2098,31 +2294,170 @@ version_lt() {
 #    never be both retired and current, and if that invariant ever breaks the
 #    upgrade must not delete a file it is about to write;
 #  - the path is not consumer-owned (PRESERVE_FILES).
+# A retired_group_paths row has two more: its group was active at the previous
+# pin, and a `.devcontainer/` row is pruned in the container modes only.
 retired_prune_paths() {
-    local ver path
+    local ver group path
     [[ -n "$PREVIOUS_PIN" ]] || return 0
     [[ "$PREVIOUS_PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || return 0
     while read -r ver path; do
-        [[ -n "$ver" && -n "$path" ]] || continue
-        version_lt "$PREVIOUS_PIN" "$ver" || continue
-        path_present "$WORKSPACE_DIR/$path" || continue
-        [[ ! -e "$TEMPLATE_DIR/$path" ]] || continue
-        if ! is_preserved_file "$path"; then
-            printf '%s\n' "$path"
-        fi
+        retired_path_due "$ver" "$path" && printf '%s\n' "$path"
     done < <(retired_paths)
+    while read -r ver group path; do
+        feature_active "$group" || continue
+        if [[ "$path" == .devcontainer/* ]] \
+            && [[ "$MODE" == "direnv" || "$MODE" == "bare" ]]; then
+            continue
+        fi
+        retired_path_due "$ver" "$path" && printf '%s\n' "$path"
+    done < <(retired_group_paths)
+    return 0
 }
 
-# Feature opt-outs (#1284): append each disabled feature's paths to
+# True when retired path $2 (retired in version $1) is due for the prune: the
+# version, presence, template and PRESERVE_FILES gates of retired_prune_paths.
+# A path under a symlinked directory is never due: the prune must not reach
+# through a link into whatever the consumer pointed it at.
+retired_path_due() {
+    local ver="$1" path="$2"
+    [[ -n "$ver" && -n "$path" ]] || return 1
+    version_lt "$PREVIOUS_PIN" "$ver" || return 1
+    under_symlinked_dir "$path" && return 1
+    path_present "$WORKSPACE_DIR/$path" || return 1
+    [[ ! -e "$TEMPLATE_DIR/$path" ]] || return 1
+    ! is_preserved_file "$path"
+}
+
+# True when a parent directory of workspace rel-path $1 is a symlink.
+under_symlinked_dir() {
+    local dir="${1%/*}"
+    [[ "$dir" == "$1" ]] && return 1
+    while :; do
+        [[ -L "$WORKSPACE_DIR/$dir" ]] && return 0
+        [[ "$dir" == */* ]] || return 1
+        dir="${dir%/*}"
+    done
+}
+
+# What the prune leaves of each retired skill dir it touches, given the pruned
+# paths (retired_prune_paths) as arguments: `emptied <dir>` when the dir holds
+# nothing but pruned files (and empty dirs), so it goes too; otherwise one
+# `left <path>` per file that stays, the consumer's own. Shared by the
+# --preview report and the executor, so the two cannot disagree.
+retired_skill_dir_outcomes() {
+    local -A pruned=() seen=()
+    local p dir entry rel
+    local -a left
+    for p in "$@"; do pruned["$p"]=1; done
+    for p in "$@"; do
+        [[ "$p" == .claude/skills/*/* ]] || continue
+        dir="${p%/*}"
+        [[ -z "${seen[$dir]:-}" ]] || continue
+        seen["$dir"]=1
+        left=()
+        while IFS= read -r -d '' entry; do
+            rel="${entry#"$WORKSPACE_DIR"/}"
+            [[ -n "${pruned[$rel]:-}" ]] || left+=("$rel")
+        done < <(find "$WORKSPACE_DIR/$dir" -mindepth 1 ! -type d -print0 | sort -z)
+        if ((${#left[@]} == 0)); then
+            printf 'emptied %s\n' "$dir"
+        else
+            printf 'left %s\n' "${left[@]}"
+        fi
+    done
+}
+
+# The tombstone notice (#2123). While the pin is below 2.0.0 the key is what
+# keeps a consumer's own files at the retired paths out of the prune: dropping
+# it before this adoption merges would let the next upgrade from the 1.x pin
+# delete them. From a 2.x pin it is a plain no-op, and without a readable pin
+# the prune deletes nothing (retired_prune_paths), so the key guards nothing.
+notice_retired_feature_groups() {
+    local feat why
+    for feat in "${DISABLED_FEATURES[@]}"; do
+        _in_list "$feat" "${RETIRED_FEATURE_GROUPS[@]}" || continue
+        why="Note: feature group '$feat' retired in 2.0.0 and ships nothing;"
+        if [[ ! "$PREVIOUS_PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "$why DEVKIT_FEATURES_DISABLED=$feat is a no-op you may drop: without a readable devkit pin nothing is pruned (#2123)."
+        elif version_lt "$PREVIOUS_PIN" 2.0.0; then
+            echo "$why keep DEVKIT_FEATURES_DISABLED=$feat until this upgrade is merged: it protects your same-named files (#2123)."
+        else
+            echo "$why DEVKIT_FEATURES_DISABLED=$feat is a no-op you may drop (#2123)."
+        fi
+    done
+}
+notice_retired_feature_groups
+
+# Feature groups (#1284, #2122): append each inactive group's paths to
 # MODE_CONFIG_EXCLUDES, which both the --preview ADDED classifier and the rsync
-# copy consult — so a disabled feature is never shipped and never advertised.
+# copy consult — so an inactive group (a disabled default-on group, or a
+# default-off group not enabled) is never shipped and never advertised.
 # The post-copy prune + DELETIONS report (with the preserved-class carve-out)
 # handle a pre-existing copy left by an earlier scaffold.
-for _feat in "${DISABLED_FEATURES[@]}"; do
+for _feat in "${INACTIVE_FEATURES[@]}"; do
     while IFS= read -r _p; do
         [[ -n "$_p" ]] && MODE_CONFIG_EXCLUDES+=("$_p")
     done < <(feature_paths "$_feat")
 done
+
+# True when template rel-path $1 is one the copy skips for this run's mode,
+# config, feature set or workflow model (MODE_CONFIG_EXCLUDES, a directory entry
+# covering its subtree, plus the trunk-only excludes). A consumer file at such a
+# path is the consumer's: the --preview ADDED report and the managed-path list
+# both skip it.
+copy_excluded() {
+    local rel="$1" excl
+    for excl in "${MODE_CONFIG_EXCLUDES[@]}"; do
+        [[ "$rel" == "$excl" || "$rel" == "$excl"/* ]] && return 0
+    done
+    trunk_excluded "$rel"
+}
+
+# ── managed-path list (#2164) ─────────────────────────────────────────────────
+# MANAGED_LIST records, after every scaffold or upgrade, the paths this run
+# manages: the template files that landed as regular files, minus the preserved
+# class (PRESERVE_FILES, which the consumer owns after the first write) and the
+# copy-excluded paths above, plus the docs module's justfile.devkit-docs when
+# devkit wrote it. One workspace-relative path per line, byte-sorted, after a
+# banner comment; every run rewrites it, so a path an upgrade stops managing
+# drops out. `harness refcheck` skips exactly these paths (ADR-harness §5). The
+# list names itself and .vig-os nowhere: both are scaffold state.
+#
+# The list is a function of the template, mode, feature groups, workflow model
+# and preserve/exclude rules only, so a fresh scaffold and an upgrade agree and
+# Scaffold Drift (which re-runs `--force` without `--smoke-test`) reproduces it
+# byte for byte. Two consequences (#2197): the walk reads the template, never
+# the working tree, so a consumer's own file under a managed directory (say
+# .github/workflows/) is never listed; and the --smoke-test overlay is never
+# listed either. The overlay is the smoke fixture's own content, layered on by
+# a flag the drift re-run does not pass, so listing it made every smoke deploy
+# fail Scaffold Drift.
+MANAGED_LIST=".vig-os.managed"
+
+emit_managed_paths() {
+    local rel dest
+    while IFS= read -r -d '' dest; do
+        rel="${dest#"$WORKSPACE_DIR"/}"
+        [[ "$rel" == ".vig-os" || "$rel" == "$MANAGED_LIST" ]] && continue
+        is_preserved_file "$rel" && continue
+        copy_excluded "$rel" && continue
+        # Invariant, not a filter in use today: every path a post-copy
+        # prune removes is already copy-excluded or preserved. It keeps a
+        # future prune without a copy exclude from listing a missing file.
+        [[ -f "$dest" && ! -L "$dest" ]] && printf '%s\n' "$rel"
+    done < <(emit_template_candidates "$TEMPLATE_DIR" -type f)
+    if [[ -f "$WORKSPACE_DIR/justfile.devkit-docs" ]] && ! docs_recipes_consumer_owned; then
+        printf '%s\n' "justfile.devkit-docs"
+    fi
+}
+
+write_managed_list() {
+    {
+        printf '%s\n' "# Managed by vigOS devkit — regenerated on every scaffold; do not edit."
+        printf '%s\n' "# The files devkit manages in this repo, one per line; harness refcheck skips them."
+        emit_managed_paths | LC_ALL=C sort -u
+    } > "$WORKSPACE_DIR/$MANAGED_LIST"
+}
 
 # Rewrite the scaffolded workspace from the gitflow default shape (long-lived
 # `dev` + `main` + sync-main-to-dev.yml) to the trunk shape (`main` only) when
@@ -2280,17 +2615,6 @@ render_workflow_model() {
     if [[ -f "$du" ]]; then
         sed -i -E 's|^([[:space:]]*ref:) dev$|\1 main|' "$du"
         sed -i -E 's|^([[:space:]]*BASE:) dev$|\1 main|' "$du"
-    fi
-
-    # branch-naming SKILL.md — base-branch default dev -> main. (Single-quoted
-    # sed so the Markdown backticks stay literal; the `chore/sync-main-to-dev`
-    # example on another line is a branch NAME, not a base default, and stays.)
-    local skill="$WORKSPACE_DIR/.claude/skills/branch-naming/SKILL.md"
-    if [[ -f "$skill" ]]; then
-        # shellcheck disable=SC2016  # literal Markdown backticks, not command substitution
-        sed -i 's|fall back to `dev`|fall back to `main`|' "$skill"
-        # shellcheck disable=SC2016  # literal Markdown backticks, not command substitution
-        sed -i 's|use `dev` as|use `main` as|' "$skill"
     fi
 
     # .pre-commit-config.yaml is NOT touched here: it is a PRESERVED file, so a
@@ -2754,7 +3078,7 @@ render_branch_guard_model() {
 # next --force. Idempotent either way: a second run finds no sentinels.
 render_actionlint_optout() {
     local pc tmp
-    feature_disabled actionlint || return 0
+    feature_active actionlint && return 0
     pc="$(precommit_render_target)" || return 0
     grep -qE '^[[:space:]]*# >>> devkit:actionlint([[:space:]]|$)' "$pc" || return 0
 
@@ -3220,7 +3544,7 @@ insert_missing_hook_blocks() {
     while read -r ver hook feat; do
         [[ -n "$ver" && -n "$hook" ]] || continue
         version_lt "$PREVIOUS_PIN" "$ver" || continue
-        if [[ -n "$feat" ]] && feature_disabled "$feat"; then
+        if [[ -n "$feat" ]] && ! feature_active "$feat"; then
             continue
         fi
         if grep -qE "^[[:space:]]*-[[:space:]]+id:[[:space:]]+${hook}[[:space:]]*\$" "$pc"; then
@@ -3370,7 +3694,7 @@ reconcile_preserved_hooks() {
 # restores the recipes. Idempotent either way: a second run finds no sentinels.
 render_release_optout() {
     local jg
-    feature_disabled release || return 0
+    feature_active release && return 0
     jg="$WORKSPACE_DIR/.devcontainer/justfile.gh"
     [[ -f "$jg" ]] || return 0
     grep -qE '^[[:space:]]*# >>> devkit:release([[:space:]]|$)' "$jg" || return 0
@@ -3452,10 +3776,10 @@ render_commit_standard() {
 render_security_practices() {
     local doc="$WORKSPACE_DIR/SECURITY.md"
     [[ -f "$doc" ]] || return 0
-    if feature_disabled renovate; then
+    if ! feature_active renovate; then
         sed -i '/^- Renovate monitors dependencies/d' "$doc"
     fi
-    feature_disabled scanning || return 0
+    feature_active scanning && return 0
     sed -i \
         -e '/^- OpenSSF Scorecard runs weekly/d' \
         -e '/^- CodeQL static analysis scans/d' \
@@ -3556,21 +3880,11 @@ if [[ "$FORCE" == "true" ]]; then
         # so --preview never lists them as ADDED. SSoT: MODE_CONFIG_EXCLUDES, also
         # consumed by the rsync copy below; a directory entry (.devcontainer)
         # matches its whole subtree.
-        skip_excluded=false
-        for excl in "${MODE_CONFIG_EXCLUDES[@]}"; do
-            if [[ "$rel_path" == "$excl" || "$rel_path" == "$excl"/* ]]; then
-                skip_excluded=true
-                break
-            fi
-        done
-        if [[ "$skip_excluded" == "true" ]]; then
-            continue
-        fi
         # trunk workflow model (#1205): the gitflow-only workflows are
-        # copy-excluded, so they never land in a trunk workspace — keep the
+        # copy-excluded too, so they never land in a trunk workspace — keep the
         # report truthful (a leftover copy on a gitflow->trunk upgrade is
-        # listed under DELETIONS).
-        if trunk_excluded "$rel_path"; then
+        # listed under DELETIONS). Both checks live in copy_excluded.
+        if copy_excluded "$rel_path"; then
             continue
         fi
         # Devcontainer and bare modes prune the flake.nix/.envrc stubs they would
@@ -3653,9 +3967,10 @@ if [[ "$FORCE" == "true" ]]; then
     # left-in-place notice instead (preview only — the post-copy prune echoes it
     # on a real --force run). sync-main-to-dev.yml is skipped when trunk already
     # listed it, so a trunk + release-disabled upgrade reports it exactly once.
-    for _feat in "${DISABLED_FEATURES[@]}"; do
+    for _feat in "${INACTIVE_FEATURES[@]}"; do
         while IFS= read -r _p; do
             [[ -n "$_p" && -e "$WORKSPACE_DIR/$_p" ]] || continue
+            inactive_feature_owns "$_feat" "$_p" || continue
             if [[ "$WORKFLOW_MODEL" == "trunk" \
                 && "$_p" == ".github/workflows/sync-main-to-dev.yml" ]]; then
                 continue
@@ -3671,10 +3986,20 @@ if [[ "$FORCE" == "true" ]]; then
 
     # Retired scaffold paths (#1348): shipped by the consumer's old devkit,
     # managed by no current mechanism. Reported like every other deletion so
-    # --preview shows them before anything is touched.
+    # --preview shows them before anything is touched. A retired skill dir the
+    # prune empties is listed too; a consumer file left in one is preserved.
+    _retired=()
     while IFS= read -r _p; do
-        [[ -n "$_p" ]] && DELETIONS+=("$_p (retired scaffold path — #1348)")
+        [[ -n "$_p" ]] || continue
+        _retired+=("$_p")
+        DELETIONS+=("$_p (retired scaffold path — #1348)")
     done < <(retired_prune_paths)
+    while read -r _outcome _p; do
+        case "$_outcome" in
+            emptied) DELETIONS+=("$_p/ (retired skill dir, emptied — #2123)") ;;
+            left) PRESERVED+=("$_p (yours, kept in a retired skill dir — #2123)") ;;
+        esac
+    done < <(retired_skill_dir_outcomes ${_retired[@]+"${_retired[@]}"})
 
     # Show preserved files
     if [[ ${#PRESERVED[@]} -gt 0 ]]; then
@@ -3751,6 +4076,11 @@ if [[ "$FORCE" == "true" ]]; then
             echo ""
             echo "Disabled features (DEVKIT_FEATURES_DISABLED): ${DISABLED_FEATURES[*]}"
         fi
+        # Default-off groups opted into (#2122): reported like the disabled set.
+        if [[ ${#ENABLED_FEATURES[@]} -gt 0 ]]; then
+            echo ""
+            echo "Enabled features (DEVKIT_FEATURES_ENABLED): ${ENABLED_FEATURES[*]}"
+        fi
         # License selection (#1651): the copy-exclude keeps LICENSE out of the
         # classified listings above, so the preview must say what the run will
         # actually do to it — `proprietary` CREATES or REPLACES a file, and a
@@ -3778,7 +4108,7 @@ if [[ "$FORCE" == "true" ]]; then
             echo ""
             echo "Workflow model: trunk — the release workflows are rendered from the"
             echo "dev base to main (prepare-release/ci/codeql/sync-issues), along with"
-            echo "the branch-naming skill and the pre-commit branch guard."
+            echo "the pre-commit branch guard."
         fi
         # Preserved hook-config reconciliation (#1654): the pass REWRITES a
         # consumer-owned file, which is the one thing this report may never be
@@ -4009,7 +4339,11 @@ else
         fi
     done
 
-    rsync -avL --checksum "${COPY_PRUNE_EXCLUDES[@]}" "${EXCLUDE_ARGS[@]}" "$TEMPLATE_DIR/" "$WORKSPACE_DIR/"
+    # --prune-empty-dirs (#2122): a template directory whose every file is
+    # excluded — docs/process/ and docs/tracking/ hold only the harness seeds —
+    # is not created empty in a tree whose `harness` group is inactive. A git
+    # checkout of the template holds no empty directory, so nothing else changes.
+    rsync -avL --checksum --prune-empty-dirs "${COPY_PRUNE_EXCLUDES[@]}" "${EXCLUDE_ARGS[@]}" "$TEMPLATE_DIR/" "$WORKSPACE_DIR/"
 
     # ci.yml is a single mode-aware workflow (#991): it resolves DEVKIT_MODE at
     # run time via the resolve-toolchain job + setup-devkit-toolchain composite,
@@ -4164,18 +4498,31 @@ done
 # publish-release-extension.yml, renovate.json) carry
 # consumer implementation and are never pruned — print a left-in-place notice
 # instead. Composes with the trunk gitflow-only prune above: those paths are
-# skipped under trunk so each is pruned + echoed exactly once.
-for _feat in "${DISABLED_FEATURES[@]}"; do
+# skipped under trunk so each is pruned + echoed exactly once. Iterates every
+# inactive group (#2122), so a default-off group that is not enabled is pruned
+# like a disabled default-on one.
+for _feat in "${INACTIVE_FEATURES[@]}"; do
     while IFS= read -r _p; do
         [[ -n "$_p" && -e "$WORKSPACE_DIR/$_p" ]] || continue
+        inactive_feature_owns "$_feat" "$_p" || continue
         if trunk_excluded "$_p"; then
             continue
         fi
-        if is_preserved_file "$_p"; then
-            echo "Feature '$_feat' disabled: $_p left in place (preserved); delete manually if unwanted (#1284)."
-            continue
+        # A default-on group is inactive because the repo disabled it; a
+        # default-off one because the repo has not enabled it (#2122).
+        if [[ "$(feature_default "$_feat")" == "on" ]]; then
+            if is_preserved_file "$_p"; then
+                echo "Feature '$_feat' disabled: $_p left in place (preserved); delete manually if unwanted (#1284)."
+                continue
+            fi
+            echo "Pruning $_p for disabled feature '$_feat' (#1284)..."
+        else
+            if is_preserved_file "$_p"; then
+                echo "Feature '$_feat' not enabled: $_p left in place (preserved); delete manually if unwanted (#2122)."
+                continue
+            fi
+            echo "Pruning $_p for feature '$_feat' (not enabled) (#2122)..."
         fi
-        echo "Pruning $_p for disabled feature '$_feat' (#1284)..."
         rm -rf "${WORKSPACE_DIR:?}/$_p"
     done < <(feature_paths "$_feat")
 done
@@ -4184,11 +4531,28 @@ done
 # tree and no current mechanism manages. Gating and rationale live in
 # retired_prune_paths above; this is purely its executor, so the --preview
 # report and the real run can never disagree.
+# A retired skill dir goes only when the prune empties it; the outcomes are
+# taken before anything is deleted, from the same function as the preview.
+_retired=()
 while IFS= read -r _p; do
-    [[ -n "$_p" ]] || continue
+    [[ -n "$_p" ]] && _retired+=("$_p")
+done < <(retired_prune_paths)
+_outcomes="$(retired_skill_dir_outcomes ${_retired[@]+"${_retired[@]}"})"
+for _p in ${_retired[@]+"${_retired[@]}"}; do
     echo "Pruning retired scaffold path $_p (shipped before this repo's ${PREVIOUS_PIN} pin, #1348)..."
     rm -rf "${WORKSPACE_DIR:?}/$_p"
-done < <(retired_prune_paths)
+done
+while read -r _outcome _p; do
+    case "$_outcome" in
+        emptied)
+            echo "Removing retired skill dir $_p/, now empty (#2123)..."
+            rm -rf "${WORKSPACE_DIR:?}/$_p"
+            ;;
+        left)
+            echo "Kept your $_p: a file devkit never shipped, in a retired skill dir (#2123)."
+            ;;
+    esac
+done <<< "$_outcomes"
 
 # 0.4.0 retired .devcontainer/justfile.base (recipes relocated to
 # justfile.project), so drop the stale copy an upgraded 0.3.x repo carries —
@@ -4310,6 +4674,12 @@ render_license
 # Replace placeholders in files (scoped to the files devkit ships, #1693)
 echo "Replacing placeholders in files..."
 
+# {{SCAFFOLD_DATE}} (#2122): the UTC date of this run, for a seed that records
+# when it was written (the harness now source's `updated`, ADR-harness §2). A
+# seed is written only when absent, so the stamp is the date it was seeded; a
+# consumer's edited copy no longer carries the token and is left as it is.
+SCAFFOLD_DATE="$(date -u +%F)"
+
 # Escape special characters in variables for sed (especially slashes in ORG_NAME, GITHUB_REPOSITORY)
 SHORT_NAME_ESCAPED=$(printf '%s\n' "$SHORT_NAME" | sed 's/[&/\]/\\&/g')
 ORG_NAME_ESCAPED=$(printf '%s\n' "$ORG_NAME" | sed 's/[&/\]/\\&/g')
@@ -4353,9 +4723,9 @@ emit_substitution_candidates() {
     fi
 } |
     { xargs -0 -r grep -lZ \
-        -e '{{SHORT_NAME}}' -e '{{ORG_NAME}}' -e '{{GITHUB_REPOSITORY}}' -- \
+        -e '{{SHORT_NAME}}' -e '{{ORG_NAME}}' -e '{{GITHUB_REPOSITORY}}' -e '{{SCAFFOLD_DATE}}' -- \
         2>/dev/null || true; } |
-    xargs -0 -r sed -i "s/{{SHORT_NAME}}/${SHORT_NAME_ESCAPED}/g; s/{{ORG_NAME}}/${ORG_NAME_ESCAPED}/g; s/{{GITHUB_REPOSITORY}}/${GITHUB_REPOSITORY_ESCAPED}/g" --
+    xargs -0 -r sed -i "s/{{SHORT_NAME}}/${SHORT_NAME_ESCAPED}/g; s/{{ORG_NAME}}/${ORG_NAME_ESCAPED}/g; s/{{GITHUB_REPOSITORY}}/${GITHUB_REPOSITORY_ESCAPED}/g; s/{{SCAFFOLD_DATE}}/${SCAFFOLD_DATE}/g" --
 
 # Host-runner hooks default (#1167): a FRESH direnv scaffold defaults to
 # flake-generated pre-commit hooks. The direnv CI lane runs on the bare host
@@ -4402,7 +4772,7 @@ render_branch_guard_model "$WORKFLOW_MODEL"
 # the workflow-model default. A no-op when both keys are unset. Skipped entirely
 # when the sync-issues feature is disabled (#1284) — the file it seds no longer
 # exists, so the render would be a silent no-op anyway; skip it explicitly.
-if feature_disabled sync-issues; then
+if ! feature_active sync-issues; then
     echo "Skipping sync-issues render (feature disabled via DEVKIT_FEATURES_DISABLED, #1284)."
 else
     render_sync_settings
@@ -4741,6 +5111,14 @@ if [[ -f "$VIG_OS_MANIFEST" ]]; then
     if [[ -n "$MANIFEST_FEATURES_DISABLED" ]]; then
         write_manifest_value DEVKIT_FEATURES_DISABLED "$MANIFEST_FEATURES_DISABLED"
     fi
+    # Feature opt-ins (#2122): DEVKIT_FEATURES_ENABLED round-trips the same way,
+    # else an upgrade silently drops an enabled default-off group. Together with
+    # DEVKIT_FEATURES_DISABLED and the registry defaults it records the
+    # effective feature set, which the next upgrade reads back as the set that
+    # was active at this pin (ADR-harness §6).
+    if [[ -n "$MANIFEST_FEATURES_ENABLED" ]]; then
+        write_manifest_value DEVKIT_FEATURES_ENABLED "$MANIFEST_FEATURES_ENABLED"
+    fi
     # License selection (#1651): bare in the template (DEVKIT_LICENSE=), so a
     # consumer's `none`/`proprietary` choice is written back — else an upgrade
     # silently resets it to apache-2.0 and re-adds the Apache notice to a private
@@ -4813,6 +5191,9 @@ fi
 # The late write-back above completed: .vig-os and .gitignore hold this run's
 # resolved values again, so a later failure must NOT roll them back (#1480).
 disarm_torn_window_guard
+
+# Every copy, render and prune above has run: record what this run manages.
+write_managed_list
 
 # Restore executable permissions on shell scripts and hooks (must be after sed -i).
 # Scope the +x to the scaffold-delivered script set only: key the sweep on the

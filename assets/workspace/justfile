@@ -164,7 +164,12 @@ with-native-libs +command:
 
 import? '.devcontainer/justfile.devc'
 import? '.devcontainer/justfile.gh'
-import? '.devcontainer/justfile.worktree'
+
+# Import the harness recipes (managed; scaffolded only while the default-off
+# `harness` feature group is enabled, ADR-harness §1). Unconditional and
+# optional: every mode carries it, and `just` loads without the file.
+
+import? 'justfile.harness'
 
 # Import team-shared project recipes (git-tracked, preserved on upgrade)
 

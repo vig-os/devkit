@@ -240,9 +240,8 @@ _clone_shared() {
 }
 
 # ── justfile audit (#806) ─────────────────────────────────────────────────────
-# Post-#795 completion of the devc-* namespacing, and the worktree recipes are
-# reachable in consumers (the scaffold ships justfile.worktree AND .claude
-# skills that invoke `just worktree-start`, so the root justfile must import it).
+# Post-#795 completion of the devc-* namespacing. The worktree recipes this
+# audit also covered retired in 2.0.0 (#2123).
 
 @test "remaining devcontainer verb is devc-namespaced: check (#806); upgrade removed (#1421)" {
     run grep -qE '^devc-check' "$TEMPLATE_DIR/.devcontainer/justfile.devc"
@@ -252,9 +251,9 @@ _clone_shared() {
     assert_failure
 }
 
-@test "scaffold justfile imports the shipped worktree recipes (#806)" {
-    run grep -qF "import? '.devcontainer/justfile.worktree'" "$TEMPLATE_DIR/justfile"
-    assert_success
+@test "scaffold justfile no longer imports the retired worktree recipes (#2123)" {
+    run grep -qF "justfile.worktree" "$TEMPLATE_DIR/justfile"
+    assert_failure
 }
 
 @test "scaffold devcontainer README documents the live compose layering (#806)" {
@@ -950,8 +949,6 @@ _preview_symlinked_template_venv() {
     run test -f "$ws/.devcontainer/README.md"
     assert_success
     run test -f "$ws/.devcontainer/CHANGELOG.md"
-    assert_success
-    run test -f "$ws/.claude/skills/inception_explore/README.md"
     assert_success
 }
 
@@ -2647,7 +2644,7 @@ _upgrade_no_flags() {
 # The dev-shell gcroot path (#1601) rides along: same shape, same failure mode —
 # an upgrade that drops it silently re-roots CI's dev-shell in RUNNER_TEMP.
 
-@test "upgrade writes back every persisted .vig-os knob (#885, #1116, #1173, #1295, #1284, #1601, #1752)" {
+@test "upgrade writes back every persisted .vig-os knob (#885, #1116, #1173, #1295, #1284, #1601, #1752, #2122)" {
     ws="$BATS_TEST_TMPDIR/e2e-knob-writeback"
     mkdir -p "$ws"
     run _clone_shared both "$ws"
@@ -2660,6 +2657,7 @@ _upgrade_no_flags() {
         'DEVKIT_DEV_PROFILE_PATH=/var/lib/devkit/gcroots/dev-profile'
         'DEVKIT_DRIFT_CHECK=false'
         'DEVKIT_FEATURES_DISABLED=renovate,scanning'
+        'DEVKIT_FEATURES_ENABLED=harness'
         'DEVKIT_REFS_OPTIONAL_TYPES=chore,build'
         'DEVKIT_LICENSE=none'
         'DEVKIT_FLAKE_PIN_ADVANCE=true'
@@ -2677,11 +2675,11 @@ _upgrade_no_flags() {
     done
 }
 
-@test "template .vig-os ships every optional knob key empty (#1173, #1228, #1282, #1295, #1284, #1431, #1432, #1601, #1633)" {
+@test "template .vig-os ships every optional knob key empty (#1173, #1228, #1282, #1295, #1284, #1431, #1432, #1601, #1633, #2122)" {
     local keys=(DEVKIT_CI_RUNNER DEVKIT_DEV_PROFILE_PATH DEVKIT_SYNC_TARGET
         DEVKIT_SYNC_SCHEDULE DEVKIT_REFS_POLICY DEVKIT_DRIFT_CHECK
-        DEVKIT_FEATURES_DISABLED DEVKIT_COMMIT_TYPES DEVKIT_BRANCH_TYPES
-        DEVKIT_REFS_OPTIONAL_TYPES DEVKIT_LICENSE)
+        DEVKIT_FEATURES_DISABLED DEVKIT_FEATURES_ENABLED DEVKIT_COMMIT_TYPES
+        DEVKIT_BRANCH_TYPES DEVKIT_REFS_OPTIONAL_TYPES DEVKIT_LICENSE)
     for key in "${keys[@]}"; do
         echo "key: $key"
         run grep -x "${key}=" "$TEMPLATE_DIR/.vig-os"
@@ -2759,7 +2757,7 @@ _upgrade_no_flags() {
     assert_failure
 }
 
-@test "invalid or hostile .vig-os knob values fail the scaffold loudly (#1228, #1282, #1295, #1284, #1431, #1432, #1633, #1752)" {
+@test "invalid or hostile .vig-os knob values fail the scaffold loudly (#1228, #1282, #1295, #1284, #1431, #1432, #1633, #1752, #2122)" {
     # KEY|VALUE table of rejected values, each asserted against the clean
     # "Invalid <KEY>" message. The hostile SYNC_TARGET row: git
     # check-ref-format alone accepts quotes/$/backticks/;/|/# — values that
@@ -2779,6 +2777,7 @@ _upgrade_no_flags() {
         'DEVKIT_REFS_POLICY|garbage'
         'DEVKIT_DRIFT_CHECK|garbage'
         'DEVKIT_FEATURES_DISABLED|renovate,bogus'
+        'DEVKIT_FEATURES_ENABLED|harness,bogus'
         # The commit-types values are spliced into sed replacement text and
         # YAML by render_commit_types, so the charset allowlist must refuse
         # case/punctuation, not just hostile shell (#1431).
@@ -5466,7 +5465,7 @@ _seed_license() {
     run _scaffold both "$ws"
     assert_success
     refute_output --partial "disabled feature"
-    # A representative file from each of the eight groups is present.
+    # A representative file from each default-on group that ships files.
     run test -f "$ws/.github/workflows/devkit-upgrade.yml"
     assert_success
     run test -f "$ws/.github/workflows/release.yml"
@@ -5479,9 +5478,13 @@ _seed_license() {
     assert_success
     run test -d "$ws/.github/ISSUE_TEMPLATE"
     assert_success
-    run test -d "$ws/.claude/skills/tdd"
-    assert_success
-    run test -d "$ws/.claude/skills/worktree_execute"
+    # The default-off harness group stays out (#2122); only its unconditional
+    # .harness/ ignore line reaches this consumer.
+    run test -e "$ws/justfile.harness"
+    assert_failure
+    run test -e "$ws/docs/process"
+    assert_failure
+    run grep -qxF '.harness/' "$ws/.gitignore"
     assert_success
 }
 
@@ -5523,44 +5526,14 @@ _seed_license() {
     assert_success
 }
 
-@test "disabling worktree keeps the other skill dirs (dir-granularity, #1284)" {
-    ws="$BATS_TEST_TMPDIR/e2e-1284-worktree-only"
-    mkdir -p "$ws"
-    run _scaffold_seeded both "$ws" "worktree"
-    assert_success
-    run test -e "$ws/.claude/skills/worktree_execute"
-    assert_failure
-    run test -e "$ws/.devcontainer/justfile.worktree"
-    assert_failure
-    # non-worktree skills survive
-    run test -d "$ws/.claude/skills/tdd"
-    assert_success
-    run test -d "$ws/.claude/skills/code_review"
-    assert_success
-}
-
-@test "disabling skills keeps the worktree_* dirs (dir-granularity, #1284)" {
-    ws="$BATS_TEST_TMPDIR/e2e-1284-skills-only"
-    mkdir -p "$ws"
-    run _scaffold_seeded both "$ws" "skills"
-    assert_success
-    run test -e "$ws/.claude/skills/tdd"
-    assert_failure
-    run test -e "$ws/.claude/skills/branch-naming"
-    assert_failure
-    # worktree_* skills survive, as does justfile.worktree
-    run test -d "$ws/.claude/skills/worktree_execute"
-    assert_success
-    run test -f "$ws/.devcontainer/justfile.worktree"
-    assert_success
-}
-
-@test "disabling both skills and worktree empties .claude/skills/ (#1284)" {
-    ws="$BATS_TEST_TMPDIR/e2e-1284-skills-worktree"
+@test "the retired skills and worktree groups stay valid names (#2123)" {
+    ws="$BATS_TEST_TMPDIR/e2e-2123-tombstones"
     mkdir -p "$ws"
     run _scaffold_seeded both "$ws" "skills,worktree"
     assert_success
-    # no skill directories remain (the parent dir may be absent or empty)
+    assert_output --partial "feature group 'skills' retired in 2.0.0"
+    assert_output --partial "feature group 'worktree' retired in 2.0.0"
+    # no skill directory ships by default (the parent dir may be absent)
     run bash -c 'shopt -s nullglob; d=("'"$ws"'"/.claude/skills/*/); echo "${#d[@]}"'
     assert_output "0"
 }
@@ -5605,8 +5578,6 @@ _seed_license() {
     assert_failure
     # the shared bundle action is release-only (#1745)
     run test -e "$ws/.github/actions/build-bundle"
-    assert_failure
-    run test -e "$ws/.claude/skills/tdd"
     assert_failure
     # written back so the prune is stable on the next upgrade
     run grep -x 'DEVKIT_FEATURES_DISABLED=release,skills' "$ws/.vig-os"

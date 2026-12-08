@@ -137,7 +137,6 @@ _BANNER_SKIP: frozenset[str] = frozenset(
         # Strict JSON — no comment syntax exists.
         "renovate.json",
         ".github/renovate-default.json",
-        ".claude/worktrees.json",
         ".claude/settings.json",
         ".pymarkdown",
         # The three JSONC scaffold files (.devcontainer/devcontainer.json,
@@ -169,6 +168,12 @@ _BANNER_SKIP: frozenset[str] = frozenset(
         # banner would land inside the managed .gitignore and contradict its
         # managed banner. Its own hand-written header states it is preserved.
         ".gitignore.project",
+        # The harness context seeds (#2124, ADR-harness §7): the root CLAUDE.md
+        # shim is exactly `@AGENTS.md`, since refcheck R7 requires the import as
+        # its first non-blank line, and `harness render` owns docs/NOW.md
+        # whatever it holds, so a banner would be the first render's drift.
+        "CLAUDE.md",
+        "docs/NOW.md",
     }
 )
 

@@ -161,8 +161,22 @@ runs:
           --ignore=tests/test_install_script.py \
           --ignore=tests/test_integration.py \
           packages/vig-utils/tests \
+          -m "not collector" \
           --cov --cov-report=term-missing --cov-report=xml \
           $TEST_ARGS
+
+    # The harness Collector round trip (ADR-harness §3 conformance): the
+    # `collector` marker, run here alone. otelcol-contrib reaches PATH from
+    # devkit's dev shell (setup-env), and HARNESS_COLLECTOR_REQUIRED=1 turns a
+    # missing binary into a failure, so CI can never skip it. Refs #2119.
+    - name: Run the harness Collector round trip
+      if: inputs.suite == 'all' || inputs.suite == 'pytest'
+      shell: bash
+      env:
+        HARNESS_COLLECTOR_REQUIRED: '1'
+      run: |
+        otelcol-contrib --version
+        uv run pytest packages/vig-utils/tests -m collector -v
 
     - name: Generate coverage summary
       if: always() && (inputs.suite == 'all' || inputs.suite == 'pytest')

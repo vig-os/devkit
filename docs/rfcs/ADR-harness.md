@@ -57,6 +57,7 @@ These are decided and are not open questions in this ADR:
 | 2026-12-07 | Dropping contract major N−1 is a devkit MAJOR; adding N+1 while still reading N is a minor | §2 |
 | 2026-12-07 | The first reference consumer switches to devkit's harness in the same release train | §8 |
 | 2026-12-07 | The release is 2.0.0 | §6 |
+| 2026-12-08 | Contract 1 is first consumable in 2.0.0; schema files shipped earlier without a loader are not a release of the contract, so contract 1 may tighten before 2.0.0 | §2 |
 
 ## Problem statement
 
@@ -177,6 +178,13 @@ There are two version numbers, and they must never be conflated:
   [RELEASE_CYCLE.md § Version Numbering](../RELEASE_CYCLE.md#version-numbering)
   ("MAJOR: breaking changes"). devkit reads N and N−1 for at least one devkit
   minor before that.
+- **Contract 1 is first consumable in 2.0.0.** Schema files that shipped
+  earlier without a loader don't count as a release of the contract: 1.20.0
+  shipped the contract-1 schemas but no `harness` command, config loader, seeds
+  or feature group, so no consumer could load a contract-1 config with it.
+  Contract 1 may therefore still tighten before 2.0.0, and the rule that a
+  devkit upgrade never newly fails a consumer's gate applies from 2.0.0 on
+  (ruling on [#2177](https://github.com/vig-os/devkit/issues/2177)).
 
 **Unknown keys fail validation, so a typo is never silently ignored.** The only
 exceptions are the two opaque namespaces `deliver.settings` and `x-*`.
@@ -214,7 +222,7 @@ tracking:   {dir: docs/tracking, now_source: docs/tracking/now.yaml, sync_issues
              vocabulary: {kinds: {add: []}, statuses: {add: []}, severities: {add: []}, methods: {add: []}}}
 adr:        {dir: docs/adr, name_pattern: '^(\d{4})-[a-z0-9-]+\.md$', ref_prefix: "ADR-",
              index: docs/adr/README.md, amendment_heading: "## Amendment"}
-refcheck:   {rules: [R1, R2, R3, R4, R6, R9, R10],   # the seed omits R7; §7 says when to list it
+refcheck:   {rules: [R1, R2, R3, R4, R6, R9, R10],   # R5, R8: null inputs; §7 says when to list R7
              markdown: {include: ["**/*.md"], exclude: ["CHANGELOG.md"]},
              source_roots: [src, tests, docs],
              probe_index: null,   # {file: docs/probes.md, glob: "probes/**"}; required when R5 is listed
@@ -275,7 +283,9 @@ default set). Contract 1 ships these names, and a consumer extends an axis with
   `triage.urgency` or `derived`: `add: [{name: critical, urgency: blocking}]`.
   The field is required, so the floor rule (§5) never meets a severity without
   an urgency. Added severities order by their urgency, after the defaults with
-  the same urgency.
+  the same urgency. For ordering, `derived` sits between the two urgencies it
+  resolves to, lowest first: `backlog` < `derived` < `next` < `attached` <
+  `blocking` (ruling on [#2121](https://github.com/vig-os/devkit/issues/2121)).
 - Defaults cannot be removed or renamed in contract 1. A consumer that does not
   use a name simply never uses it; removing one would change the meaning of
   items already written against it.
@@ -415,7 +425,7 @@ This ADR names the test; #2119 builds it.
 | `harness.prcheck` | `harness prcheck` | `pr`, `head_sha`, `outcome`, `failures` (rule id → count), `changed_files`, `counted_lines`, `implements`, `cross_scope`, `new_edge_items`, `duration_ms` |
 | `harness.refcheck` | `harness refcheck` | `outcome`, `failures` (R1…R10 → count), `rules_enabled`, `files_checked`, `duration_ms` |
 | `harness.ci_local` | `just ci-local` | `pr`, `head_sha`, `outcome`, `steps` (step id → `{outcome, duration_ms}`), `duration_ms` |
-| `harness.land` | `just land` | `pr`, `head_sha`, `merge_sha`, `outcome` (`merged`, `gate_red`, `head_moved`, `refused`), `refusal` (`base`, `head_type`, `release_train`, or absent), `base`, `gate_wait_ms` |
+| `harness.land` | `just land` | `pr`, `head_sha`, `merge_sha`, `outcome` (`merged`, `gate_red`, `head_moved`, `refused`, `error`), `refusal` (`base`, `head_type`, `release_train`, `fork`, or absent), `base`, `gate_wait_ms` |
 | `harness.deliver` | `just deliver` | `sha`, `outcome` (`green`, `red`, `skipped`, `error`), `exit_code`, `duration_ms`, `report` (the hook's numeric fields, §5) |
 | `harness.triage` | `harness triage record` | `round`, `findings_in`, `deduped`, `filed`, `notes`, `cells` (concern × urgency → count), `floor_held` |
 | `harness.judge` / `harness.judge.verdict` | `harness judge` | see §4 |
@@ -489,6 +499,14 @@ enabled), and the harness emitter reads the same variable for `role` and
 - Values the harness computes itself (`repo`, `harness.version`,
   `devkit.version`, `harness.files_hash`, `harness.contract`) override the
   variable, so an environment can never mis-stamp them.
+  `Stamp.from_config(source)` computes them from the same working tree or git
+  ref as the loader:
+  `repo` is `.vig-os` `DEVKIT_REPO` and `devkit.version` is `.vig-os`
+  `DEVKIT_VERSION`, and a missing or malformed value fails closed.
+  `harness.version` and `harness.contract` come from `harness.yaml`.
+  `harness.files_hash` is `sha256:<hex>` over `path\0content\0` of every file
+  the `harness_files` globs match, sorted by path.
+  A glob that matches nothing fails closed.
 - `role` is checked against a closed set: `architect`, `lead`, `implementer`,
   `reviewer`, `owner`, `ci`.
 - `lane` is checked against the closed enum `events.lanes` from config. Each
@@ -630,6 +648,42 @@ and full events with no MCP, no key and no Collector.
 | R9 | Every ADR has `Scope` and `Areas` | `adr.*` |
 | R10 | Accepted ADRs are frozen against the base: only header lines, a supersession note and sections appended under `adr.amendment_heading` may change | `adr.amendment_heading` |
 
+The checked Markdown files exclude the paths listed in `.vig-os.managed`, the
+managed-path list `init-workspace.sh` rewrites on every scaffold or upgrade,
+read at the base like the config (the consumer does not own those files, and
+devkit's own CI checks them as source); without that list, as in devkit itself,
+every file is checked and refcheck says so once (ruling on
+[#2164](https://github.com/vig-os/devkit/issues/2164)).
+
+R10's supersession note is exactly one line directly under the H1 title,
+`> Superseded by ADR-NNNN` (`adr.ref_prefix` plus the number, optionally
+followed by a link), added together with `Status: superseded by NNNN`; any other
+changed body line fails R10 and is reported with its line (ruling on
+[#2121](https://github.com/vig-os/devkit/issues/2121)). `Status: superseded by N`
+is valid only when the same change adds the note naming N and ADR N exists at
+the head. Only the header keys the ADR parser reads (`Status`, `Scope`,
+`Areas`) may change; any other or repeated header bullet counts as a body
+change. An appended section's heading is `adr.amendment_heading` exactly, or
+followed by `:`, whitespace or the end of the line (follow-up ruling on
+[#2121](https://github.com/vig-os/devkit/issues/2121)). `adr.amendment_heading`
+itself must be one unindented ATX heading line, 1 to 6 `#`, one space, then
+text (`^#{1,6} \S.*$`, with no character `str.splitlines()` breaks at); the
+config contract rejects anything else, including an indented heading, since
+no amendment line could ever match it (ruling on
+[#2177](https://github.com/vig-os/devkit/issues/2177)).
+
+R8's settings file is TOML only (`refcheck.settings.file` ends in `.toml`). A
+reference is an inline code span whose whole content is `<ref_prefix><dotted.key>`,
+a dot-separated path of bare TOML keys through nested tables; quoted keys are
+unsupported and say so. A shown default is ``(default `VALUE`)`` right after
+the span in the same paragraph; `VALUE` is parsed as a TOML value and must equal
+the file's value, and a `VALUE` that does not parse fails R8 (ruling on
+[#2121](https://github.com/vig-os/devkit/issues/2121)). Any text starting
+`(default` right after a reference must be that exact form (a line break there
+reads as one space), so prose such as `(default behaviour applies)` fails R8
+rather than passing unchecked. R8 reads the settings file from the working
+tree, not the base, as it does every checked file.
+
 **prcheck** (each check runs iff listed in `prcheck.rules`; the PR body is
 cleaned of HTML comments, fenced code and quoted lines before parsing):
 
@@ -732,6 +786,45 @@ It needs a flake, so it runs in the `direnv` and `both` modes. In
 then be hosted contexts. This is a documented limit. The status context carries
 no host name (site-agnostic).
 
+**Known limit: the trust boundary** (slice 4 of
+[#2122](https://github.com/vig-os/devkit/issues/2122)). `ci-local`, and `land`,
+which runs it, execute the recipes, hooks and flake of the PR's head with the
+caller's full environment, credentials included. Reading the gate at the base
+protects only the list of steps, not what the head's recipes do. Run them only
+on PRs whose code you would run anyway, never on an untrusted fork PR. As a
+cheap guard, both refuse a PR whose head is in another repository (GitHub's
+`isCrossRepository`): `ci-local` exits 2, and `land` refuses with `fork`. A
+branch pushed to the base repository is trusted as far as its pusher is.
+`deliver` likewise runs `deliver.command` from the delivered commit with the
+caller's full environment, credentials included: deliver only trunk commits.
+`land`'s gate matches contexts by name across all apps, and among check runs
+of one name the newest wins (slice-4 ruling b), so a same-repo head could add
+a newer job of the same name that passes. That is inside this trust boundary
+(the head's author can already change what its jobs do), and GitHub's required
+status checks and rulesets on the base still apply to the merge.
+
+The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 3)
+fill in the rest of `ci-local`:
+
+- **PR context.** `ci-local` exports `HARNESS_PR` (the number), `HARNESS_BASE`
+  (the PR's base as `origin/<base>`) and `HARNESS_HEAD_SHA` into every step.
+  The `justfile.harness` recipes default to them
+  (`harness-check base=env("HARNESS_BASE", "")`, and the `prcheck` recipe), so
+  the seeded gate is green on a correct PR. Outside a PR context the variables
+  are unset, and the rules that need a base fail closed and say so; they never
+  pass silently.
+- **Exit codes**, as `harness judge`: 0 = pass; 1 = a step failed or errored,
+  or the run errored; 2 = refused, or a usage error.
+- **`batch.gate_target_minutes`** is procedure (§2) and is not enforced. A run
+  over the target prints a notice that never gates, and the event records the
+  duration.
+- **Step outcome.** A step that exits 1 is `fail`. Any other non-zero exit is
+  `error`, and so is a dev shell that cannot start, which ends the run before
+  any step. The steps run in order and the run stops at the first step that does
+  not pass. The event records each step that ran and the run's outcome.
+- The gate (`gate.*`, `batch.gate_target_minutes`) and `DEVKIT_MODE` are read at
+  the base, as every guard's config is (Invariants, above).
+
 **The trunk.** In this ADR the **trunk** is the branch `land` merges topic PRs
 into: `main` under `DEVKIT_WORKFLOW=trunk`, and `dev` under `gitflow`. Under
 gitflow `main` is the release branch, reached only by the release train.
@@ -751,6 +844,8 @@ render. It decides by **base and head-branch type together**:
 - The `release_train` refusals are hard-coded and win over `land.head_types`:
   `release` is not accepted in that list, and `chore/sync-main-to-dev-*` is
   refused even though `chore` is listed.
+- A **fork** PR (its head in another repository) is refused with `fork` in
+  both models, before any other check (the trust boundary above).
 - **Planning PRs** (§5 prcheck) use `chore/<short-summary>` branches. They
   implement no item, so they need no issue-tied type, and `land` accepts them
   under the default head types.
@@ -793,6 +888,59 @@ integration head. Release artifacts remain the release train's.
 - `deliver.settings` is passed to the command as JSON, uninterpreted.
 - With `command: null`, the recipe prints that no hook is configured and emits
   `outcome: skipped`. It is visible, not silent.
+
+The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 4)
+fill in the rest of `land`:
+
+- **`error` outcome.** A failed `gh pr merge` ends `land` with
+  `outcome: error`, and so does a config or `gh` failure, or a merge whose
+  commit `gh` does not confirm (the PR may then be merged: check it). Nothing is
+  delivered after an `error`.
+- **(a) No waiting.** `land` does not wait for hosted CI. The gate must have
+  passed for the exact head SHA, and a `ci-local` run that does not exit 0 is
+  `gate_red`, whatever the statuses say. A pending context is not a pass: the
+  outcome stays `gate_red` (the closed enum has no separate value), and the
+  message says the gate is still running and to re-run `land` when it settles,
+  so it is not mistaken for a red gate. `gate_wait_ms` is the time spent in
+  step 2.
+- **(b) Both sources.** A context passes as a commit status whose latest state
+  is `success`, or as a check run whose newest run is `completed` with
+  conclusion `success`; a context present as both must pass as both. Missing,
+  neutral and skipped contexts are not passes.
+- **(c) `DEVKIT_WORKFLOW`** is read at the base; unset or empty is `gitflow`
+  (the default of [MIGRATION.md](../MIGRATION.md#workflow-models)), and any
+  other value than `gitflow` or `trunk` is an `error`.
+- **(d) Exit codes.** `land` exits 2 when refused; 1 on `gate_red`,
+  `head_moved` and `error`; and after `merged`, with `deliver`'s exit code: 0
+  when green or skipped, 1 when red or an error. A red delivery never undoes
+  the merge. `land` fetches the base before it delivers, so the merge commit is
+  local.
+- **(e) Forks.** A fork PR is refused with `fork`, a member of the closed
+  `harness.land` refusal enum.
+
+The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 4)
+fill in the rest of `deliver`:
+
+1. **Settings.** `deliver.settings` is passed to the command as JSON on
+   standard input.
+2. **Read at `<sha>`.** `deliver.*` and the event stamp are read at `<sha>`,
+   the delivered trunk commit, so the commit must be local.
+3. **Checkout.** The command is split as a shell would split it and run
+   without a shell, with its working directory set to a clean detached checkout
+   of `<sha>` (the `ci-local` worktree helper), which is removed afterwards. A
+   relative command is therefore the script at `<sha>`, never the working
+   tree's.
+4. **`HARNESS_PR`.** Without `--pr`, `HARNESS_PR` is removed from the
+   environment; it is set only when the PR is known (`land`, or
+   `deliver --pr`).
+5. **The SHA.** The CLI accepts only a full, lowercase commit SHA: 40-hex
+   (SHA-1) or 64-hex (SHA-256).
+6. **A bad report** is dropped whole, as the contract above says, with a
+   warning; the outcome stands and the event is still recorded.
+7. **Bounds.** Report integers are bounded to the event schema's signed 64-bit
+   range, and the report file to 64 KiB.
+- **Exit codes.** `deliver` exits 0 when green or skipped, 1 when red or an
+  error (a command that cannot start included), and 2 on a usage error.
 
 **Hooks and hosted CI.** The gate invokes the guards directly, so it never
 depends on hook wiring. The `harness-check` hook entry is added in #2121 to both
@@ -1015,7 +1163,8 @@ without the import fails R7 with the migration step: move its content into
 fail a consumer's gate at once, and the seed cannot know whether an existing
 root `CLAUDE.md` is a shim, whether the root `AGENTS.md` fits its budget, or
 whether every context directory has its files. So the seed lists every rule
-except R7, and the seeded `harness.yaml` names R7 in a comment. Listing R7 is
+except R5, R7 and R8 (R5 and R8 need inputs that are null by default), and the
+seeded `harness.yaml` names R7 in a comment. Listing R7 is
 the last step of the context layout in the MIGRATION "Adopting the harness"
 section, after the root files are converted and the folder files exist. A fresh
 consumer whose seeds were all written can list it in the adoption PR itself.
@@ -1028,10 +1177,18 @@ directories are the union of:
 - `context.extra_dirs`.
 
 Prefix files are the root pair plus `context.prefix_files`, for example a
-shared skill list. The **measured set** is the auto-loaded files plus
-`context.prefix_files`: every file whose change costs cache, whether or not its
-name is `AGENTS.md` or `CLAUDE.md`. `context.prefix_changed` reports changes to
-any member of it.
+shared skill list. The **measured set** is the auto-loaded files, every file
+their `@` imports reach (transitively, each once, with R7's rules: a symlink, a
+path through a symlinked directory or one outside the repository is not
+followed), plus `context.prefix_files`: every file whose change costs cache,
+whether or not its name is `AGENTS.md` or `CLAUDE.md`. An imported file is
+loaded into the cached prefix like the file that imports it, as the budgets
+already count it (ruling on [#2185](https://github.com/vig-os/devkit/issues/2185)).
+A file imported under a `context.volatile` name is refused by R7 and is not
+added to the measured set. Imports inside `context.prefix_files` entries are
+not followed: those files are measured as listed (rulings on
+[#2124](https://github.com/vig-os/devkit/issues/2124)).
+`context.prefix_changed` reports changes to any member of it.
 
 **Guards** extend R7, which owns agent docs, so no new rule number is needed.
 They are mutation-tested like the other guards (§8). R7 checks that:
@@ -1044,6 +1201,58 @@ They are mutation-tested like the other guards (§8). R7 checks that:
    (NOW, briefs, ledgers);
 5. when `context.path_max_bytes` is set, the total auto-loaded bytes along any
    root-to-directory path stays within it.
+
+The rulings on [#2124](https://github.com/vig-os/devkit/issues/2124) define the
+terms the guards use:
+
+- **Context directories.** A glob "roots at" its directory prefix before the
+  first segment containing `*`; a glob without `*` names one file and roots at
+  its directory. "Ownership area" means the `area_paths` globs in
+  `ownership.yaml`. Only **live** ADRs (`proposed` or `accepted`, not
+  superseded or rejected) count, the same filter as ownership. The **root** is
+  a context directory too.
+- **Nested files** are the auto-loaded files other than the root pair.
+- **Symlinks.** A symlinked context file fails R7 and is not read.
+- **Budget.** A directory's budget counts its `AGENTS.md`, its `CLAUDE.md`'s
+  lines other than the import line, and every file they import (transitively,
+  each file once), because an imported file is loaded too.
+- **Generated block.** It is any pair of lines `<!-- harness:<name>:begin -->`
+  and `<!-- harness:<name>:end -->`, where `<name>` matches `[a-z][a-z0-9-]*`.
+  That is the family the roadmap view already uses (`harness:roadmap`); the
+  governing-ADRs block is `harness:governing-adrs`. Guard 3 matches raw,
+  stripped lines and ignores code fences, so it fails closed, the same way
+  render splices raw lines:
+  - any such line in the root `AGENTS.md` or `CLAUDE.md` fails;
+  - in a nested file, an unpaired, misordered or nested marker fails.
+- **Imports** are Claude Code `@path` tokens at the start of a line or after
+  whitespace, outside code spans and fences, resolved relative to the importing
+  file. `@~/` paths, absolute paths and paths that leave the repository point
+  outside it and are ignored. An imported file is loaded too, so guard 4
+  follows imports **transitively**, with cycle protection, bounded by the
+  tracked files.
+- **Symlinked imports.** An import whose target, or any directory on its path,
+  is a symlink fails R7 ("imports a symlink; import the file itself") and is
+  not followed. This fails closed, like a symlinked context file, and stops
+  NOW being laundered through a link.
+- **Symlinked embeds.** Likewise, an embed `![..](target)` whose target, or
+  any directory on its path, is a symlink fails R7 ("embeds a symlink; embed
+  the file itself").
+- **Embeds** are CommonMark image syntax `![..](target)` whose target resolves
+  (like a refcheck link) to a match of a `context.volatile` glob. A plain link
+  such as `[x](docs/NOW.md)` stays allowed: NOW is read on demand, and a link
+  is how an agent is pointed at it.
+- **`path_max_bytes`** is checked for every context directory: the sum of the
+  auto-loaded bytes in the root plus in every context directory that is an
+  ancestor of it, itself included, with the bytes of the files they import
+  (each file once along the path).
+- **Case.** R7 compares the import and embed paths it resolves against the
+  `context.volatile` globs case-insensitively. A case-insensitive file system
+  (macOS) loads `docs/now.md` as `docs/NOW.md`; the comparison fails closed,
+  and a false positive costs only a rename.
+
+`harness context template <dir>` prints an `AGENTS.md` for the consumer to
+write; a nested one holds the empty governing-ADRs block, and the root's holds
+no generated block.
 
 **Change discipline.** A PR that changes a prefix file flushes every agent's
 cache, so the `context_marker` prcheck rule requires a line starting with
@@ -1064,9 +1273,12 @@ change that reaches the trunk, whoever merged it: the managed
   and exits 0 at once when the pushed branch is not the trunk (§5), so no
   branch literal is rendered at scaffold time.
 - It runs `harness context diff <before> <after>`, which derives the measured
-  set from the config at each side and compares the byte sizes of the union.
-  It emits one event when any of those files changed, so a change to a
-  `context.prefix_files` entry is measured like a change to the root pair.
+  set from the config at each side and compares the **content** of every file
+  of the union, not its byte size, so an edit of equal length counts (ruling on
+  [#2185](https://github.com/vig-os/devkit/issues/2185)). The event reports
+  the byte sizes of each changed file. It emits one event when any of those
+  files changed, so a change to a `context.prefix_files` entry or to an
+  imported file is measured like a change to the root pair.
 - `pr` and `approved` come from the PR associated with the pushed commit
   (`approved` is whether its body carries the marker). A direct push has no `pr`
   and `approved: false`.
@@ -1091,6 +1303,26 @@ MIGRATION adoption section, covers:
 - compaction only at landing boundaries;
 - batching nested `AGENTS.md` edits;
 - converting a non-shim root `CLAUDE.md`.
+
+Slice B of [#2124](https://github.com/vig-os/devkit/issues/2124) fills in what
+the text above leaves open. These are that PR's choices, not rulings on the
+issue:
+
+- **Governing ADRs.** A folder's block lists the live ADRs with a `Scope` glob
+  rooting at that folder, by number, as `- [ADR-NNNN](relative path): Title
+  (status)`, or `- None.`. An ADR rooting at an ancestor is listed in the
+  ancestor's file, which loads along the same path; one rooting at the root is
+  listed nowhere, since the root pair carries no generated block. Render
+  touches only a per-folder `AGENTS.md` of a context directory that already
+  holds a marker; unpaired markers are an error, as for the roadmap.
+- **What changed.** `harness context diff` compares the content of each file
+  of the union, so an edit that keeps the size is still a change; the event
+  carries both sizes. A side without `harness.yaml` (the push that enables the
+  harness) measures nothing, and the marker for `approved` is read from the
+  base side.
+- **The PR.** The workflow takes the merged PR from GitHub's commit-to-PR
+  association of the pushed commit, so a squash or merge commit finds its PR
+  and a direct push finds none.
 
 ### 8. Rollout, migration and acceptance
 
@@ -1174,7 +1406,9 @@ Mutation testing over the guard modules (prcheck, refcheck, tracking validate,
 the R7 guards) runs as a CI job on changes under `vig_utils/harness/`. It is too
 expensive for a per-commit hook. #2121 records the baseline kill rate, which
 acts as a floor that only moves up. A surviving mutant is a missing case, so it
-is fixed with a test, never accepted by lowering the floor.
+is fixed with a test, never accepted by lowering the floor. The floor is raised
+by hand, in the PR that improves the rate, to the value the job prints; a
+recorded floor never decreases, and the job fails a PR that lowers it.
 
 **Migrating a consumer from its own copy** happens in one adoption PR per
 consumer:

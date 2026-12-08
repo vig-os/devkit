@@ -1,0 +1,81 @@
+# Seeded by vigOS devkit — yours to edit; upgrades never overwrite this file.
+# Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# The harness config (ADR-harness §2). `contract` is the devkit config contract
+# this file is written against; `version` is YOUR harness version: bump it with
+# every change to a file in `harness_files` (major: a new loop, metric or role;
+# minor: a new pass, cap or rule; patch: a tuned value or wording).
+# Seeded with the contract-1 defaults, so every key below may be deleted to keep
+# its default. The schema is vig_utils/harness/schemas/harness.v1.schema.json;
+# `harness check` validates this file and the other config files.
+contract: 1
+version: 1.0.0
+changelog: ["1.0.0 (YYYY-MM-DD): first versioned harness"]
+harness_files: [docs/process/*, AGENTS.md]  # hashed into harness.files_hash on every event
+batch:
+  pr_max_changed_lines: 400
+  pr_max_review_rounds: 3
+  open_prs_max: 2
+  edge_items_max_per_pr: 2
+  branch_max_age_hours: 24
+  gate_target_minutes: 10
+  uncounted: ["*.lock", "**/*.lock", "tests/**", "**/test_*.py"]
+passes:
+  triage_max_new_items_per_round: 5
+  consolidation_every_rounds: 3
+  rule_of_three: 3
+triage:
+  concerns: [correctness, security_privacy, data_integrity, usability, performance]
+  urgency: [blocking, attached, next, backlog]  # most urgent first
+  floor: {security_privacy: next, data_integrity: next}
+budget: {progress: 0.75, quality: 0.20, exploration: 0.05}
+error_budget: {change_failure_rate_max: 0.15, rework_rate_max: 0.20}
+tuning: {window_prs: 20, min_samples: 5}
+tracking:
+  dir: docs/tracking
+  now_source: docs/tracking/now.yaml
+  sync_issues: false
+  views:
+    roadmap: docs/ROADMAP.md
+    matrix: docs/tracking/MATRIX.md
+    briefs: docs/tracking/briefs
+    now: docs/NOW.md
+  vocabulary:
+    kinds: {add: []}
+    statuses: {add: []}
+    severities: {add: []}
+    methods: {add: []}
+adr:
+  dir: docs/adr
+  name_pattern: '^(\d{4})-[a-z0-9-]+\.md$'
+  ref_prefix: "ADR-"
+  index: docs/adr/README.md
+  amendment_heading: "## Amendment"  # one unindented ATX heading line (ADR-harness §5, R10)
+refcheck:
+  rules: [R1, R2, R3, R4, R6, R9, R10]  # R5, R8: set their inputs below first; list R7 once the context layout passes (ADR-harness §7)
+  markdown: {include: ["**/*.md"], exclude: ["CHANGELOG.md"]}
+  source_roots: [src, tests, docs]
+  probe_index: null  # {file: docs/probes.md, glob: "probes/**"}; required when R5 is listed
+  settings: null  # {file: config/settings.toml, ref_prefix: "setting:"}; required when R8 is listed
+prcheck:
+  rules: [scope, edge_items, size_cap, open_pr_cap, context_marker]
+  repro_globs: ["tests/**/test_*.py"]
+  repro_markers: [xfail]
+  owners: []
+land: {head_types: [feature, bugfix, chore]}
+context:
+  extra_dirs: []
+  root_max_lines: 90
+  nested_max_lines: 120
+  path_max_bytes: null
+  volatile: [docs/NOW.md, docs/tracking/briefs/**]
+  prefix_files: []
+  approval_marker: "Owner-approved-context:"
+events: {lanes: []}
+gate:
+  contexts: ["CI Summary"]
+  local_context: harness/ci-local
+  steps: [lint, test, harness-check, precommit]
+  merge_method: squash
+deliver: {command: null, settings: {}}  # settings: opaque, handed to the hook
+judge: {provider: auto, model: null, min_confidence: 0.85, haiku_samples: 3, types: {}}

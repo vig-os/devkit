@@ -1,0 +1,18 @@
+{
+  "type": "owner_question.derivable",
+  "use_case": "owner-question-derivable",
+  "kind": "yes_no",
+  "inputs": {
+    "question": 2000,
+    "principles": 8000
+  },
+  "labels": {
+    "derivable": "the principles below decide the question",
+    "not_derivable": "the principles below do not decide the question; only the owner can"
+  },
+  "prompt": "Can the question be answered from the project's written principles alone?\n\nQuestion:\n${question}\n\nPrinciples:\n${principles}\n\nAnswer with exactly one label from this list, and nothing else:\n${labels}\n",
+  "high_stakes": "never",
+  "owner_only": [
+    "not_derivable"
+  ]
+}

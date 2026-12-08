@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sys
 import textwrap
 
 import pytest
@@ -76,6 +78,12 @@ def test_contract_minor_and_opaque_namespaces_are_accepted():
         ("x-team: 3\n", "$.x-team: 3 is not of type 'object'"),
         ("refcheck: {rules: [R11]}\n", "'R11' is not one of"),
         ("tracking: {dir: ../elsewhere}\n", "$.tracking.dir: '../elsewhere' does not"),
+        # ADR §7: prefix files are compared with git's paths, so only the
+        # normalised spelling is accepted (#2124).
+        *(
+            (f"context: {{prefix_files: ['{p}']}}\n", f"'{p}' does not match")
+            for p in ("./docs/x.md", "docs/./x.md", "docs//x.md", "docs/", ".")
+        ),
         # ADR §5: `land` refuses release heads; `release` is not accepted.
         (
             "land: {head_types: [release]}\n",
@@ -88,6 +96,22 @@ def test_contract_minor_and_opaque_namespaces_are_accepted():
             "triage: {urgency: [blocking, attached, next, backlog, derived]}\n",
             "triage.urgency: 'derived' is reserved",
         ),
+        # ADR §5 R10: the amendment heading is one unindented ATX heading line,
+        # the exact text an amendment's first line starts with (#2177).
+        *(
+            (
+                f"adr: {{amendment_heading: {heading}}}\n",
+                f"$.adr.amendment_heading: {text!r} does not match",
+            )
+            for heading, text in (
+                ("Amendment", "Amendment"),
+                ("'#Amendment'", "#Amendment"),
+                ("'####### Amendment'", "####### Amendment"),
+                ("' ## Amendment'", " ## Amendment"),
+                ('"## Amendment\\n"', "## Amendment\n"),
+                ("'## '", "## "),
+            )
+        ),
         ("adr: {name_pattern: '^\\d{4}\\.md$'}\n", "adr.name_pattern: needs a group"),
         ("adr: {name_pattern: '('}\n", "adr.name_pattern: invalid regex"),
         ("refcheck: {rules: [R5]}\n", "refcheck.rules lists R5 but probe_index"),
@@ -98,6 +122,24 @@ def test_harness_yaml_rejections(extra: str, expected: str):
     message = errors_of(validate_harness, harness_doc(extra))
     assert message.startswith("docs/process/harness.yaml: ")
     assert expected in message
+
+
+# Every character str.splitlines() ends a line at (\n, \r, \v, \f, \x1c-\x1e,
+# \x85, \u2028, \u2029): R10 reads ADR lines with it, so an amendment heading
+# holding one could never equal a line.
+LINE_BREAKS = [
+    c for c in map(chr, range(sys.maxunicode + 1)) if len(f"a{c}b".splitlines()) == 2
+]
+
+
+@pytest.mark.parametrize("brk", LINE_BREAKS, ids=lambda c: f"U+{ord(c):04X}")
+def test_an_amendment_heading_with_a_line_break_is_rejected(brk: str):
+    """Kills: an amendment heading holding a character splitlines() breaks at
+    loading, so no ADR line can ever match it (#2177)."""
+    for heading in (f"## Amendment{brk}x", f"## Amendment{brk}"):
+        doc = harness_doc(f"adr: {{amendment_heading: {json.dumps(heading)}}}\n")
+        message = errors_of(validate_harness, doc)
+        assert f"$.adr.amendment_heading: {heading!r} does not match" in message
 
 
 def test_listed_rule_with_its_inputs_configured_passes():

@@ -1,0 +1,16 @@
+{
+  "type": "findings.dedupe",
+  "use_case": "findings-dedupe",
+  "kind": "yes_no",
+  "inputs": {
+    "finding": 4000,
+    "candidate": 4000
+  },
+  "labels": {
+    "duplicate": "the new finding reports the same defect as the earlier one",
+    "distinct": "the new finding reports a different defect"
+  },
+  "prompt": "Does the new review finding report the same defect as the earlier finding?\n\nNew finding:\n${finding}\n\nEarlier finding:\n${candidate}\n\nAnswer with exactly one label from this list, and nothing else:\n${labels}\n",
+  "high_stakes": "never",
+  "owner_only": "never"
+}

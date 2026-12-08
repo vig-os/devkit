@@ -1,0 +1,18 @@
+{
+  "type": "gate_log.failed",
+  "use_case": "gate-log-failed",
+  "kind": "choice",
+  "inputs": {
+    "log": 4000
+  },
+  "labels": {
+    "failed": "the log shows the gate failed",
+    "passed": "the log shows the gate passed",
+    "inconclusive": "the log does not show whether the gate passed or failed"
+  },
+  "prompt": "Did the gate whose log tail is below pass or fail?\n\nLog tail:\n${log}\n\nAnswer with exactly one label from this list, and nothing else:\n${labels}\n",
+  "high_stakes": [
+    "passed"
+  ],
+  "owner_only": "never"
+}

@@ -9,7 +9,13 @@ description = "Reusable CLI utilities for development workflows"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.14,<3.15"
-dependencies = ["rich", "pyyaml", "jsonschema", "defusedxml"]
+dependencies = [
+  "rich",
+  "pyyaml",
+  "jsonschema",
+  "defusedxml",
+  "markdown-it-py>=4.0",
+]
 authors = [
   { name = "Carlos Vigo", email = "carlos.vigo@exoma.ch" },
   { name = "Lars Gerchow", email = "lars.gerchow@exoma.ch" },
@@ -18,6 +24,7 @@ authors = [
 [project.scripts]
 glossary-candidates = "vig_utils.glossary:candidates_main"
 glossary-guard = "vig_utils.glossary:main"
+harness = "vig_utils.harness.cli:main"
 reconcile-preserved-hooks = "vig_utils.preserved_hooks:main"
 typst-with-packages = "vig_utils.typst_packages:main"
 typst-guard = "vig_utils.typst_guard:main"
@@ -35,8 +42,6 @@ gh-app-provision = "vig_utils.gh_app_provision:main"
 prepare-commit-msg-strip-trailers = "vig_utils.prepare_commit_msg_strip_trailers:main"
 check-agent-identity = "vig_utils.check_agent_identity:main"
 check-pr-agent-fingerprints = "vig_utils.check_pr_agent_fingerprints:main"
-resolve-branch = "vig_utils.resolve_branch:main"
-derive-branch-summary = "vig_utils.derive_branch_summary:main"
 check-skill-names = "vig_utils.check_skill_names:main"
 check-expirations = "vig_utils.check_expirations:main"
 vulnix-gate = "vig_utils.vulnix_gate:main"
@@ -49,3 +54,33 @@ vig-utils = "vig_utils.utils:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vig_utils"]
+
+# Mutation testing of the harness guard modules (ADR-harness §8, #2121). Run
+# from this directory; the floor and the runner live in scripts/harness_mutation.py.
+[tool.mutmut]
+source_paths = ["src/"]
+only_mutate = [
+  "src/vig_utils/harness/context.py",
+  "src/vig_utils/harness/prbody.py",
+  "src/vig_utils/harness/prcheck.py",
+  "src/vig_utils/harness/refcheck.py",
+  "src/vig_utils/harness/tracking.py",
+]
+# Every pytest run mutmut makes bounds each test at 60 s (the slowest guard
+# test takes ~7 s): a mutant that makes a test loop forever fails that test and
+# counts as killed, as mutmut counts its own timeouts.
+pytest_add_cli_args = ["--timeout=60"]
+pytest_add_cli_args_test_selection = [
+  "tests/harness/test_harness_context.py",
+  "tests/harness/test_harness_context_diff.py",
+  "tests/harness/test_harness_governing.py",
+  "tests/harness/test_harness_prbody.py",
+  "tests/harness/test_harness_prcheck_base.py",
+  "tests/harness/test_harness_prcheck_context.py",
+  "tests/harness/test_harness_prcheck_filing.py",
+  "tests/harness/test_harness_prcheck_scope.py",
+  "tests/harness/test_harness_refcheck.py",
+  "tests/harness/test_harness_refcheck_base.py",
+  "tests/harness/test_harness_refcheck_settings.py",
+  "tests/harness/test_harness_tracking.py",
+]

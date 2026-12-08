@@ -508,7 +508,7 @@ def test_devshell_python_default_is_byte_identical(current_system: str) -> None:
     in {{
       default = flake.devShells.${{system}}.default.drvPath;
       explicitDefault =
-        (flake.lib.mkProjectShell {{ inherit pkgs; python = pkgs.python314; }}).drvPath;
+        (flake.lib.mkProjectShell {{ inherit pkgs; python = pkgs.python314; extraPackages = flake.devkitShellPackages.${{system}}; }}).drvPath;
     }}
     """
     result = subprocess.run(

@@ -84,7 +84,8 @@ def _unknown_keys(instance: dict[str, Any], schema: dict[str, Any]) -> str:
     return f"Additional properties are not allowed ({', '.join(unknown)} {verb} unexpected)"
 
 
-def _schema_errors(path: str, doc: Any, schema: dict[str, Any]) -> list[str]:
+def schema_errors(path: str, doc: Any, schema: dict[str, Any]) -> list[str]:
+    """Every finding of ``doc`` against ``schema``, sorted, each prefixed with ``path``."""
     validator = Draft202012Validator(
         schema, format_checker=Draft202012Validator.FORMAT_CHECKER
     )
@@ -116,7 +117,7 @@ def _fill_defaults(schema: dict[str, Any], value: Any, root: dict[str, Any]) -> 
 def _validated(path: str, doc: Any, name: str, major: int) -> Any:
     """Schema-validate ``doc``; return a copy with its defaults filled in."""
     file_schema = schema(name, major)
-    errors = _schema_errors(path, doc, file_schema)
+    errors = schema_errors(path, doc, file_schema)
     if errors:
         raise ConfigError(errors)
     doc = copy.deepcopy(doc)
@@ -176,6 +177,8 @@ def _harness_rules(settings: dict[str, Any]) -> list[str]:
     for rule, key in (("R5", "probe_index"), ("R8", "settings")):
         if rule in refcheck["rules"] and refcheck[key] is None:
             errors.append(f"refcheck.rules lists {rule} but {key} is not configured")
+    if refcheck["settings"] and not refcheck["settings"]["file"].endswith(".toml"):
+        errors.append("refcheck.settings.file must be a .toml file")
     try:
         if re.compile(settings["adr"]["name_pattern"]).groups < 1:
             errors.append("adr.name_pattern: needs a group capturing the ADR number")
@@ -187,6 +190,13 @@ def _harness_rules(settings: dict[str, Any]) -> list[str]:
         for name in vocabulary.RESERVED_URGENCIES
         if name not in triage["urgency"]
     ]
+    reserved = [u for u in triage["urgency"] if u in vocabulary.RESERVED_URGENCIES]
+    if reserved and reserved != [
+        u for u in vocabulary.RESERVED_URGENCIES if u in triage["urgency"]
+    ]:
+        errors.append(
+            "triage.urgency must list blocking, attached, next, backlog in that order"
+        )
     if vocabulary.DERIVED in triage["urgency"]:
         errors.append(
             f"triage.urgency: {vocabulary.DERIVED!r} is reserved for severities "
@@ -206,7 +216,7 @@ def validate_harness(doc: Any, path: str = HARNESS_PATH) -> Harness:
     """Validate a parsed harness.yaml and merge its tracking vocabulary."""
     if not isinstance(doc, dict) or "contract" not in doc:
         raise ConfigError(
-            _schema_errors(path, doc, schema("harness", max(NEWEST_MINOR)))
+            schema_errors(path, doc, schema("harness", max(NEWEST_MINOR)))
         )
     contract = parse_contract(doc["contract"], path)
     warnings = contract_warnings(contract, str(doc["contract"]), path)

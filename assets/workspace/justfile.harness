@@ -1,0 +1,62 @@
+# Managed by vigOS devkit — regenerated on upgrade; local edits are lost.
+# Customize in justfile.project. Bugs / missing tools: https://github.com/vig-os/devkit/issues
+
+# ===============================================================================
+# HARNESS RECIPES - Thin recipes over the `harness` CLI (ADR-harness §5)
+# ===============================================================================
+#
+# Scaffolded only while the `harness` feature group is enabled
+# (DEVKIT_FEATURES_ENABLED=harness in .vig-os); the root justfile imports this
+# file with `import?`. justfile.project may wrap these recipes but must not
+# redefine them: just rejects a duplicate recipe name.
+
+# `base` is the git ref refcheck reads its config at and compares with: R6 (no
+# item key disappears) and R10 (accepted ADRs are frozen) need it. Without it a
+# listed R6 or R10 fails and says to pass --base; give the PR's base, as in
+# `just harness-check origin/dev`.
+#
+# The PR context: `just ci-local <pr>` exports HARNESS_BASE (the PR's base, as
+# origin/<base>), HARNESS_PR and HARNESS_HEAD_SHA into every gate step, and the
+# recipes below default to them, so a gate step needs no arguments. Outside
+# ci-local they are unset: pass the values yourself.
+
+# Validate the harness config, tracking items, generated views and references
+[group('harness')]
+harness-check base=env("HARNESS_BASE", ""):
+    harness check
+    harness validate
+    harness render --check
+    harness refcheck {{ if base == "" { "" } else { "--base " + quote(base) } }}
+
+# Write the generated tracking views (roadmap, matrix, briefs, NOW)
+[group('harness')]
+roadmap:
+    harness render
+
+# Run the PR rules listed in prcheck.rules against a PR's head and its body
+[group('harness')]
+prcheck base=env("HARNESS_BASE", "") pr=env("HARNESS_PR", "") head=env("HARNESS_HEAD_SHA", "HEAD"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base={{ quote(base) }} pr={{ quote(pr) }} head={{ quote(head) }}
+    if [ -z "$base" ] || [ -z "$pr" ]; then
+        echo "prcheck: no base or PR number; run \`just prcheck <base> <pr>\` (as in \`just prcheck origin/dev 42\`), or let ci-local pass them" >&2
+        exit 1
+    fi
+    body="$(gh pr view "$pr" --json body --jq .body)"
+    printf '%s\n' "$body" | harness prcheck --base "$base" --head "$head" --pr "$pr" --body-file -
+
+# Run gate.steps at the PR's head SHA in a clean worktree; post gate.local_context
+[group('harness')]
+ci-local pr:
+    harness ci-local {{ quote(pr) }}
+
+# Merge a topic PR whose gate passed at its exact head, then deliver the merge
+[group('harness')]
+land pr:
+    harness land {{ quote(pr) }}
+
+# Run deliver.command on a trunk commit (land runs it after every merge)
+[group('harness')]
+deliver sha:
+    harness deliver {{ quote(sha) }}

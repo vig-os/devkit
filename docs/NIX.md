@@ -17,7 +17,11 @@ environment (`just`, `git`, `gh`, `uv`, `nodejs`, `jq`, `tmux`, `ripgrep`, `fd`,
 everywhere — the dev-shell now and the image's `imageTools` set.
 
 - **`devShells.default`** is built from `devTools` via `mkProjectShell`, so
-  `nix develop` (or `direnv`) gives you exactly that toolchain.
+  `nix develop` (or `direnv`) gives you exactly that toolchain, plus the
+  devkit-only `extraPackages` its own tests need: `otelcol-contrib`, the
+  OpenTelemetry Collector that the harness round-trip test runs
+  ([#2119](https://github.com/vig-os/devkit/issues/2119)). Consumer shells and
+  the image do not get it.
 - **`mkProjectShell`** is also a reusable `lib` output: downstream repos build
   their own shell as `devTools ++ extraPackages` (see the scaffolded
   `assets/workspace/flake.nix`), optionally composing opt-in

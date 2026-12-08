@@ -97,7 +97,7 @@
         "name_pattern": {"type": "string", "minLength": 1, "default": "^(\\d{4})-[a-z0-9-]+\\.md$"},
         "ref_prefix": {"type": "string", "minLength": 1, "default": "ADR-"},
         "index": {"$ref": "#/$defs/path", "default": "docs/adr/README.md"},
-        "amendment_heading": {"type": "string", "minLength": 1, "default": "## Amendment"}
+        "amendment_heading": {"$comment": "§5 R10: one unindented ATX heading line, 1-6 '#', one space, then text without any character str.splitlines() breaks at (\\n \\r \\v \\f \\x1c-\\x1e \\x85 \\u2028 \\u2029); the negative lookahead ends the match at the end of the string in both ECMA and Python regex, where '$' would accept a trailing newline.", "type": "string", "pattern": "^#{1,6} \\S[^\\n\\r\\u000b\\u000c\\u001c-\\u001e\\u0085\\u2028\\u2029]*(?![\\s\\S])", "default": "## Amendment"}
       }
     },
     "refcheck": {
@@ -141,7 +141,7 @@
         "nested_max_lines": {"$ref": "#/$defs/count", "default": 120},
         "path_max_bytes": {"type": ["integer", "null"], "minimum": 1, "default": null},
         "volatile": {"$ref": "#/$defs/paths", "default": ["docs/NOW.md", "docs/tracking/briefs/**"]},
-        "prefix_files": {"$ref": "#/$defs/paths", "default": []},
+        "prefix_files": {"$comment": "§7: compared with git's paths, so each is a normalised repository path.", "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/normal_path"}, "default": []},
         "approval_marker": {"type": "string", "minLength": 1, "default": "Owner-approved-context:"}
       }
     },
@@ -171,7 +171,7 @@
       "type": "object", "additionalProperties": false, "default": {},
       "properties": {
         "provider": {"enum": ["auto", "s1", "haiku", "self"], "default": "auto"},
-        "model": {"type": ["string", "null"], "minLength": 1, "default": null, "$comment": "#2120 decides model-id normalisation; contract 1 only types it."},
+        "model": {"type": ["string", "null"], "minLength": 1, "default": null, "$comment": "The Haiku model id of harness judge run; no default (ADR §4). Typed only here; run and record lowercase it before they check it against the event's model pattern (#2120)."},
         "min_confidence": {"$ref": "#/$defs/share", "default": 0.85},
         "haiku_samples": {"$ref": "#/$defs/count", "default": 3},
         "types": {"type": "object", "default": {}, "propertyNames": {"pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)*$"},
@@ -183,6 +183,7 @@
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"},
     "names": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
     "path": {"type": "string", "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$)).+$"},
+    "normal_path": {"type": "string", "pattern": "^(?!\\.{1,2}(/|$))(?!.*/\\.{1,2}(/|$))[^/]+(/[^/]+)*$"},
     "paths": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/path"}},
     "count": {"type": "integer", "minimum": 1},
     "share": {"type": "number", "minimum": 0, "maximum": 1},

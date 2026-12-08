@@ -46,7 +46,6 @@ NO_PLACEHOLDER_RENDER_FILES = (
     ".github/workflows/ci.yml",
     ".github/workflows/sync-issues.yml",
     ".github/renovate-default.json",
-    ".claude/skills/branch-naming/SKILL.md",
     ".pre-commit-config.yaml",
 )
 
@@ -214,19 +213,6 @@ def test_trunk_codeql_pr_filter_excludes_dev() -> None:
     assert "\n      - main\n" in text
     # #1226: no lying `dev` prose survives the render (negative-only pin).
     assert "Pull requests to dev" not in text
-
-
-def test_trunk_skill_base_branch_main() -> None:
-    """branch-naming SKILL base default dev -> main; example branch untouched."""
-    rendered = cached_tree("trunk")
-    text = (rendered / ".claude" / "skills" / "branch-naming" / "SKILL.md").read_text(
-        encoding="utf-8"
-    )
-    assert "fall back to `main`" in text
-    assert "use `main` as" in text
-    # The `chore/sync-main-to-dev` illustration is a branch NAME, not a base
-    # default — anchoring must leave it intact.
-    assert "chore/sync-main-to-dev" in text
 
 
 def test_trunk_precommit_renders_the_trunk_branch_guard() -> None:
