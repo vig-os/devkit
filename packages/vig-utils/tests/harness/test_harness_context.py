@@ -467,3 +467,108 @@ def test_the_template_refuses_a_directory_outside_the_root(capsys):
             main(["context", "template", written])
         assert error.value.code == 2, written
     capsys.readouterr()
+
+
+# --- mutation-found cases (#2121 slice 5d) --------------------------------------
+
+ROOT_TEMPLATE = (
+    "# Agents\n\nRules for every agent in this repository. This file is "
+    "auto-loaded:\nkeep it short, stable and free of volatile state.\n\n"
+    "## Folder map\n\n- `docs/`: documentation\n\n## Always-rules\n\n"
+    "- Rule.\n\n## Principles\n\n- Principle.\n"
+)
+NESTED_TEMPLATE = (
+    "# src/core\n\nRules for agents working in `src/core/`, beyond the root "
+    "AGENTS.md. This\nfile is auto-loaded: keep it short, and batch its "
+    f"edits.\n\n## Rules\n\n- Rule.\n\n## Governing ADRs\n\n{BEGIN}\n{END}\n"
+)
+
+
+def test_the_templates_print_the_sections_adr_7_names(capsys):
+    """Kills: a template drifting from ADR §7 (the root's folder map,
+    always-rules and principles; a nested file's rules and governing-ADRs
+    block), its headings recased or its text garbled."""
+    for folder, expected in ((".", ROOT_TEMPLATE), ("src/core/", NESTED_TEMPLATE)):
+        assert main(["context", "template", folder]) == 0
+        assert capsys.readouterr().out == expected
+
+
+def test_directories_keep_their_own_characters(tmp_path, capsys):
+    """Kills: directory names normalised beyond their slashes, so ' docs' (a
+    schema-valid extra_dirs entry) or 'toolsX' names another directory."""
+    layout(tmp_path, "extra_dirs: [' docs', toolsX]", **_pair("toolsX"))
+    assert failures(tmp_path, capsys) == [
+        "R7:  docs: no AGENTS.md; print a template with "
+        "`harness context template  docs`",
+        "R7:  docs: no CLAUDE.md; write one whose first line is @AGENTS.md",
+    ]
+    assert main(["context", "template", "toolsX"]) == 0
+    assert capsys.readouterr().out.startswith("# toolsX\n")
+
+
+def test_a_deep_wildcard_roots_at_its_prefix(tmp_path, capsys):
+    """Kills: 'src/**/*.py' rooting at 'src/**' instead of 'src'."""
+    adr = "# Core layout\n- Status: accepted\n- Scope: `src/**/*.py`\n- Areas: core\n"
+    layout(tmp_path, adr=adr)
+    assert [line.split(";")[0] for line in failures(tmp_path, capsys)] == [
+        "R7: src: no AGENTS.md",
+        "R7: src: no CLAUDE.md",
+    ]
+
+
+def test_a_missing_claude_md_takes_no_import_line_off_the_budget(tmp_path, capsys):
+    """Kills: a directory without CLAUDE.md having its budget eased by a line."""
+    layout(tmp_path, "root_max_lines: 4", **{"AGENTS.md": "x\n" * 5, "CLAUDE.md": None})
+    assert failures(tmp_path, capsys) == [
+        "R7: .: no CLAUDE.md; write one whose first line is @AGENTS.md",
+        "R7: .: AGENTS.md, CLAUDE.md and their imports hold 5 lines, above "
+        "context.root_max_lines 4",
+    ]
+
+
+def test_an_empty_claude_md_fails_on_its_first_line(tmp_path, capsys):
+    """Kills: an empty CLAUDE.md reported at a line it does not have."""
+    layout(tmp_path, **{"CLAUDE.md": ""})
+    assert failures(tmp_path, capsys) == [
+        "R7: CLAUDE.md:1: the first non-blank line must be @AGENTS.md; move the "
+        "content into AGENTS.md and leave the shim, or add the import line"
+    ]
+
+
+def test_a_symlinked_agents_md_needs_no_import_line(tmp_path, capsys):
+    """Kills: a symlinked AGENTS.md told to start with the CLAUDE.md import."""
+    layout(tmp_path, **{"AGENTS.md": None, "real.md": "# root\n"})
+    (tmp_path / "AGENTS.md").symlink_to("real.md")
+    assert (
+        failures(tmp_path, capsys)[0]
+        == "R7: AGENTS.md: is a symlink; write a regular file"
+    )
+
+
+def test_importing_a_file_symlink_below_the_root_fails(tmp_path, capsys):
+    """Kills: a symlinked file two levels down passing as a regular import."""
+    layout(tmp_path, **{"AGENTS.md": "# root\n@docs/link.md\n", "docs/real.md": "r\n"})
+    (tmp_path / "docs/link.md").symlink_to("real.md")
+    assert failures(tmp_path, capsys) == [
+        "R7: AGENTS.md:2: imports docs/link.md, which is a symlink; import the "
+        "file itself"
+    ]
+
+
+def test_external_embeds_and_the_parent_directory_are_outside(tmp_path, capsys):
+    """Kills: an external image embed crashing R7, or '@..' (the root's parent)
+    read as a repository path and checked against context.volatile."""
+    agents = "# root\n@..\n![x](https://example.com/a.png)\n"
+    layout(tmp_path, "volatile: ['.*']", **{"AGENTS.md": agents})
+    assert failures(tmp_path, capsys) == []
+
+
+def test_an_imported_path_that_is_a_directory_counts_no_lines(tmp_path, capsys):
+    """Kills: a tracked file replaced by a directory counted as one line of text."""
+    agents = "# root\n@docs/d.md\n"
+    layout(tmp_path, "root_max_lines: 2", **{"AGENTS.md": agents, "docs/d.md": "d\n"})
+    git(tmp_path, "add", "docs/d.md")
+    (tmp_path / "docs/d.md").unlink()
+    (tmp_path / "docs/d.md").mkdir()
+    (tmp_path / "docs/d.md/x.txt").write_text("x\n")
+    assert failures(tmp_path, capsys) == []

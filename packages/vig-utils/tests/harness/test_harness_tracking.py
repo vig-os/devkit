@@ -327,3 +327,76 @@ def test_a_node_on_two_cycles_is_reported_once_per_cycle(tmp_path: Path):
     ).splitlines()
     cycles = [line.split(": ", 2)[-1] for line in found if "depends_on cycle" in line]
     assert cycles == ["a -> b -> a", "a -> c -> a"]
+
+
+# --- mutation-found cases (#2121 slice 5d) --------------------------------------
+
+
+def test_errors_name_their_file_and_every_cycle(tmp_path: Path):
+    """Kills: a cycle reported without its file, a cycle off the first item's
+    path looping forever or missed, and a milestone error naming another file."""
+    found = errors(
+        tmp_path,
+        item("a", depends_on=["b"]),
+        item("b"),
+        item("c", depends_on=["d"]),
+        item("d", depends_on=["e"]),
+        item("e", depends_on=["d"]),
+        item("f", milestone="m9"),
+    ).splitlines()
+    assert (
+        f"{ITEMS}: f: milestone 'm9' is not in docs/tracking/milestones.yaml" in found
+    )
+    assert f"{ITEMS}: depends_on cycle: d -> e -> d" in found
+
+
+def test_found_in_may_reference_an_item(tmp_path: Path):
+    """Kills: a found_in '[[key]]' resolved with the wrong slice, so a valid
+    reference to the item a bug was found in fails."""
+    _, tracking = load(
+        tmp_path, **{ITEMS: items_yaml(item("a"), edge("b", found_in="[[a]]"))}
+    )
+    assert [i.found_in for i in tracking.items] == [None, "[[a]]"]
+
+
+def test_every_invalid_item_file_is_reported(tmp_path: Path):
+    """Kills: the first invalid item file hiding the errors of the ones after it,
+    or a later one's replacing them."""
+    bad = items_yaml({"key": "a"})
+    found = errors(tmp_path, {"key": "a"}, **{"docs/tracking/more.yaml": bad})
+    assert f"{ITEMS}: " in found
+    assert "docs/tracking/more.yaml: " in found
+
+
+def test_a_field_of_the_wrong_type_fails_closed_not_with_a_crash(tmp_path, monkeypatch):
+    """Kills: _build's TypeError (a schema no longer typing a field) reported
+    without its item and cause."""
+    original = contract_module.schema
+
+    def loose(name: str, major: int) -> dict:
+        found = original(name, major)
+        if name == "items":
+            found["items"]["properties"]["areas"] = {}
+        return found
+
+    monkeypatch.setattr(contract_module, "schema", loose)
+    found = errors(tmp_path, item("a", areas=5))
+    assert f"{ITEMS}: item 1: malformed field: 'int' object is not iterable" in found
+
+
+def test_now_names_the_field_and_resolves_every_reference(tmp_path: Path):
+    """Kills: a valid focus key or a waiting-on-item reported as unknown, or an
+    unknown waiting key reported under another field."""
+    now = "updated: 2026-12-07\nfocus: [a]\nwaiting: [{key: ghost, on: a}]\nnotes: []\n"
+    assert errors(tmp_path, item("a"), now=now) == (
+        "docs/tracking/now.yaml: waiting 'ghost' is not an item"
+    )
+
+
+def test_triage_reads_every_item_after_a_non_edge_one(tmp_path: Path):
+    """Kills: the first non-edge item ending triage, so no edge item is checked."""
+    raw = {k: v for k, v in edge("b").items() if k != "concern"}
+    config, tracking = load(tmp_path, **{ITEMS: items_yaml(item("a"), raw)})
+    assert triage_failures(config, tracking) == [
+        f"{ITEMS}: b: edge item has no concern"
+    ]
