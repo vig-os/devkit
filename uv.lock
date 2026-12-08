@@ -259,6 +259,7 @@ lint = [
 ]
 mutation = [
     { name = "mutmut" },
+    { name = "pytest-timeout" },
 ]
 test = [
     { name = "bcrypt" },
@@ -303,7 +304,10 @@ lint = [
     { name = "bandit", extras = ["toml"], specifier = "==1.9.4" },
     { name = "pip-licenses", specifier = "==5.5.5" },
 ]
-mutation = [{ name = "mutmut", specifier = "==3.10.0" }]
+mutation = [
+    { name = "mutmut", specifier = "==3.10.0" },
+    { name = "pytest-timeout", specifier = "==2.4.0" },
+]
 test = [
     { name = "bcrypt", specifier = "==5.0.0" },
     { name = "pexpect", specifier = "==4.9.0" },
@@ -660,6 +664,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/33/15/b650133bb3eb3509704c7605348bec4205b6a399f7a79874ced6c30a3e15/pytest_testinfra-10.2.2.tar.gz", hash = "sha256:537fd5eb88da618c1f461248aa20594cf8d44512e8519b239837e83875e1e9cd", size = 76153, upload-time = "2025-03-30T09:06:02.224Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1c/75/8b002ad110ae4a71bce9bb47020ee77176e27defe99ce6d7b62e52debeb9/pytest_testinfra-10.2.2-py3-none-any.whl", hash = "sha256:b785602b0aa868c858e4ef121a8cc0d13a81c04b74ec0364d70969540f8e7c31", size = 76912, upload-time = "2025-03-30T09:06:00.358Z" },
+]
+
+[[package]]
+name = "pytest-timeout"
+version = "2.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ac/82/4c9ecabab13363e72d880f2fb504c5f750433b2b6f16e99f4ec21ada284c/pytest_timeout-2.4.0.tar.gz", hash = "sha256:7e68e90b01f9eff71332b25001f85c75495fc4e3a836701876183c4bcfd0540a", size = 17973, upload-time = "2025-05-05T19:44:34.99Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fa/b6/3127540ecdf1464a00e5a01ee60a1b09175f6913f0644ac748494d9c4b21/pytest_timeout-2.4.0-py3-none-any.whl", hash = "sha256:c42667e5cdadb151aeb5b26d114aff6bdf5a907f176a007a30b940d3d865b5c2", size = 14382, upload-time = "2025-05-05T19:44:33.502Z" },
 ]
 
 [[package]]

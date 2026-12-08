@@ -275,7 +275,7 @@ def test_every_shard_runs_and_the_floor_sees_them_all():
     assert "harness-mutation" in floor["needs"]
     check = run_text_of_job(floor)
     assert "scripts/harness_mutation.py check" in check
-    assert 'args=(--tallies "${RUNNER_TEMP}/tallies")' in check
+    assert '--tallies "${RUNNER_TEMP}/tallies"' in check
     assert '--base-ref "origin/${BASE_REF}"' in check
 
 

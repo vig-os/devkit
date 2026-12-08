@@ -18,12 +18,18 @@ the rest:
 - ``tally --shard I --out FILE`` reads ``mutmut results --all true`` on stdin
   and writes the status counts of shard I's mutants as JSON, listing the
   ones no test killed;
-- ``check --tallies DIR [--base-ref REF]`` sums ``tally-<I>.json`` of every
-  shard and fails (exit 1) when one is missing, when the kill rate is below the
-  floor in :data:`FLOOR`, or when the floor is lower than at REF.
+- ``check --tallies DIR [--base-ref REF] [--shards-result R]`` sums
+  ``tally-<I>.json`` of every shard and fails (exit 1) when the shards' job
+  result R is not ``success``, when a tally is missing, when the kill rate is
+  below the floor in :data:`FLOOR`, or when the floor is lower than at REF.
 
 The full run does not fit one CI runner, so the ``Harness Mutation`` matrix
 runs one shard per runner and ``Harness Mutation Floor`` judges their sum.
+
+**Bounded runs.** mutmut gives every pytest run ``--timeout=60``
+(pytest-timeout) and the CI shards run under a 2 GiB address-space cap, so a
+mutant that loops forever, or loops while allocating, fails its test and counts
+as killed, the same way mutmut counts its own timeouts.
 
 **Kill rate.** Killed plus timed-out mutants over all mutants, in percent,
 truncated to two decimals. Any other status (survived, no tests, suspicious,
@@ -189,6 +195,11 @@ def floor_failures(rate: float, floor: float, base: float | None) -> list[str]:
 
 
 def _check(args: argparse.Namespace) -> int:
+    if args.shards_result != "success":
+        raise FloorError(
+            f"a mutation shard did not finish (result: {args.shards_result}); "
+            "the floor cannot be judged without every shard"
+        )
     counts = sum_tallies(Path(args.tallies))
     rate = kill_rate(counts)
     floor = read_floor(Path(args.floor).read_text(encoding="utf-8"))
@@ -244,6 +255,9 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--tallies", required=True, help="dir of tally-<i>.json")
     check.add_argument("--floor", default=str(ROOT / FLOOR), help="the floor file")
     check.add_argument("--base-ref", help="the floor may not be lower than here")
+    check.add_argument(
+        "--shards-result", default="success", help="the shards' job result"
+    )
     check.set_defaults(run=_check)
     args = parser.parse_args(argv)
     try:

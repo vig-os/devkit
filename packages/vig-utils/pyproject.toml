@@ -67,6 +67,10 @@ only_mutate = [
   "src/vig_utils/harness/refcheck.py",
   "src/vig_utils/harness/tracking.py",
 ]
+# Every pytest run mutmut makes bounds each test at 60 s (the slowest guard
+# test takes ~7 s): a mutant that makes a test loop forever fails that test and
+# counts as killed, as mutmut counts its own timeouts.
+pytest_add_cli_args = ["--timeout=60"]
 pytest_add_cli_args_test_selection = [
   "tests/harness/test_harness_prbody.py",
   "tests/harness/test_harness_prcheck_base.py",
