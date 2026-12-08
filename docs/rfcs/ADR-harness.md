@@ -667,9 +667,10 @@ change. An appended section's heading is `adr.amendment_heading` exactly, or
 followed by `:`, whitespace or the end of the line (follow-up ruling on
 [#2121](https://github.com/vig-os/devkit/issues/2121)). `adr.amendment_heading`
 itself must be one unindented ATX heading line, 1 to 6 `#`, one space, then
-text (`^#{1,6} \S.*$`, no line break); the config contract rejects anything
-else, including an indented heading, since no amendment line could ever match
-it (ruling on [#2177](https://github.com/vig-os/devkit/issues/2177)).
+text (`^#{1,6} \S.*$`, with no character `str.splitlines()` breaks at); the
+config contract rejects anything else, including an indented heading, since
+no amendment line could ever match it (ruling on
+[#2177](https://github.com/vig-os/devkit/issues/2177)).
 
 R8's settings file is TOML only (`refcheck.settings.file` ends in `.toml`). A
 reference is an inline code span whose whole content is `<ref_prefix><dotted.key>`,
