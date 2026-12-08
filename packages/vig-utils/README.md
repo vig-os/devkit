@@ -357,7 +357,8 @@ harness refcheck [--root PATH] [--base REF]
   probe index. R6: no key or alias on the base disappears. R9: every ADR has
   `Scope` and `Areas` header lines. R10: an ADR accepted on the base changes
   only in its header lines, by one `> Superseded by ADR-NNNN` note under its
-  title, or by sections appended under `adr.amendment_heading`.
+  title, or by sections appended under `adr.amendment_heading` (one unindented
+  ATX heading line such as `## Amendment`; the config rejects anything else).
 - R8: every `` `<ref_prefix><dotted.key>` `` code span names a key of the TOML
   `refcheck.settings.file`, and a ``(default `VALUE`)`` right after it equals
   the file's value. Accepted ADRs are checked in their header lines only.

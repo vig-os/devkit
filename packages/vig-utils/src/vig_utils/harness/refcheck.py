@@ -57,7 +57,8 @@ A rule runs iff it is listed in ``refcheck.rules``; an unlisted rule prints
   followed by a link, with ``Status: superseded by <number>``), and by
   sections appended under ``adr.amendment_heading``: every appended heading at
   that heading's level or above is the amendment heading exactly, or it
-  followed by ``:``, whitespace or the end of the line. Its status may only
+  followed by ``:``, whitespace or the end of the line (the contract accepts
+  only one unindented ATX heading line as the setting). Its status may only
   stay ``accepted`` or become ``superseded by <number>``, because an ADR
   un-accepted in one PR could be rewritten in the next; ``superseded by N``
   needs the note naming N added in the same change, and ADR N in the working
@@ -147,7 +148,6 @@ _ACCEPTED = "accepted"
 _NEEDS_BASE = "compares against the base; run harness refcheck with --base <ref>"
 _SCOPE = re.compile(r"—|`[^`]+`(?:[,\s]+`[^`]+`)*")
 _AREAS = re.compile(r"—|`?[^\s,`]+`?(?:[,\s]+`?[^\s,`]+`?)*")
-_ATX = re.compile(r"(#{1,6})\s")
 _BARE_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 _DEFAULT = re.compile(r" \(default\b")
 _MISSING = object()
@@ -487,9 +487,10 @@ def _appended(path: str, heading: str, tail: list[str], offset: int) -> list[str
 
     ``offset`` is the 0-based line of ``tail[0]`` in the file. Every heading at
     the amendment heading's level or above must start with it, so a second
-    section cannot ride in behind a first amendment.
+    section cannot ride in behind a first amendment. The contract makes
+    ``heading`` one unindented ATX heading, so its level is its count of ``#``.
     """
-    level = len(found[1]) if (found := _ATX.match(heading)) else 6
+    level = len(heading) - len(heading.lstrip("#"))
     first = next(n for n, line in enumerate(tail) if line.strip())
     found_headings = markdown.headings("\n".join(tail))
     if not _is_amendment(tail[first], heading) or (first + 1, level) not in {

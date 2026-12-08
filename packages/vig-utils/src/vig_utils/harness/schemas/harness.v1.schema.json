@@ -97,7 +97,7 @@
         "name_pattern": {"type": "string", "minLength": 1, "default": "^(\\d{4})-[a-z0-9-]+\\.md$"},
         "ref_prefix": {"type": "string", "minLength": 1, "default": "ADR-"},
         "index": {"$ref": "#/$defs/path", "default": "docs/adr/README.md"},
-        "amendment_heading": {"type": "string", "minLength": 1, "default": "## Amendment"}
+        "amendment_heading": {"$comment": "§5 R10: one unindented ATX heading line, 1-6 '#', one space, then text; the negative lookahead ends the match at the end of the string in both ECMA and Python regex, where '$' would accept a trailing newline.", "type": "string", "pattern": "^#{1,6} \\S[^\\r\\n]*(?![\\s\\S])", "default": "## Amendment"}
       }
     },
     "refcheck": {

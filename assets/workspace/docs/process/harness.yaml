@@ -50,7 +50,7 @@ adr:
   name_pattern: '^(\d{4})-[a-z0-9-]+\.md$'
   ref_prefix: "ADR-"
   index: docs/adr/README.md
-  amendment_heading: "## Amendment"
+  amendment_heading: "## Amendment"  # one unindented ATX heading line (ADR-harness §5, R10)
 refcheck:
   rules: [R1, R2, R3, R4, R6, R9, R10]  # R5, R8: set their inputs below first; list R7 once the context layout passes (ADR-harness §7)
   markdown: {include: ["**/*.md"], exclude: ["CHANGELOG.md"]}
