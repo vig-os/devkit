@@ -16,6 +16,7 @@ import io
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -276,6 +277,32 @@ def test_every_shard_runs_and_the_floor_sees_them_all():
     assert "scripts/harness_mutation.py check" in check
     assert 'args=(--tallies "${RUNNER_TEMP}/tallies")' in check
     assert '--base-ref "origin/${BASE_REF}"' in check
+
+
+def test_every_mutant_run_is_bounded_per_test():
+    """Kills: a mutant that makes a test loop forever stalling its shard.
+
+    Every pytest run mutmut makes gets ``--timeout=60`` (pytest-timeout, in the
+    ``mutation`` group only): a test that runs out of time fails, so its mutant
+    counts as killed, as mutmut counts its own timeouts.
+    """
+    package = tomllib.loads((ROOT / "packages/vig-utils/pyproject.toml").read_text())
+    assert "--timeout=60" in package["tool"]["mutmut"]["pytest_add_cli_args"]
+    root = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    group = root["dependency-groups"]["mutation"]
+    assert any(dep.startswith("pytest-timeout==") for dep in group)
+
+
+def test_the_floor_runs_and_fails_when_a_shard_did_not_finish(tmp_path, capsys):
+    """Kills: a failed or cancelled shard skipping the floor silently."""
+    floor = _jobs()["harness-mutation-floor"]
+    assert floor["if"].startswith("always() &&")
+    check = run_text_of_job(floor)
+    assert '--shards-result "${SHARDS_RESULT}"' in check
+    argv = ["check", "--tallies", str(tmp_path), "--shards-result", "cancelled"]
+    assert hm.main(argv) == 1
+    err = capsys.readouterr().err
+    assert "a mutation shard did not finish (result: cancelled)" in err
 
 
 def test_the_shards_cap_each_process_address_space():
