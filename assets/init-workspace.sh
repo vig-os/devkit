@@ -2029,12 +2029,16 @@ render_license() {
 }
 
 # Feature groups (#1284, #2122): expand a feature group into its
-# transfer-root rel-paths — the SSoT feature->path map. The skills/worktree
+# transfer-root rel-paths — the SSoT feature->path map. The skill-carrying
 # groups are enumerated from the template tree at runtime (the filesystem is the
-# SSoT; skills = every .claude/skills/* dir EXCEPT worktree_*, worktree = the
-# worktree_* dirs plus the optional justfile.worktree import), so the ~24 skill
-# names are never hardcoded. A directory entry (an ISSUE_TEMPLATE or skill dir)
-# covers its whole subtree for the copy-exclude + preview classifier below.
+# SSoT; skills = every .claude/skills/* dir EXCEPT worktree_* and harness_*,
+# worktree = the worktree_* dirs plus the optional justfile.worktree import,
+# harness = the harness_* dirs), so the skill names are never hardcoded. Each
+# skill dir belongs to exactly one group: `skills` excludes harness_* explicitly
+# (#2123, ADR-harness §6), so a repo with `skills` disabled keeps the harness
+# skills, and a repo with `harness` not enabled never gets them. A directory
+# entry (an ISSUE_TEMPLATE or skill dir) covers its whole subtree for the
+# copy-exclude + preview classifier below.
 feature_paths() {
     local feature="$1" d name
     case "$feature" in
@@ -2079,7 +2083,7 @@ feature_paths() {
             for d in "$TEMPLATE_DIR"/.claude/skills/*/; do
                 [[ -d "$d" ]] || continue
                 name="$(basename "$d")"
-                [[ "$name" == worktree_* ]] && continue
+                [[ "$name" == worktree_* || "$name" == harness_* ]] && continue
                 printf '%s\n' ".claude/skills/$name"
             done
             ;;
@@ -2103,11 +2107,16 @@ feature_paths() {
                 ".github/actionlint.yaml"
             ;;
         harness)
-            # Default-off (#2122, ADR-harness §1): the managed recipes, which
-            # the root justfile imports unconditionally with `import?`, the
-            # context-measurement workflow (#2124, §7), and the
-            # preserved-class seeds (PRESERVE_FILES). The `.harness/` ignore
-            # line is unconditional, in the managed .gitignore template.
+            # Default-off (#2122, ADR-harness §1): the role and pass skills
+            # (#2123, §6), the managed recipes, which the root justfile imports
+            # unconditionally with `import?`, the context-measurement workflow
+            # (#2124, §7), and the preserved-class seeds (PRESERVE_FILES). The
+            # `.harness/` ignore line is unconditional, in the managed
+            # .gitignore template.
+            for d in "$TEMPLATE_DIR"/.claude/skills/harness_*/; do
+                [[ -d "$d" ]] || continue
+                printf '%s\n' ".claude/skills/$(basename "$d")"
+            done
             printf '%s\n' \
                 "justfile.harness" \
                 ".github/workflows/harness-context.yml" \
@@ -2135,11 +2144,33 @@ feature_paths() {
 # banner-less file, a symlink, a directory — is the consumer's: neither pruned
 # nor reported. The --preview DELETIONS report and the post-copy prune both
 # consult this, so they never disagree.
+#
+# A skill directory (.claude/skills/harness_*, #2123) has no first line of its
+# own: it is devkit's only when it is a real directory whose SKILL.md is a
+# regular file carrying the managed banner in the slot the sync stamps it into,
+# the line right after the YAML front matter (scripts/transforms.py). The whole
+# directory is then pruned, as a disabled default-on group's skill dir is.
 inactive_feature_owns() {
     local path="$WORKSPACE_DIR/$2"
     [[ "$(feature_default "$1")" == "on" ]] && return 0
+    if [[ "$2" == .claude/skills/* ]]; then
+        managed_skill_dir "$path"
+        return
+    fi
     [[ -f "$path" && ! -L "$path" ]] || return 1
     head -n 1 "$path" | grep -qE '^(# |<!-- )(Managed|Seeded) by vigOS devkit'
+}
+
+# True when $1 is a real directory whose SKILL.md (a regular file, not a
+# symlink) opens with YAML front matter directly followed by the managed banner
+# line. A banner anywhere else is quoted text, not provenance.
+managed_skill_dir() {
+    local skill="$1/SKILL.md"
+    [[ -d "$1" && ! -L "$1" && -f "$skill" && ! -L "$skill" ]] || return 1
+    awk 'NR == 1 { if ($0 != "---") exit; next }
+         !closed { if ($0 == "---") closed = 1; next }
+         { found = ($0 ~ /^<!-- Managed by vigOS devkit/); exit }
+         END { exit !found }' "$skill"
 }
 
 # ── retired scaffold paths (#1348) ────────────────────────────────────────────

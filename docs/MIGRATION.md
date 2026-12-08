@@ -962,7 +962,9 @@ The nine groups:
   config). Disabling it also removes CodeQL/Scorecard claims and accepted
   findings from managed `SECURITY.md` at scaffold time.
 - `gh-templates` — `.github/ISSUE_TEMPLATE/` and `pull_request_template.md`.
-- `skills` — every `.claude/skills/` directory except `worktree_*`.
+- `skills` — every `.claude/skills/` directory except `worktree_*` and
+  `harness_*` (the `harness_*` skills belong to the default-off `harness`
+  group below, so disabling `skills` never removes them).
 - `worktree` — the `.claude/skills/worktree_*` directories and
   `.devcontainer/justfile.worktree`.
 - `devkit-upgrade` — the `devkit-upgrade.yml` self-polling upgrade workflow
@@ -1007,6 +1009,17 @@ The default-off groups:
 - `harness` — the opt-in agent-delivery harness
   ([ADR-harness §1](rfcs/ADR-harness.md#1-opt-in-mechanism)). Enabling it
   scaffolds:
+  - the managed role and pass skills under `.claude/skills/harness_*`
+    ([ADR-harness §6](rfcs/ADR-harness.md#6-skills-and-retirement-2123),
+    [#2123](https://github.com/vig-os/devkit/issues/2123)): the roles
+    `harness_architect`, `harness_lead` and `harness_implementer`, and the
+    passes `harness_triage`, `harness_consolidate`, `harness_demo-review`,
+    `harness_premortem`, `harness_postmortem` and `harness_tuning`. They are
+    loaded on demand (nothing imports them into `AGENTS.md` or `CLAUDE.md`),
+    open by deferring to your `docs/process/operating-model.md`, cite numbers
+    as `harness.yaml: <key>`, and hold only the mechanics: the recipe to run,
+    the judgment type to call and the event to expect. They ship whether or
+    not `skills` is disabled;
   - the managed `justfile.harness`: `just harness-check [base]` runs
     `harness check`, `harness validate`, `harness render --check` and
     `harness refcheck`, `just roadmap` runs `harness render`,
@@ -1052,9 +1065,13 @@ The default-off groups:
   `justfile` carries `import? 'justfile.harness'` (just loads fine without the
   file), and the managed `.gitignore` carries `.harness/`, where the `harness`
   CLI (shipped in every install) writes its events. Disabling the group prunes
-  only `justfile.harness` and `harness-context.yml`. A file at one of the group's paths that devkit did
+  only the `harness_*` skill directories, `justfile.harness` and
+  `harness-context.yml`. A file at one of the group's paths that devkit did
   not write (its first line is not a devkit banner) is the repo's own: it is
-  neither pruned nor reported.
+  neither pruned nor reported. A skill directory is devkit's only when its
+  `SKILL.md` is a regular file whose line right after the YAML front matter is
+  the managed banner; a symlinked or banner-less one is the repo's own. Edits
+  inside a managed skill directory are lost on upgrade, like any managed file.
 
   After enabling, before `just harness-check` is green:
   - run `just roadmap` once to write the generated views;
