@@ -305,7 +305,9 @@ notify_update() {
     else
         echo -e "  Upgrade from a ${BOLD}host terminal${NC} (not inside the container):"
         echo ""
-        echo -e "    curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --force ."
+        # --version is required: without it, install.sh re-applies the .vig-os
+        # pin, which would keep this release and repeat the notice (#2139).
+        echo -e "    curl -sSfL https://raw.githubusercontent.com/vig-os/devkit/main/install.sh | bash -s -- --force --version $latest ."
         echo ""
         echo -e "  After upgrading, rebuild the container in VS Code."
     fi
