@@ -667,3 +667,87 @@ def test_telemetry_never_gates(tmp_path, capsys, monkeypatch):
         "harness refcheck: warning: harness.refcheck not recorded: .vig-os: not found\n"
     )
     assert events_of(tmp_path) == []
+
+
+# --- mutation-found cases (#2121 slice 5b) --------------------------------------
+
+
+def test_a_failing_rule_is_reported_failed(tmp_path, capsys):
+    """Kills: a failing rule's status line reading 'ok', or misspelt."""
+    make(tmp_path, "R1", **{"docs/a.md": "[[gone]]\n"})
+    code, out, _ = run(tmp_path, capsys)
+    assert (code, out.splitlines()[0]) == (1, "R1: failed")
+
+
+def test_a_comment_line_in_the_managed_list_skips_nothing(tmp_path, capsys):
+    """Kills: a '#' comment in the managed list read as a path, skipping a file
+    whose name starts with '#'."""
+    listed = "# Managed by vigOS devkit\n\n#notes.md\n"
+    make(tmp_path, "R1", **{MANAGED_LIST: listed, "#notes.md": BROKEN})
+    assert failures(tmp_path, capsys) == [
+        "R1: #notes.md:1: [[beta]] resolves to no key or alias"
+    ]
+
+
+def test_a_bad_base_warns_that_no_event_was_recorded(tmp_path, capsys):
+    """Kills: a run whose base cannot be read stamping its event from the working
+    tree (a config the PR wrote), or dropping the event silently."""
+    make(tmp_path, "R1")
+    _, _, err = run(tmp_path, capsys, "--base", "nope")
+    assert (
+        "harness refcheck: warning: harness.refcheck not recorded: the base cannot "
+        "be read"
+    ) in err.splitlines()
+    assert not (tmp_path / ".harness/events.jsonl").exists()
+
+
+def test_config_warnings_are_printed(tmp_path, capsys, monkeypatch):
+    """Kills: a deprecated config contract read without telling the consumer."""
+    from vig_utils.harness import contract
+
+    monkeypatch.setattr(contract, "NEWEST_MINOR", {1: 0, 2: 0})
+    make(tmp_path, "R1")
+    _, _, err = run(tmp_path, capsys)
+    assert (
+        "harness refcheck: warning: docs/process/harness.yaml: contract 1 is "
+        "deprecated; this devkit reads contract 2 and drops 1 in its next major"
+    ) in err.splitlines()
+
+
+def test_the_event_records_the_run_duration_in_milliseconds(
+    tmp_path, capsys, monkeypatch
+):
+    """Kills: duration_ms in seconds, offset by the clock, or mis-scaled."""
+    from vig_utils.harness import refcheck
+
+    monkeypatch.setenv(*ENV)
+    consumer_repo(tmp_path, "R1")
+    ticks = iter([100.0])
+    monkeypatch.setattr(refcheck.time, "monotonic", lambda: next(ticks, 101.0))
+    assert failures(tmp_path, capsys) == []
+    (event,) = events_of(tmp_path)
+    assert event["attributes"]["duration_ms"] == 1000
+
+
+def test_r4_a_misnamed_file_does_not_end_the_scan(tmp_path, capsys):
+    """Kills: one misnamed file in the ADR directory hiding every later ADR from R4."""
+    files = {
+        INDEX: ONE_ROW + "- [0002](0002-c.md)\n",
+        "docs/adr/00-misnamed.md": "# M\n",
+        "docs/adr/0002-c.md": "# C\n- Status: done\n",
+    }
+    make(tmp_path, "R4", **files)
+    assert failures(tmp_path, capsys) == [
+        "R4: docs/adr/00-misnamed.md: file name does not match adr.name_pattern",
+        "R4: docs/adr/0002-c.md: status 'done' is not proposed, accepted, rejected "
+        "or superseded by <number>",
+    ]
+
+
+def test_r5_a_probe_listed_with_an_anchor_is_listed(tmp_path, capsys):
+    """Kills: a probe linked with a fragment read as unlisted, or the index's
+    links to its own headings read as entries."""
+    index = "# Probes\n\n[top](#probes) [a](../probes/a.py#L3)\n"
+    files = {"docs/probes.md": index, "probes/a.py": ""}
+    make(tmp_path, "R5", refcheck=PROBES, **files)
+    assert failures(tmp_path, capsys) == []
