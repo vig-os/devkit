@@ -868,22 +868,26 @@ integration head. Release artifacts remain the release train's.
 - With `command: null`, the recipe prints that no hook is configured and emits
   `outcome: skipped`. It is visible, not silent.
 
-The design of `deliver` in [#2170](https://github.com/vig-os/devkit/pull/2170)
-(slice 4a of [#2122](https://github.com/vig-os/devkit/issues/2122)) fills in
-what the contract above leaves open. These are that PR's choices, not rulings
-on the issue:
+The rulings on [#2122](https://github.com/vig-os/devkit/issues/2122) (slice 4)
+fill in the rest of `deliver`:
 
-- **Config and command.** `deliver` reads `deliver.*` and its event stamp at
-  `<sha>`, the delivered trunk commit, so the commit must be local. The command
-  is split as a shell would split it and run without a shell in a clean
-  detached checkout of `<sha>` (the `ci-local` worktree helper), so a relative
-  command is the script at `<sha>`, never the working tree's. It gets
-  `deliver.settings` as JSON on standard input. `HARNESS_PR` is set only when
-  the PR is known (`deliver --pr`), and unset otherwise.
-- **Report bounds.** The report file is at most 64 KiB, and an integer value
-  must fit the event schema's signed 64-bit range; a report outside either
-  bound is dropped with a warning, like any other invalid report, and the event
-  is still recorded.
+1. **Settings.** `deliver.settings` is passed to the command as JSON on
+   standard input.
+2. **Read at `<sha>`.** `deliver.*` and the event stamp are read at `<sha>`,
+   the delivered trunk commit, so the commit must be local.
+3. **Checkout.** The command is split as a shell would split it and run
+   without a shell, with its working directory set to a clean detached checkout
+   of `<sha>` (the `ci-local` worktree helper), which is removed afterwards. A
+   relative command is therefore the script at `<sha>`, never the working
+   tree's.
+4. **`HARNESS_PR`.** Without `--pr`, `HARNESS_PR` is removed from the
+   environment; it is set only when the PR is known.
+5. **The SHA.** The CLI accepts only a full, lowercase commit SHA: 40-hex
+   (SHA-1) or 64-hex (SHA-256).
+6. **A bad report** is dropped whole, as the contract above says, with a
+   warning; the outcome stands and the event is still recorded.
+7. **Bounds.** Report integers are bounded to the event schema's signed 64-bit
+   range, and the report file to 64 KiB.
 - **Exit codes.** `deliver` exits 0 when green or skipped, 1 when red or an
   error (a command that cannot start included), and 2 on a usage error.
 
