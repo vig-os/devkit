@@ -5,7 +5,7 @@ context its agents load, and how to change it without wasting the cache.
 The mechanism is decided in
 [ADR-harness §7](rfcs/ADR-harness.md#7-context-layout-2124); this page is the
 guidance. Enabling the group is described in
-[MIGRATION: Scaffold feature opt-ins](MIGRATION.md#scaffold-feature-opt-ins).
+[MIGRATION: Adopting the harness](MIGRATION.md#adopting-the-harness).
 
 ## What an agent loads
 

@@ -2370,16 +2370,19 @@ retired_skill_dir_outcomes() {
 # The tombstone notice (#2123). While the pin is below 2.0.0 the key is what
 # keeps a consumer's own files at the retired paths out of the prune: dropping
 # it before this adoption merges would let the next upgrade from the 1.x pin
-# delete them. Only from a 2.x pin is it a plain no-op.
+# delete them. From a 2.x pin it is a plain no-op, and without a readable pin
+# the prune deletes nothing (retired_prune_paths), so the key guards nothing.
 notice_retired_feature_groups() {
-    local feat
+    local feat why
     for feat in "${DISABLED_FEATURES[@]}"; do
         _in_list "$feat" "${RETIRED_FEATURE_GROUPS[@]}" || continue
-        if [[ "$PREVIOUS_PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
-            && ! version_lt "$PREVIOUS_PIN" 2.0.0; then
-            echo "Note: feature group '$feat' retired in 2.0.0 and ships nothing; DEVKIT_FEATURES_DISABLED=$feat is a no-op you may drop (#2123)."
+        why="Note: feature group '$feat' retired in 2.0.0 and ships nothing;"
+        if [[ ! "$PREVIOUS_PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "$why DEVKIT_FEATURES_DISABLED=$feat is a no-op you may drop: without a readable devkit pin nothing is pruned (#2123)."
+        elif version_lt "$PREVIOUS_PIN" 2.0.0; then
+            echo "$why keep DEVKIT_FEATURES_DISABLED=$feat until this upgrade is merged: it protects your same-named files (#2123)."
         else
-            echo "Note: feature group '$feat' retired in 2.0.0 and ships nothing; keep DEVKIT_FEATURES_DISABLED=$feat until this upgrade is merged: it protects your same-named files (#2123)."
+            echo "$why DEVKIT_FEATURES_DISABLED=$feat is a no-op you may drop (#2123)."
         fi
     done
 }

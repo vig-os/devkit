@@ -308,11 +308,12 @@ def test_preview_lists_exactly_the_guarded_prune(tmp_path: Path) -> None:
     assert not [rel for rel in GROUP_RETIRED if rel in disabled.stdout]
 
 
-def _tombstone_run(tmp_path: Path, pin: str, *, preview: bool = False) -> str:
+def _tombstone_run(tmp_path: Path, pin: str | None, *, preview: bool = False) -> str:
     manifest = "DEVKIT_FEATURES_DISABLED=skills,worktree\n"
     seed = tmp_path / "seed"
     seed.mkdir()
-    (seed / ".vig-os").write_text(f"DEVKIT_VERSION={pin}\n{manifest}")
+    version = "" if pin is None else f"DEVKIT_VERSION={pin}\n"
+    (seed / ".vig-os").write_text(f"{version}{manifest}")
     proc = scaffold(tmp_path, seed=seed, name="tomb", preview=preview)
     assert proc.returncode == 0, proc.stderr
     assert "'skills' retired in 2.0.0" in proc.stdout
@@ -320,14 +321,33 @@ def _tombstone_run(tmp_path: Path, pin: str, *, preview: bool = False) -> str:
     return proc.stdout
 
 
-def test_the_retired_group_names_may_be_dropped_from_a_2x_pin(tmp_path: Path) -> None:
+@pytest.mark.parametrize("preview", [False, True], ids=["upgrade", "preview"])
+def test_the_retired_group_names_may_be_dropped_from_a_2x_pin(
+    tmp_path: Path, preview: bool
+) -> None:
     """``skills`` and ``worktree`` are tombstones: valid, and say so.
 
     From a 2.x pin the keys guard nothing any more, so dropping them is safe.
     """
-    out = _tombstone_run(tmp_path, "2.0.0")
-    assert "DEVKIT_FEATURES_DISABLED=skills is a no-op you may drop" in out
+    out = _tombstone_run(tmp_path, "2.0.0", preview=preview)
+    assert "DEVKIT_FEATURES_DISABLED=skills is a no-op you may drop (#2123)" in out
     assert "keep DEVKIT_FEATURES_DISABLED" not in out
+    assert "protects" not in out
+
+
+@pytest.mark.parametrize("preview", [False, True], ids=["upgrade", "preview"])
+@pytest.mark.parametrize("pin", [None, "not-a-version"], ids=["no-pin", "malformed"])
+def test_the_retired_group_names_without_a_readable_pin(
+    tmp_path: Path, pin: str | None, preview: bool
+) -> None:
+    """Without a readable pin the prune deletes nothing, so the key protects
+    nothing either: the notice must not claim it does."""
+    out = _tombstone_run(tmp_path, pin, preview=preview)
+    assert (
+        "DEVKIT_FEATURES_DISABLED=skills is a no-op you may drop: without a "
+        "readable devkit pin nothing is pruned (#2123)" in out
+    )
+    assert "protects" not in out
 
 
 @pytest.mark.parametrize("preview", [False, True], ids=["upgrade", "preview"])
