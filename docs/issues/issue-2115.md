@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-12-06T00:04:35Z
-updated: 2026-12-06T00:04:36Z
+updated: 2026-12-09T10:57:46Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/2115
@@ -13,7 +13,7 @@ milestone: Backlog
 projects: none
 parent: none
 children: none
-synced: 2026-12-06T10:09:42.346Z
+synced: 2026-12-09T14:36:09.774Z
 ---
 
 # [Issue 2115]: [[EPIC] Cache-friendly Nix builds by default: one build per lockfile, publishable, guarded](https://github.com/vig-os/devkit/issues/2115)
@@ -32,6 +32,9 @@ devkit stays generic: it never names a cache, host or token.
 
 ### Children
 
+- [ ] #2200 ADR: cache-friendly builds by default (lands **before** #2108–#2112)
+- [ ] #2201 ADR-publish-lanes amendment (decision side of #1784)
+- [ ] #2202 ADR: plain uv for development, uv2nix only for artifacts (scopes #2114)
 - [ ] #2108 `ci.publish` output, reproducible-build defaults, host cache env convention
 - [ ] #2109 guard gates (hooks + flake checks, `guardrails-ok` exceptions)
 - [ ] #2110 Renovate: one grouped weekly `Cargo.lock` change
@@ -51,4 +54,5 @@ devkit stays generic: it never names a cache, host or token.
 ### Changelog Category
 
 Added
+
 
