@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-04-29T14:40:41Z
-updated: 2026-12-09T21:07:25Z
+updated: 2026-12-12T14:58:29Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/devkit/issues/529
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-10T16:41:17.372Z
+synced: 2026-12-12T16:46:03.699Z
 ---
 
 # [Issue 529]: [Dependency Dashboard](https://github.com/vig-os/devkit/issues/529)
@@ -621,9 +621,9 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `mutmut ==3.10.0`
  - `pytest-timeout ==2.4.0`
  - `rich ==15.0.0`
- - `pip-licenses ==5.5.5` → [Updates: `==6.0.1`]
+ - `pip-licenses ==5.5.5` → [Updates: `==6.0.2`]
  - `bandit ==1.9.4`
- - `pip-licenses ==5.5.5` → [Updates: `==6.0.1`]
+ - `pip-licenses ==5.5.5` → [Updates: `==6.0.2`]
  - `bandit ==1.9.4`
  - `pytest ==9.1.1` → [Updates: `==9.2.0`]
  - `pytest-cov ==7.1.0`
@@ -651,7 +651,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 <details><summary>flake.nix (1)</summary>
 
- - `pip-licenses 5.5.5` → [Updates: `6.0.1`]
+ - `pip-licenses 5.5.5` → [Updates: `6.0.2`]
 
 </details>
 
