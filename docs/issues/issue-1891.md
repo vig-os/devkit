@@ -2,18 +2,18 @@
 type: issue
 state: open
 created: 2026-10-14T20:10:21Z
-updated: 2026-10-14T20:10:21Z
+updated: 2026-12-17T17:04:47Z
 author: gerchowl
 author_url: https://github.com/gerchowl
 url: https://github.com/vig-os/devkit/issues/1891
-comments: 0
+comments: 1
 labels: feature, area:ci
 assignees: none
 milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-10-15T07:15:43.849Z
+synced: 2026-12-18T07:58:18.023Z
 ---
 
 # [Issue 1891]: [[FEATURE] Nix cache profile driven by repo visibility and CI runner (cachix / actions / substituter)](https://github.com/vig-os/devkit/issues/1891)
@@ -63,4 +63,23 @@ and honoured by `setup-devkit-toolchain`:
 
 #1784 (seeded CI cache + release push: the `actions` and `cachix` implementations), #1881 (push token on PRs),
 #1876 (event-scoped runners), #1890 (direnv docs), #1776 (cache spike).
+
+---
+
+# [Comment #1]() by [gerchowl]()
+
+_Posted on December 17, 2026 at 05:04 PM_
+
+Data point and concrete requirements from the self-hosted consumer described above (private repos, ARC pods, per-pod `/nix`).
+
+The site now provides a LAN Nix cache pair: a pull-through mirror of cache.nixos.org plus an attic cache for trusted builds. Both are reachable from runner pods, read-only and without a token. Writes are refused, and only trusted site infrastructure pushes. Once the runner substitutes from them, the per-pod devshell realisation from #2075 turns from an internet download into a LAN copy.
+
+What devkit needs for that to be easy and safe:
+1. **`substituter` as a first-class profile** that can come from the *site*, not only from `.vig-os`. It should take ordered substituters plus trusted keys from the runner's environment (e.g. `NIX_CONFIG` / `extra-substituters` that the site injects), and setup must *extend* rather than replace them (cf. #1907).
+2. **Fail-open.** A dead LAN cache must not fail or stall CI: short `connect-timeout`, `fallback = true`, upstream cache.nixos.org last.
+3. **Pull-only from CI.** Never push from PR events (#1881). The site's trusted pipeline warms the cache after `flake.lock` changes; it is not the consumer's job.
+4. **`just doctor`** reports which substituters were actually hit (narinfo source) so a misconfiguration shows up.
+5. **Same profile for dev shells:** direnv / `nix develop` in a site workspace uses the identical substituter set, so CI and the dev loop share one warm cache.
+
+Related, filed separately: site-provided **language** caches (PyPI / npm / cargo).
 
