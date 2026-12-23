@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-04-29T14:40:41Z
-updated: 2026-12-22T05:17:08Z
+updated: 2026-12-22T22:17:54Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/devkit/issues/529
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-22T08:41:55.020Z
+synced: 2026-12-23T08:37:06.905Z
 ---
 
 # [Issue 529]: [Dependency Dashboard](https://github.com/vig-os/devkit/issues/529)
@@ -25,6 +25,8 @@ This issue lists Renovate updates and detected dependencies. Read the [Dependenc
 The following updates are currently rate-limited. To force their creation now, click on a checkbox below.
 
  - [ ] <!-- unlimit-branch=renovate/pin-dependencies -->build(pip): pin dependency markdown-it-py to v4.2.0
+ - [ ] <!-- unlimit-branch=renovate/pytest-testinfra-11.x -->build(pip): update dependency pytest-testinfra to v11
+ - [ ] <!-- create-all-rate-limited-prs -->🔐 **Create all rate-limited PRs at once** 🔐
 
 ## Open
 
@@ -627,7 +629,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `bandit ==1.9.4`
  - `pytest ==9.1.1` → [Updates: `==9.2.0`]
  - `pytest-cov ==7.1.0`
- - `pytest-testinfra ==10.2.2`
+ - `pytest-testinfra ==10.2.2` → [Updates: `==11.0.0`]
  - `pytest-docker ==3.2.5` → [Updates: `==3.2.6`]
  - `pexpect ==4.9.0`
  - `testcontainers ==4.15.0`
@@ -661,5 +663,9 @@ The following updates have all been created. To force a retry/rebase of any, cli
 ---
 
 - [ ] <!-- manual job -->Check this box to trigger a request for Renovate to run again on this repository
-
+> [!IMPORTANT]
+Mend-hosted Renovate will be moving to a proxy for Maven Central in early 2027.
+>
+>Learn more [about why we're making the change, and the dates we're currently targeting in the announcement thread](https://redirect.github.com/renovatebot/renovate/discussions/48599).
+<hr>
 
