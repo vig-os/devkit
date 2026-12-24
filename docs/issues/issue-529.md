@@ -2,7 +2,7 @@
 type: issue
 state: open
 created: 2026-04-29T14:40:41Z
-updated: 2026-12-22T22:17:54Z
+updated: 2026-12-24T02:11:19Z
 author: renovate[bot]
 author_url: https://github.com/renovate[bot]
 url: https://github.com/vig-os/devkit/issues/529
@@ -13,7 +13,7 @@ milestone: none
 projects: none
 parent: none
 children: none
-synced: 2026-12-23T08:37:06.905Z
+synced: 2026-12-24T08:37:32.394Z
 ---
 
 # [Issue 529]: [Dependency Dashboard](https://github.com/vig-os/devkit/issues/529)
@@ -37,7 +37,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - [ ] <!-- rebase-branch=renovate/github-codeql-action-digest -->[chore(deps): update github/codeql-action digest to 536ab0c](../pull/1867)
  - [ ] <!-- rebase-branch=renovate/github-actions-(minor-and-patch) -->[ci(actions): update github-actions (minor and patch)](../pull/1868) (`actions/dependency-review-action`, `actions/download-artifact`, `actions/setup-node`, `actions/upload-artifact`, `anchore/sbom-action`, `aquasecurity/trivy`, `astral-sh/setup-uv`, `cachix/install-nix-action`, `dataaxiom/ghcr-cleanup-action`, `docker/login-action`, `ossf/scorecard-action`, `sigstore/cosign-installer`)
  - [ ] <!-- rebase-branch=renovate/npm-(minor-and-patch) -->[build(npm): update dependency @devcontainers/cli to v0.93.0](../pull/1981)
- - [ ] <!-- rebase-branch=renovate/python-(minor-and-patch) -->[build(pip): update python (minor and patch)](../pull/1904) (`bcrypt`, `github-backup`, `pytest`, `pytest-docker`, `pyyaml`)
+ - [ ] <!-- rebase-branch=renovate/python-(minor-and-patch) -->[build(pip): update python (minor and patch)](../pull/1904) (`bcrypt`, `github-backup`, `pytest`, `pytest-docker`, `pyyaml`, `testcontainers`)
  - [ ] <!-- rebase-branch=renovate/pip-licenses-6.x -->[build(nix): update dependency pip-licenses to v6](../pull/2127)
  - [ ] <!-- rebase-branch=renovate/cachix-cachix-action-18.x -->[ci(actions): update cachix/cachix-action action to v18](../pull/2128)
  - [ ] <!-- rebase-branch=renovate/cachix-install-nix-action-32.x -->[ci(actions): update cachix/install-nix-action action to v32](../pull/2091)
@@ -632,7 +632,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
  - `pytest-testinfra ==10.2.2` → [Updates: `==11.0.0`]
  - `pytest-docker ==3.2.5` → [Updates: `==3.2.6`]
  - `pexpect ==4.9.0`
- - `testcontainers ==4.15.0`
+ - `testcontainers ==4.15.0` → [Updates: `==4.16.0`]
  - `bcrypt ==5.0.0` → [Updates: `==5.1.0`]
  - `certifi lock file @ 2026.7.22` → [Updates: `lock file @ 2026.10.18`]
 
